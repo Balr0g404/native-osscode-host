@@ -1,0 +1,22 @@
+{
+  "name": "hello-world",
+  "displayName": "Hello World",
+  "description": "M0 fixture extension used by native-osscode-testkit's end-to-end test.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:helloWorld.sayHello"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "helloWorld.sayHello",
+        "title": "Hello World: Say Hello"
+      }
+    ]
+  }
+}

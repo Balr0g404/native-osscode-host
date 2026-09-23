@@ -1,0 +1,13 @@
+[package]
+name = "native-osscode-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal fake editor host used to validate extension runtimes end-to-end (native-osscode-host)."
+
+[dependencies]
+native-osscode-protocol = { path = "../native-osscode-protocol" }
+
+[[bin]]
+name = "test-editor"
+path = "src/bin/test_editor.rs"
