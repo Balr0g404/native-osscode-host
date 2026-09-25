@@ -1,0 +1,13 @@
+[package]
+name = "native-osscode-vsix"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VSIX packages: read, validate, safely extract and install VS Code extensions (native-osscode-host)."
+
+[dependencies]
+native-osscode-manifest = { path = "../native-osscode-manifest" }
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+serde_json = "1"

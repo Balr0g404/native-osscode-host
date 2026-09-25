@@ -9,6 +9,7 @@ members = [
     "crates/native-osscode-protocol",
     "crates/native-osscode-runtime",
     "crates/native-osscode-testkit",
+    "crates/native-osscode-vsix",
 ]
 
 [workspace.package]

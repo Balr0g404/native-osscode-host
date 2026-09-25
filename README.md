@@ -4,8 +4,8 @@ Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
 without depending on Electron, Tauri, or VS Code as the GUI. See
 [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
 
-This repository currently implements **M0** through **M6** from the roadmap
-(`PLAN.md` §29, §39 steps 1–14): a Rust workspace, a JSON Lines wire
+This repository currently implements **M0** through **M7** from the roadmap
+(`PLAN.md` §29, §39 steps 1–15): a Rust workspace, a JSON Lines wire
 protocol, a Node "mini-host" that loads a real VS Code extension, an
 end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
@@ -18,7 +18,8 @@ and a native (N-API) addon under both runtimes so every
 a startup/RAM comparison between the two runtimes, a real RPC protocol
 (request IDs, responses, notifications, per-request timeouts,
 cancellation) behind an async API, and extension manifests read without
-running any JS: validated, localized and classified as VS Code does it.
+running any JS: validated, localized and classified as VS Code does it —
+installed from VSIX packages.
 
 ## Layout
 
@@ -30,7 +31,8 @@ crates/
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
-└── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
+├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
+└── native-osscode-vsix       VSIX: validate, safely extract, install, classify
 
 benchmarks/                   Node vs Deno startup/RAM comparison (M4)
 
@@ -50,7 +52,8 @@ fixtures/
 ├── declarative-theme/           A color theme with no code at all
 ├── browser-only/                A web extension (`browser`, no `main`)
 ├── localized/                   Manifest strings from package.nls*.json
-└── manifests/                   Unmodified manifests of 5 published extensions (see its README)
+├── manifests/                   Unmodified manifests of 5 published extensions (see its README)
+└── vsix/                        One unmodified published VSIX, Catppuccin (see its README)
 ```
 
 ## Running the demo
@@ -114,6 +117,33 @@ keeps only its translation (not VS Code's `{ value, original }` pair);
 extension folder on every OS, not just Windows; product dates are UTC
 only; and a web-only extension (`browser`, no `main`) is refused by the
 desktop runtimes instead of being silently skipped.
+
+## Installing VSIX packages
+
+`native-osscode-vsix` installs a `.vsix` the way VS Code's `install(vsix)`
+does: manifest read from `extension/package.json` and validated,
+`engines.vscode` checked against a product version when one is given,
+`extension/` extracted into a hidden temporary folder then renamed to
+`<publisher.name>-<version>`, and the result classified (declarative
+extensions need no JS runtime). A VSIX is treated as untrusted, and the
+installer is stricter than VS Code wherever VS Code would let a crafted
+package reach outside its folder:
+
+- `publisher` and `name` must be identifiers — VS Code joins them into the
+  install path unchecked, so `"publisher": "./../x"` could delete or write
+  a folder elsewhere;
+- entry names that could escape are refused (as VS Code's zip library
+  does), and so are two entries landing on the same file (e.g.
+  `extensionpackage.json` next to `extension/package.json`, which VS Code
+  extracts onto the same `package.json`) and names Windows cannot hold, on
+  every OS;
+- the file stays open from validation to extraction, and the extracted
+  manifest must match the validated one;
+- symbolic links are written as plain files, permissions go through the
+  umask, the manifest read is capped at 16 MiB, entry count and extracted
+  size are bounded by what is actually written;
+- a replaced version is only removed once the new one is fully extracted,
+  and nothing is left behind on failure.
 
 ## Benchmarks
 

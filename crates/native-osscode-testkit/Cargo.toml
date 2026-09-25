@@ -14,6 +14,8 @@ native-osscode-runtime = { path = "../native-osscode-runtime" }
 
 [dev-dependencies]
 native-osscode-protocol = { path = "../native-osscode-protocol" }
+native-osscode-vsix = { path = "../native-osscode-vsix" }
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bin]]
 name = "test-editor"

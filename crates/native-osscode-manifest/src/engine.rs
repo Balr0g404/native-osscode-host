@@ -298,6 +298,19 @@ impl EngineRequirement {
     }
 }
 
+impl EngineRequirement {
+    /// VS Code's `isEngineValid`, applied when installing an extension:
+    /// the literal `*` passes, anything else gets [`EngineRequirement::check`]
+    /// — even an extension without code, which is never checked once
+    /// installed.
+    pub fn check_install(&self, product: &ProductVersion) -> Result<(), EngineMismatch> {
+        if self.raw == "*" {
+            return Ok(());
+        }
+        self.check(product)
+    }
+}
+
 impl fmt::Display for EngineRequirement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.raw)
@@ -669,6 +682,20 @@ mod tests {
         assert_eq!(check("1.60"), Err(EngineMismatch::InvalidSyntax));
         assert_eq!(check("x.x.x"), Err(EngineMismatch::NotSpecificEnough));
         assert_eq!(check("^1.95.0"), Err(EngineMismatch::Incompatible));
+    }
+
+    #[test]
+    fn install_checks_every_extension_and_lets_exactly_star_through() {
+        // VS Code's `isEngineValid`, used by `install(vsix)`: no exemption
+        // for extensions without code, only for the literal `*`.
+        let product = ProductVersion::parse("1.90.0").unwrap();
+        let check = |required: &str| EngineRequirement::parse(required).check_install(&product);
+        assert_eq!(check("*"), Ok(()));
+        assert_eq!(check("^1.80.0"), Ok(()));
+        assert_eq!(check("^1.95.0"), Err(EngineMismatch::Incompatible));
+        assert_eq!(check("x.x.x"), Err(EngineMismatch::NotSpecificEnough));
+        assert_eq!(check(" * "), Err(EngineMismatch::NotSpecificEnough));
+        assert_eq!(check("1.60"), Err(EngineMismatch::InvalidSyntax));
     }
 
     #[test]
