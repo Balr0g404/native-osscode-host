@@ -1,0 +1,17 @@
+{
+  "name": "esm-type-module",
+  "displayName": "ESM Type Module",
+  "description": "M8 fixture: an ES module entry point that is a plain .js file in a \"type\": \"module\" package, like Prettier's.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "esmTypeModule.sayHello", "title": "ESM Type Module: Say Hello" }
+    ]
+  }
+}

@@ -4,8 +4,8 @@ Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
 without depending on Electron, Tauri, or VS Code as the GUI. See
 [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
 
-This repository currently implements **M0** through **M7** from the roadmap
-(`PLAN.md` §29, §39 steps 1–15): a Rust workspace, a JSON Lines wire
+This repository currently implements **M0** through **M8** from the roadmap
+(`PLAN.md` §29, §39 steps 1–16): a Rust workspace, a JSON Lines wire
 protocol, a Node "mini-host" that loads a real VS Code extension, an
 end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
@@ -19,13 +19,15 @@ a startup/RAM comparison between the two runtimes, a real RPC protocol
 (request IDs, responses, notifications, per-request timeouts,
 cancellation) behind an async API, and extension manifests read without
 running any JS: validated, localized and classified as VS Code does it —
-installed from VSIX packages.
+installed from VSIX packages, and analyzed for compatibility before they
+run.
 
 ## Layout
 
 ```text
 crates/
 ├── native-osscode-api        EditorHost API an IDE implements (commands, window)
+├── native-osscode-compat     Compatibility analyzer: static JS analysis (Oxc), report, `compat` CLI
 ├── native-osscode-core       ExtensionHost: async, executor-agnostic requests + Notifications stream
 ├── native-osscode-manifest   package.json: validation, engines.vscode, activation events, classification
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
@@ -145,6 +147,41 @@ package reach outside its folder:
 - a replaced version is only removed once the new one is fully extracted,
   and nothing is left behind on failure.
 
+## Compatibility analysis
+
+```bash
+cargo run -p native-osscode-compat --bin compat -- fixtures/hello-world
+cargo run -p native-osscode-compat --bin compat -- --json some-extension.vsix
+cargo run -p native-osscode-compat --bin compat -- --vscode-version 1.90.0 some-extension.vsix
+```
+
+`native-osscode-compat` says, without running an extension, what it needs
+and what this host gives it today (PLAN.md §12–15). Its code is parsed with
+[Oxc](https://oxc.rs) from the `main` entry point through every local file
+and bundled package; `vscode` API uses are found through `require`/`import`,
+destructuring, aliases, bundler interop and webpack module tables, with
+scope resolution, and checked against VS Code's own `vscode.d.ts` (pinned in
+`crates/native-osscode-compat/vscode-api/`). The report keeps PLAN.md §13's
+axes separate — API coverage, runtimes, platforms (including the targets of
+shipped `.node` binaries), contributions, blockers, analysis confidence —
+and its status favours critical dependencies over a global score: an
+extension that registers a formatter or creates a WebView the host cannot
+provide is `PARTIAL / BLOCKED` whatever its coverage; so is one the host
+can never activate, one depending on built-in VS Code extensions, or one
+using proposed APIs. Code the analysis cannot see — worker scripts, child
+processes, non-JavaScript files, other extensions it depends on, a
+`vscode` module only passed around — lowers its confidence, and a status
+is only `COMPATIBLE` when nothing was hidden. Platforms are OS + CPU pairs
+(PLAN.md §31), checked against the targets of shipped `.node` binaries.
+
+Today every real extension tried comes out `PARTIAL` or `UNSUPPORTED`:
+the `vscode` shim only implements `commands.registerCommand` and
+`window.showInformationMessage`, there is no command palette nor native
+contribution loader yet, and no runtime resolves `import ... from
+'vscode'` in an ES module (Prettier's case) — the report says exactly
+which, and that is the work of M9–M12. Runtime observation (§12 C) comes
+with the compatibility database (M20).
+
 ## Benchmarks
 
 ```bash
@@ -173,9 +210,11 @@ cannot freeze the editor (PLAN.md §3). What the extension does arrives through 
 to an `EditorHost`. `native-osscode-testkit`'s `TestHost` is a blocking
 wrapper over all this for tests.
 
-License checks (`cargo-deny`/`cargo-about`, PLAN.md §9) are still to be
-wired up. Third-party dependencies today: `serde`/`serde_json` (protocol),
-`futures` and `futures-timer` (async host) — all MIT OR Apache-2.0.
+License checks (PLAN.md §9): `cargo deny check licenses bans sources`
+(configuration in `deny.toml`, also run in CI) only lets in licenses
+compatible with distributing this project as MIT OR Apache-2.0 (MIT,
+Apache-2.0, BSL-1.0, Unicode-3.0, Unlicense, Zlib). Generating the
+third-party notices file (`cargo-about`) is still to come.
 
 ## License
 

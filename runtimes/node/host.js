@@ -16,6 +16,7 @@
 // `fixtures/esm-hello-world/extension.mjs`.
 
 const Module = require('module');
+const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { pathToFileURL } = require('url');
@@ -81,10 +82,37 @@ async function loadExtension() {
     }
     return;
   }
-  const entry = path.join(extensionDir, manifest.main);
-  extensionModule = entry.endsWith('.mjs')
-    ? await import(pathToFileURL(entry).href)
-    : require(entry);
+  const entry = require.resolve(path.join(extensionDir, manifest.main));
+  extensionModule = isEsm(entry) ? await import(pathToFileURL(entry).href) : require(entry);
+}
+
+// Node's rule: `.mjs` is ESM, `.cjs` CommonJS, and a `.js` file follows the
+// `type` of the nearest package.json (a "type": "module" package may use
+// top-level await, which require() cannot load).
+function isEsm(entry) {
+  if (entry.endsWith('.mjs')) {
+    return true;
+  }
+  if (entry.endsWith('.cjs')) {
+    return false;
+  }
+  const root = path.resolve(extensionDir);
+  let dir = path.dirname(entry);
+  for (;;) {
+    const manifestPath = path.join(dir, 'package.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        return JSON.parse(fs.readFileSync(manifestPath, 'utf8')).type === 'module';
+      } catch {
+        return false;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (path.resolve(dir) === root || parent === dir) {
+      return false;
+    }
+    dir = parent;
+  }
 }
 
 // Mirrors VS Code's shutdown order: `deactivate()` first, then dispose the

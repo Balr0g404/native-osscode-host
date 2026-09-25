@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     commonjs: Support::Supported,
-    // A `.mjs` entry point is loaded via dynamic `import()`; see
-    // fixtures/esm-hello-world.
+    // ES module entry points (`.mjs`, or `.js` in a "type": "module"
+    // package, top-level await included) are loaded via dynamic `import()`;
+    // see fixtures/esm-hello-world and fixtures/esm-type-module.
     esm: Support::Supported,
     npm: Support::Supported,
     // Loads a compiled N-API addon (`require('*.node')`); see
@@ -22,6 +23,10 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     child_process: Support::Supported,
     worker_threads: Support::Supported,
     module_hooks: Support::Supported,
+    // `import ... from 'vscode'` in an ES module: nothing resolves the bare
+    // `vscode` specifier for `import` (only `require` is intercepted).
+    // Verified: fails with "Cannot find package 'vscode'".
+    vscode_esm_import: Support::Unsupported,
     permissions: Support::Unsupported,
     sandbox: Support::Unsupported,
     vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],

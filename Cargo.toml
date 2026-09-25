@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "benchmarks",
     "crates/native-osscode-api",
+    "crates/native-osscode-compat",
     "crates/native-osscode-core",
     "crates/native-osscode-manifest",
     "crates/native-osscode-platform",
@@ -16,3 +17,5 @@ members = [
 version = "0.0.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+# Nothing is on crates.io yet; internal crates depend on each other by path.
+publish = false

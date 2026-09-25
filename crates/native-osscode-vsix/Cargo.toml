@@ -3,6 +3,7 @@ name = "native-osscode-vsix"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "VSIX packages: read, validate, safely extract and install VS Code extensions (native-osscode-host)."
 
 [dependencies]

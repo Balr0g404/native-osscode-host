@@ -15,7 +15,9 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // CommonJS through `node:module`'s `createRequire`, with `Module._load`
     // patched exactly like the Node host.
     commonjs: Support::Supported,
-    // A `.mjs` entry point is loaded via dynamic `import()`, same as Node.
+    // ES module entry points (`.mjs`, or `.js` in a "type": "module"
+    // package) are loaded via dynamic `import()`, same as Node; see
+    // fixtures/esm-hello-world and fixtures/esm-type-module.
     // Unlike Node, an ESM extension cannot get the `vscode` shim through a
     // patched resolver (Deno's `node:module` `register()` loader hooks do
     // not synthesize a virtual module the way Node's do — verified, not
@@ -38,6 +40,10 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // `require.extensions` works the same as in Node; verified against
     // fixtures/module-hooks.
     module_hooks: Support::Supported,
+    // `import ... from 'vscode'` in an ES module: Deno's `node:module`
+    // loader hooks cannot provide it (see `esm` above). Verified: fails with
+    // "Import \"vscode\" not a dependency".
+    vscode_esm_import: Support::Unsupported,
     // Deno denies filesystem/network/env/process/FFI access by default and
     // grants it back per flag (PLAN.md §25); today's host is launched with
     // unscoped `--allow-read --allow-run --allow-env --allow-ffi` (matching

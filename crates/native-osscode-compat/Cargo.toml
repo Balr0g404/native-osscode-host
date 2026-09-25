@@ -1,0 +1,21 @@
+[package]
+name = "native-osscode-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Compatibility analyzer: what a VS Code extension needs and what native-osscode-host can give it, without running it (native-osscode-host)."
+
+[dependencies]
+native-osscode-manifest = { version = "0.0.1", path = "../native-osscode-manifest" }
+native-osscode-platform = { version = "0.0.1", path = "../native-osscode-platform" }
+native-osscode-runtime = { version = "0.0.1", path = "../native-osscode-runtime" }
+native-osscode-vsix = { version = "0.0.1", path = "../native-osscode-vsix" }
+oxc_allocator = "0.133.0"
+oxc_ast = "0.133.0"
+oxc_ast_visit = "0.133.0"
+oxc_parser = "0.133.0"
+oxc_semantic = "0.133.0"
+oxc_span = "0.133.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"

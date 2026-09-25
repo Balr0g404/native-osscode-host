@@ -51,6 +51,18 @@ fn deno_activates_an_esm_entry_point() {
 }
 
 #[test]
+fn node_activates_a_type_module_entry_point() {
+    let message = run_and_get_message(&node_runtime(), "esm-type-module", "esmTypeModule.sayHello");
+    assert_eq!(message, "Hello type:module World!");
+}
+
+#[test]
+fn deno_activates_a_type_module_entry_point() {
+    let message = run_and_get_message(&deno_runtime(), "esm-type-module", "esmTypeModule.sayHello");
+    assert_eq!(message, "Hello type:module World!");
+}
+
+#[test]
 fn node_resolves_an_npm_dependency() {
     let message = run_and_get_message(&node_runtime(), "npm-dependency", "npmDependency.greet");
     assert_eq!(message, "tiny-greeter says hi to native-osscode-host");

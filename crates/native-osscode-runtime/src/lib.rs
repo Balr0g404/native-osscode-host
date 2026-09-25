@@ -69,6 +69,10 @@ pub struct RuntimeCapabilities {
     /// resolution/loading (e.g. Node's `require.extensions`), as opposed to
     /// only the host being able to (PLAN.md §29 M4).
     pub module_hooks: Support,
+    /// Whether an ES module extension can `import` the `vscode` module
+    /// itself (not through `createRequire`), as bundles such as Prettier's
+    /// do.
+    pub vscode_esm_import: Support,
     /// Fine-grained permissions (filesystem, network, env, process, FFI).
     pub permissions: Support,
     pub sandbox: Support,

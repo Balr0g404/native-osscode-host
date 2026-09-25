@@ -530,6 +530,10 @@ pub struct Manifest {
     pub contributes: BTreeMap<String, Value>,
     /// `capabilities` verbatim (untrusted/virtual workspace support).
     pub capabilities: Option<Value>,
+    /// `enabledApiProposals`: proposed APIs, which only VS Code Insiders
+    /// provides. Non-string entries are ignored, as VS Code does not
+    /// validate this field.
+    pub enabled_api_proposals: Vec<String>,
     declares_extension_kind: bool,
     unknown_extension_kinds: Vec<String>,
     invalid_extension_ids: Vec<String>,
@@ -742,6 +746,14 @@ impl Manifest {
             commands,
             languages,
             capabilities: object.get("capabilities").cloned(),
+            enabled_api_proposals: match object.get("enabledApiProposals") {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                _ => Vec::new(),
+            },
             contributes,
             unknown_extension_kinds,
             invalid_extension_ids,
@@ -1086,6 +1098,24 @@ mod tests {
             let manifest = parse(with(minimal(), "browser", json!(inside))).unwrap();
             assert!(manifest.warnings().is_empty(), "{inside}");
         }
+    }
+
+    #[test]
+    fn keeps_enabled_api_proposals() {
+        let manifest = parse(with(
+            minimal(),
+            "enabledApiProposals",
+            json!(["chatParticipant", 3, "terminalDataWriteEvent"]),
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest.enabled_api_proposals,
+            vec![
+                "chatParticipant".to_string(),
+                "terminalDataWriteEvent".to_string()
+            ]
+        );
+        assert!(parse(minimal()).unwrap().enabled_api_proposals.is_empty());
     }
 
     #[test]
@@ -1438,6 +1468,7 @@ mod tests {
             ("localized", ExtensionType::Executable),
             ("declarative-theme", ExtensionType::Declarative),
             ("browser-only", ExtensionType::Executable),
+            ("esm-type-module", ExtensionType::Executable),
         ];
         for (name, extension_type) in expected {
             let manifest =

@@ -3,6 +3,7 @@ name = "native-osscode-benchmarks"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "M4 (PLAN.md §29): startup/RAM comparison between the Node and Deno runtimes."
 
 [dependencies]
