@@ -3,8 +3,10 @@
 //! capabilities it declares, and the [`RuntimeSession`] that owns a running
 //! instance and its lifecycle.
 
+mod deno;
 mod node;
 
+pub use deno::DenoRuntime;
 pub use node::NodeRuntime;
 
 use native_osscode_platform::{self as platform, Os, Platform};

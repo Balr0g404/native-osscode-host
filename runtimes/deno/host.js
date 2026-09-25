@@ -1,0 +1,150 @@
+#!/usr/bin/env -S deno run --allow-read
+'use strict';
+
+// Deno mini-host for the Deno alternative runtime (PLAN.md §29 M3: the same
+// "VS Code Hello World -> fake vscode API -> JSON Lines -> Rust TestEditor"
+// scenario as the Node runtime, run under Deno instead). It shims just
+// enough of the `vscode` module for `commands.registerCommand` /
+// `window.showInformationMessage`, and speaks the native-osscode-protocol
+// JSON Lines wire format on stdin/stdout — mirroring `runtimes/node/host.js`
+// line for line where the two runtimes agree.
+//
+// Two differences from the Node host, both forced by Deno's module system:
+// a plain `.js` file with no `package.json` next to it is ESM by default in
+// Deno (Node defaults it to CommonJS), so this file uses `import` at the
+// top level; and the extension itself is still loaded as CommonJS (it does
+// `require('vscode')`), via `node:module`'s `createRequire` with
+// `Module._load` patched the same way Node's host does it.
+
+import Module, { createRequire } from 'node:module';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const extensionDir = process.argv[2];
+if (!extensionDir) {
+  process.stderr.write('usage: host.js <extension-dir>\n');
+  process.exit(1);
+}
+
+const commands = new Map();
+
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\n');
+}
+
+const vscodeShim = {
+  commands: {
+    registerCommand(command, callback) {
+      commands.set(command, callback);
+      send({ type: 'register_command', command });
+      return {
+        dispose() {
+          commands.delete(command);
+        },
+      };
+    },
+  },
+  window: {
+    showInformationMessage(message) {
+      send({ type: 'show_information_message', message });
+      return Promise.resolve(undefined);
+    },
+  },
+};
+
+// Extensions do `require('vscode')`; there is no real `vscode` package
+// outside a real VS Code process, so intercept module resolution the same
+// way Node's own extension host test harness (and `runtimes/node/host.js`)
+// does.
+const originalLoad = Module._load;
+Module._load = function patchedLoad(request, parent, isMain) {
+  if (request === 'vscode') {
+    return vscodeShim;
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+
+const require = createRequire(import.meta.url);
+
+let extensionModule = null;
+const extensionContext = { subscriptions: [] };
+
+function loadExtension() {
+  const manifest = require(path.join(extensionDir, 'package.json'));
+  const entry = path.join(extensionDir, manifest.main || './extension.js');
+  extensionModule = require(entry);
+}
+
+// Mirrors VS Code's shutdown order: `deactivate()` first, then dispose the
+// context subscriptions. Failures are logged, never block the exit.
+async function deactivate() {
+  try {
+    if (extensionModule && typeof extensionModule.deactivate === 'function') {
+      await extensionModule.deactivate();
+    }
+  } catch (error) {
+    process.stderr.write(`deactivate() failed: ${error && error.stack ? error.stack : error}\n`);
+  }
+  for (const subscription of extensionContext.subscriptions.splice(0)) {
+    try {
+      subscription.dispose();
+    } catch (error) {
+      process.stderr.write(`dispose() failed: ${error && error.stack ? error.stack : error}\n`);
+    }
+  }
+}
+
+async function handleMessage(message) {
+  switch (message.type) {
+    case 'activate': {
+      loadExtension();
+      if (extensionModule && typeof extensionModule.activate === 'function') {
+        await extensionModule.activate(extensionContext);
+      }
+      send({ type: 'activated' });
+      break;
+    }
+    case 'execute_command': {
+      const callback = commands.get(message.command);
+      if (!callback) {
+        send({ type: 'error', message: `unknown command: ${message.command}` });
+        break;
+      }
+      await callback();
+      send({ type: 'command_executed', command: message.command });
+      break;
+    }
+    case 'shutdown': {
+      // Exits through the 'close' handler below.
+      rl.close();
+      break;
+    }
+    default:
+      send({ type: 'error', message: `unknown message type: ${message.type}` });
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, terminal: false });
+
+// Single exit path: an explicit `shutdown` and the host closing our stdin
+// (e.g. it crashed) both end here.
+rl.on('close', () => {
+  deactivate().finally(() => process.exit(0));
+});
+
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return;
+  }
+  let message;
+  try {
+    message = JSON.parse(trimmed);
+  } catch (error) {
+    send({ type: 'error', message: `invalid json: ${error.message}` });
+    return;
+  }
+  handleMessage(message).catch((error) => {
+    send({ type: 'error', message: error && error.message ? error.message : String(error) });
+  });
+});

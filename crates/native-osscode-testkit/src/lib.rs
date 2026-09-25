@@ -5,7 +5,7 @@
 use native_osscode_api::{CommandHost, EditorHost, MessageSeverity, WindowHost};
 use native_osscode_core::{ExtensionHost, HostError};
 use native_osscode_platform::NativePlatform;
-use native_osscode_runtime::NodeRuntime;
+use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -63,20 +63,40 @@ pub fn node_runtime() -> NodeRuntime {
     )
 }
 
+/// The Deno alternative runtime (PLAN.md §29, M3), using
+/// `runtimes/deno/host.js` from this workspace.
+pub fn deno_runtime() -> DenoRuntime {
+    DenoRuntime::new(
+        workspace_root()
+            .join("runtimes")
+            .join("deno")
+            .join("host.js"),
+    )
+}
+
 /// Path of `fixtures/<name>` in this workspace.
 pub fn fixture_dir(name: &str) -> PathBuf {
     workspace_root().join("fixtures").join(name)
 }
 
-/// Launches `fixtures/<name>` under the Node runtime with a fresh
-/// [`TestEditor`]. The extension is not activated yet.
-pub fn launch_fixture(name: &str) -> Result<ExtensionHost<TestEditor>, HostError> {
+/// Launches `fixtures/<name>` under `runtime` with a fresh [`TestEditor`].
+/// The extension is not activated yet.
+pub fn launch_fixture_with_runtime(
+    runtime: &dyn ExtensionRuntime,
+    name: &str,
+) -> Result<ExtensionHost<TestEditor>, HostError> {
     ExtensionHost::launch(
-        &node_runtime(),
+        runtime,
         &NativePlatform,
         &fixture_dir(name),
         TestEditor::default(),
     )
+}
+
+/// Launches `fixtures/<name>` under the Node runtime with a fresh
+/// [`TestEditor`]. The extension is not activated yet.
+pub fn launch_fixture(name: &str) -> Result<ExtensionHost<TestEditor>, HostError> {
+    launch_fixture_with_runtime(&node_runtime(), name)
 }
 
 fn workspace_root() -> PathBuf {

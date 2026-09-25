@@ -26,6 +26,11 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
@@ -35,5 +40,5 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo test (includes the Node Hello World POC)
+      - name: cargo test (includes the Node and Deno Hello World POCs)
         run: cargo test --workspace
