@@ -11,12 +11,14 @@
   "activationEvents": [
     "onCommand:slowCommand.fast",
     "onCommand:slowCommand.wait",
+    "onCommand:slowCommand.long",
     "onCommand:slowCommand.hang"
   ],
   "contributes": {
     "commands": [
       { "command": "slowCommand.fast", "title": "Slow Command: Fast" },
       { "command": "slowCommand.wait", "title": "Slow Command: Wait 300ms" },
+      { "command": "slowCommand.long", "title": "Slow Command: Wait 2s" },
       { "command": "slowCommand.hang", "title": "Slow Command: Never Finish" }
     ]
   }

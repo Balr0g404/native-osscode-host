@@ -21,7 +21,7 @@ fn main() -> Result<(), HostError> {
     let mut host = launch_fixture("hello-world")?;
     println!(
         "spawned runtime (pid {:?}), activating fixtures/hello-world ...",
-        host.session().pid()
+        host.pid()
     );
     host.activate()?;
     println!("registered commands: {:?}", host.editor().commands());

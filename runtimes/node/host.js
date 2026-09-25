@@ -145,7 +145,7 @@ async function handleMessage(message) {
       break;
     }
     default:
-      send({ type: 'error', message: `unknown message type: ${message.type}` });
+      respond(message.id, { type: 'error', message: `unknown message type: ${message.type}` });
   }
 }
 

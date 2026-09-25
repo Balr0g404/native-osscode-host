@@ -10,3 +10,8 @@ native-osscode-api = { path = "../native-osscode-api" }
 native-osscode-protocol = { path = "../native-osscode-protocol" }
 native-osscode-runtime = { path = "../native-osscode-runtime" }
 native-osscode-platform = { path = "../native-osscode-platform" }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+futures-timer = "3"
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }

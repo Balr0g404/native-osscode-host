@@ -9,6 +9,10 @@ function activate(context) {
       'slowCommand.wait',
       () => new Promise((resolve) => setTimeout(resolve, 300)),
     ),
+    vscode.commands.registerCommand(
+      'slowCommand.long',
+      () => new Promise((resolve) => setTimeout(resolve, 2000)),
+    ),
     vscode.commands.registerCommand('slowCommand.hang', () => new Promise(() => {})),
   );
 }

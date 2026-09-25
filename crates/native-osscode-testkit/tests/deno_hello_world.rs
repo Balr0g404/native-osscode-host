@@ -9,10 +9,7 @@ use native_osscode_testkit::{deno_runtime, launch_fixture_with_runtime};
 fn hello_world_extension_shows_information_message() {
     let mut host =
         launch_fixture_with_runtime(&deno_runtime(), "hello-world").expect("launch deno runtime");
-    assert!(
-        host.session().pid().is_some(),
-        "deno runs as a local process"
-    );
+    assert!(host.pid().is_some(), "deno runs as a local process");
 
     host.activate().expect("activate extension");
     assert_eq!(
@@ -60,7 +57,7 @@ fn unknown_command_is_reported_as_runtime_error() {
 fn dropping_the_host_does_not_leak_the_runtime() {
     let host =
         launch_fixture_with_runtime(&deno_runtime(), "hello-world").expect("launch deno runtime");
-    let pid = host.session().pid().expect("local process");
+    let pid = host.pid().expect("local process");
     drop(host);
     #[cfg(target_os = "linux")]
     assert!(

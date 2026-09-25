@@ -1,6 +1,8 @@
 //! M5 (PLAN.md §29): request timeouts and cancellation against real
 //! runtimes, using fixtures/slow-command.
 
+use futures::executor::block_on;
+use futures::future::{self, Either};
 use native_osscode_core::{HostError, DEFAULT_REQUEST_TIMEOUT};
 use native_osscode_platform::NativePlatform;
 use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage};
@@ -9,7 +11,7 @@ use native_osscode_testkit::{
     deno_runtime, fixture_dir, launch_fixture_with_runtime, node_runtime,
 };
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn hanging_command_times_out_and_runtime_stays_usable(runtime: &dyn ExtensionRuntime) {
     let mut host = launch_fixture_with_runtime(runtime, "slow-command").expect("launch");
@@ -87,6 +89,43 @@ fn cancelled_request_never_gets_a_response(runtime: &dyn ExtensionRuntime) {
 
     let status = session.shutdown(DEFAULT_SHUTDOWN_GRACE).expect("shutdown");
     assert!(status.expect("exit status").success());
+}
+
+fn concurrent_commands_do_not_wait_for_each_other(runtime: &dyn ExtensionRuntime) {
+    let mut test_host = launch_fixture_with_runtime(runtime, "slow-command").expect("launch");
+    test_host.activate().expect("activate");
+    let host = test_host.host();
+
+    let started = Instant::now();
+    let slow = Box::pin(host.execute_command("slowCommand.long"));
+    let fast = Box::pin(host.execute_command("slowCommand.fast"));
+    let slow = match block_on(future::select(slow, fast)) {
+        Either::Right((fast, slow)) => {
+            fast.expect("fast command");
+            slow
+        }
+        Either::Left((slow, _)) => panic!("{}: slow finished first: {slow:?}", runtime.kind()),
+    };
+    // The slow command takes 2s; a generous bound for slow CI runners.
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{}: fast command waited for the slow one",
+        runtime.kind()
+    );
+    block_on(slow).expect("slow command still completes");
+
+    let (status, _editor) = test_host.shutdown().expect("shutdown");
+    assert!(status.expect("exit status").success());
+}
+
+#[test]
+fn node_concurrent_commands_do_not_wait_for_each_other() {
+    concurrent_commands_do_not_wait_for_each_other(&node_runtime());
+}
+
+#[test]
+fn deno_concurrent_commands_do_not_wait_for_each_other() {
+    concurrent_commands_do_not_wait_for_each_other(&deno_runtime());
 }
 
 #[test]

@@ -1,13 +1,18 @@
 //! `TestEditor`: a minimal fake [`EditorHost`] that records what extensions
-//! do, used to drive extension runtimes end-to-end without a real IDE
-//! (PLAN.md §29, M0–M2).
+//! do, and [`TestHost`], a blocking harness over the asynchronous
+//! [`ExtensionHost`] that feeds it — used to drive extension runtimes
+//! end-to-end without a real IDE (PLAN.md §29).
 
+use futures::executor::block_on;
+use futures::StreamExt;
 use native_osscode_api::{CommandHost, EditorHost, MessageSeverity, WindowHost};
-use native_osscode_core::{ExtensionHost, HostError};
+use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_platform::NativePlatform;
-use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime};
+use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::time::Duration;
 
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
@@ -79,23 +84,89 @@ pub fn fixture_dir(name: &str) -> PathBuf {
     workspace_root().join("fixtures").join(name)
 }
 
+/// Blocking harness: each request is run to completion with `block_on`, then
+/// the notifications it produced are applied to the [`TestEditor`] — the
+/// role an IDE's own executor and UI thread play for real. Use
+/// [`TestHost::host`] to drive the async API directly (concurrent requests,
+/// cancellation).
+pub struct TestHost {
+    host: ExtensionHost,
+    notifications: Notifications,
+    editor: TestEditor,
+}
+
+impl TestHost {
+    pub fn new(host: ExtensionHost, notifications: Notifications) -> Self {
+        Self {
+            host,
+            notifications,
+            editor: TestEditor::default(),
+        }
+    }
+
+    pub fn host(&self) -> &ExtensionHost {
+        &self.host
+    }
+
+    pub fn kind(&self) -> RuntimeKind {
+        self.host.kind()
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.host.pid()
+    }
+
+    pub fn editor(&self) -> &TestEditor {
+        &self.editor
+    }
+
+    pub fn set_request_timeout(&self, timeout: Duration) {
+        self.host.set_request_timeout(timeout);
+    }
+
+    /// Applies the notifications received so far to the editor.
+    pub fn dispatch_ready(&mut self) {
+        self.notifications.dispatch_ready(&self.editor);
+    }
+
+    pub fn activate(&mut self) -> Result<(), HostError> {
+        let result = block_on(self.host.activate());
+        self.dispatch_ready();
+        result
+    }
+
+    pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
+        let result = block_on(self.host.execute_command(command));
+        self.dispatch_ready();
+        result
+    }
+
+    /// Stops the runtime and hands back the editor with everything it
+    /// recorded, including what the extension did while shutting down
+    /// (`deactivate()`): the notification stream is drained to its end.
+    pub fn shutdown(self) -> Result<(Option<ExitStatus>, TestEditor), HostError> {
+        let status = block_on(self.host.shutdown())?;
+        for notification in block_on(self.notifications.collect::<Vec<_>>()) {
+            notification.apply(&self.editor);
+        }
+        Ok((status, self.editor))
+    }
+}
+
 /// Launches `fixtures/<name>` under `runtime` with a fresh [`TestEditor`].
 /// The extension is not activated yet.
 pub fn launch_fixture_with_runtime(
     runtime: &dyn ExtensionRuntime,
     name: &str,
-) -> Result<ExtensionHost<TestEditor>, HostError> {
-    ExtensionHost::launch(
-        runtime,
-        &NativePlatform,
-        &fixture_dir(name),
-        TestEditor::default(),
-    )
+) -> Result<TestHost, HostError> {
+    let (host, notifications) =
+        ExtensionHost::launch(runtime, &NativePlatform, &fixture_dir(name))?;
+    Ok(TestHost::new(host, notifications))
 }
 
 /// Launches `fixtures/<name>` under the Node runtime with a fresh
 /// [`TestEditor`]. The extension is not activated yet.
-pub fn launch_fixture(name: &str) -> Result<ExtensionHost<TestEditor>, HostError> {
+pub fn launch_fixture(name: &str) -> Result<TestHost, HostError> {
     launch_fixture_with_runtime(&node_runtime(), name)
 }
 

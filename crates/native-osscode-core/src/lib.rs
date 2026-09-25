@@ -1,35 +1,54 @@
-//! Extension host core: drives one [`RuntimeSession`] and routes what the
-//! extension does to an [`EditorHost`] (PLAN.md §4). This is the piece that
-//! ties the M2 abstractions together:
+//! Extension host core: drives one [`RuntimeSession`] and turns what the
+//! extension does into editor [`Notification`]s (PLAN.md §4). This is the
+//! piece that ties the M2 abstractions together:
 //!
 //! ```text
 //! ExtensionRuntime ──launch──▶ RuntimeSession ──Transport──▶ runtime
 //!                                    ▲
-//!                              ExtensionHost ──▶ EditorHost (IDE)
+//!                  ExtensionHost (requests) + Notifications ──▶ EditorHost
 //! ```
+//!
+//! The API is asynchronous and executor-agnostic: requests return plain
+//! [`Future`]s (no tokio, no async runtime required), so the host fits
+//! whatever executor the editor already runs — GPUI's for Zed (PLAN.md §8,
+//! M15). Several requests can be in flight at once; dropping a request's
+//! future cancels it. The runtime is never on the editor's critical path
+//! (PLAN.md §3): a per-session driver thread reads the runtime, and the
+//! editor pulls [`Notifications`] on its own thread.
 
+use futures::channel::{mpsc, oneshot};
+use futures::future::{self, Either};
+use futures::Stream;
+use futures_timer::Delay;
 use native_osscode_api::{EditorHost, MessageSeverity};
 use native_osscode_platform::Platform;
-use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage};
+use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport};
 use native_osscode_runtime::{
-    ExtensionRuntime, LaunchError, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
+    ExtensionRuntime, LaunchError, RuntimeKind, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
 };
+use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
 use std::io;
 use std::path::Path;
+use std::pin::Pin;
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
+use std::thread;
+use std::time::Duration;
 
-/// How long [`ExtensionHost`] waits for the response to a request before
-/// giving up on it (see [`ExtensionHost::set_request_timeout`]).
+/// How long a request may wait for its response before it is cancelled
+/// (see [`ExtensionHost::set_request_timeout`]).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum HostError {
     Launch(LaunchError),
     Io(io::Error),
-    /// The runtime closed its channel (exited or crashed) while the host was
-    /// waiting for `waiting_for`.
+    /// The runtime closed its channel (exited or crashed) before answering
+    /// the request for `waiting_for`, or before it was even sent.
     RuntimeExited {
         waiting_for: &'static str,
     },
@@ -39,8 +58,8 @@ pub enum HostError {
         waiting_for: &'static str,
         after: Duration,
     },
-    /// The runtime reported an error (activation failure, throwing command,
-    /// unknown command, ...).
+    /// The runtime reported an error for this request (activation failure,
+    /// throwing command, unknown command, ...).
     Runtime(String),
 }
 
@@ -82,180 +101,467 @@ impl From<io::Error> for HostError {
     }
 }
 
-/// One extension running in one runtime, reflected into an editor `E`.
-pub struct ExtensionHost<E> {
-    session: RuntimeSession,
-    editor: E,
-    next_id: u64,
-    request_timeout: Duration,
+/// Something the extension did that the editor should reflect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notification {
+    /// `vscode.commands.registerCommand`.
+    RegisterCommand { command: String },
+    /// `vscode.window.show*Message`.
+    ShowMessage {
+        severity: MessageSeverity,
+        message: String,
+    },
+    /// A runtime error the host cannot tie to a request: the runtime could
+    /// not parse a line (so it cannot know its id), the host could not
+    /// parse one of the runtime's, or the connection broke. Errors the
+    /// runtime *can* attribute fail their request instead.
+    RuntimeError(String),
 }
 
-impl<E: EditorHost> ExtensionHost<E> {
+impl Notification {
+    /// Forwards to the matching [`EditorHost`] method. A
+    /// [`Notification::RuntimeError`] is shown as an error message.
+    pub fn apply(&self, editor: &dyn EditorHost) {
+        match self {
+            Notification::RegisterCommand { command } => {
+                editor.commands().register_command(command);
+            }
+            Notification::ShowMessage { severity, message } => {
+                editor.window().show_message(*severity, message);
+            }
+            Notification::RuntimeError(message) => {
+                editor
+                    .window()
+                    .show_message(MessageSeverity::Error, message);
+            }
+        }
+    }
+}
+
+/// Stream of [`Notification`]s from one runtime, in the order it sent them.
+/// Ends when the runtime exits or the host is shut down or dropped. Every
+/// notification the runtime sent before answering a request is available
+/// here by the time that request's future resolves.
+///
+/// Unbounded: an editor that keeps this stream must keep draining it.
+pub struct Notifications {
+    receiver: mpsc::UnboundedReceiver<Notification>,
+}
+
+impl Notifications {
+    /// Applies every notification already received to `editor`, without
+    /// waiting for more. Meant to be called on the editor's own thread.
+    pub fn dispatch_ready(&mut self, editor: &dyn EditorHost) {
+        while let Ok(notification) = self.receiver.try_recv() {
+            notification.apply(editor);
+        }
+    }
+}
+
+impl Stream for Notifications {
+    type Item = Notification;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Notification>> {
+        Pin::new(&mut self.receiver).poll_next(cx)
+    }
+}
+
+/// Outcome the driver hands to a waiting request: `Err` carries the
+/// runtime's error message.
+type Reply = Result<(), String>;
+
+#[derive(Default)]
+struct Requests {
+    pending: HashMap<RequestId, oneshot::Sender<Reply>>,
+    /// The runtime closed its channel: no response will ever arrive.
+    closed: bool,
+}
+
+/// State shared between the request futures and the driver thread.
+struct Shared {
+    transport: Arc<dyn Transport>,
+    requests: Mutex<Requests>,
+    next_id: AtomicU64,
+    request_timeout: Mutex<Duration>,
+}
+
+impl Shared {
+    fn requests(&self) -> MutexGuard<'_, Requests> {
+        // Critical sections below never panic; recover the data regardless.
+        self.requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn complete(&self, id: RequestId, reply: Reply) {
+        // Released before `send`, which wakes the waiting task: a waker that
+        // polls inline must not find the lock taken.
+        let waiter = self.requests().pending.remove(&id);
+        // No entry: a late answer to a cancelled request.
+        if let Some(waiter) = waiter {
+            let _ = waiter.send(reply);
+        }
+    }
+
+    /// Stops waiting for `id` and tells the runtime so. Returns whether the
+    /// request was still pending (false: its response already arrived).
+    fn cancel(&self, id: RequestId) -> bool {
+        let was_pending = self.requests().pending.remove(&id).is_some();
+        if was_pending {
+            // Best effort: a runtime that is gone has nothing to cancel.
+            let _ = self.transport.send(&HostMessage::Cancel { id });
+        }
+        was_pending
+    }
+
+    fn close(&self) {
+        let mut requests = self.requests();
+        requests.closed = true;
+        // Dropping the senders fails every waiter with `RuntimeExited`.
+        requests.pending.clear();
+    }
+}
+
+/// Cancels its request when dropped, unless disarmed because the request
+/// completed. This is what makes dropping a request future cancel it.
+struct CancelOnDrop<'a> {
+    shared: &'a Shared,
+    id: Option<RequestId>,
+}
+
+impl CancelOnDrop<'_> {
+    fn disarm(&mut self) {
+        self.id = None;
+    }
+
+    fn cancel(&mut self) -> bool {
+        self.id.take().is_some_and(|id| self.shared.cancel(id))
+    }
+}
+
+impl Drop for CancelOnDrop<'_> {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+/// Reads everything the runtime sends until its channel closes: responses
+/// complete their request, everything else becomes a notification.
+fn drive(shared: Arc<Shared>, notifications: mpsc::UnboundedSender<Notification>) {
+    let notify = |notification| {
+        // The editor dropped its `Notifications`; requests still work.
+        let _ = notifications.unbounded_send(notification);
+    };
+    loop {
+        let message = match shared.transport.recv() {
+            Ok(Some(message)) => message,
+            Ok(None) => break,
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                notify(Notification::RuntimeError(format!(
+                    "unreadable message from the runtime: {error}"
+                )));
+                continue;
+            }
+            Err(error) => {
+                notify(Notification::RuntimeError(format!(
+                    "lost the connection to the runtime: {error}"
+                )));
+                break;
+            }
+        };
+        match message {
+            RuntimeMessage::RegisterCommand { command } => {
+                notify(Notification::RegisterCommand { command });
+            }
+            RuntimeMessage::ShowInformationMessage { message } => {
+                notify(Notification::ShowMessage {
+                    severity: MessageSeverity::Information,
+                    message,
+                });
+            }
+            RuntimeMessage::Error { id: None, message } => {
+                notify(Notification::RuntimeError(message));
+            }
+            RuntimeMessage::Error {
+                id: Some(id),
+                message,
+            } => shared.complete(id, Err(message)),
+            RuntimeMessage::Activated { id } | RuntimeMessage::CommandExecuted { id } => {
+                shared.complete(id, Ok(()));
+            }
+        }
+    }
+    shared.close();
+}
+
+/// One extension running in one runtime. Every method takes `&self` and
+/// requests return futures, so several can be in flight at once; the host
+/// is `Send + Sync` and can be shared (`Arc`) with spawned tasks. Dropping
+/// it stops the runtime.
+pub struct ExtensionHost {
+    shared: Arc<Shared>,
+    kind: RuntimeKind,
+    /// `None` once shut down.
+    session: Mutex<Option<RuntimeSession>>,
+}
+
+impl ExtensionHost {
     /// Launches `extension_dir` in `runtime`. The extension is not activated
-    /// yet; call [`ExtensionHost::activate`].
+    /// yet; call [`ExtensionHost::activate`]. What the extension does is
+    /// delivered through the returned [`Notifications`].
     pub fn launch(
         runtime: &dyn ExtensionRuntime,
         platform: &dyn Platform,
         extension_dir: &Path,
-        editor: E,
-    ) -> Result<Self, HostError> {
+    ) -> Result<(Self, Notifications), HostError> {
         let session = runtime.launch(platform, extension_dir)?;
-        Ok(Self::with_session(session, editor))
+        Ok(Self::with_session(session))
     }
 
-    pub fn with_session(session: RuntimeSession, editor: E) -> Self {
-        Self {
-            session,
-            editor,
-            next_id: 1,
-            request_timeout: DEFAULT_REQUEST_TIMEOUT,
+    /// Starts driving an already running session.
+    pub fn with_session(session: RuntimeSession) -> (Self, Notifications) {
+        let shared = Arc::new(Shared {
+            transport: session.transport(),
+            requests: Mutex::default(),
+            next_id: AtomicU64::new(1),
+            request_timeout: Mutex::new(DEFAULT_REQUEST_TIMEOUT),
+        });
+        let (sender, receiver) = mpsc::unbounded();
+        let driver = shared.clone();
+        // Ends on its own when the runtime's channel closes (exit, crash,
+        // or the session killing it on shutdown/drop).
+        thread::spawn(move || drive(driver, sender));
+        let host = Self {
+            shared,
+            kind: session.kind(),
+            session: Mutex::new(Some(session)),
+        };
+        (host, Notifications { receiver })
+    }
+
+    pub fn kind(&self) -> RuntimeKind {
+        self.kind
+    }
+
+    /// OS process id of a local runtime that has not been shut down.
+    pub fn pid(&self) -> Option<u32> {
+        self.session().as_ref().and_then(RuntimeSession::pid)
+    }
+
+    fn session(&self) -> MutexGuard<'_, Option<RuntimeSession>> {
+        self.session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Maximum wait for the response to each request started afterwards.
+    /// On expiry the request is cancelled and fails with
+    /// [`HostError::Timeout`].
+    pub fn set_request_timeout(&self, timeout: Duration) {
+        *self
+            .shared
+            .request_timeout
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = timeout;
+    }
+
+    fn request_timeout(&self) -> Duration {
+        *self
+            .shared
+            .request_timeout
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Runs the extension's `activate()`.
+    pub fn activate(&self) -> impl Future<Output = Result<(), HostError>> + Send + '_ {
+        self.request("activation", |id| HostMessage::Activate { id })
+    }
+
+    /// Runs a registered command to completion.
+    pub fn execute_command<'a>(
+        &'a self,
+        command: &str,
+    ) -> impl Future<Output = Result<(), HostError>> + Send + 'a {
+        let command = command.to_string();
+        self.request("command completion", move |id| {
+            HostMessage::ExecuteCommand { id, command }
+        })
+    }
+
+    /// Sends the request built by `make` and waits for its response, the
+    /// request timeout, or the runtime exiting — whichever comes first.
+    /// Nothing is sent until the future is first polled.
+    async fn request(
+        &self,
+        waiting_for: &'static str,
+        make: impl FnOnce(RequestId) -> HostMessage,
+    ) -> Result<(), HostError> {
+        let id = RequestId(self.shared.next_id.fetch_add(1, Ordering::Relaxed));
+        let (reply, response) = oneshot::channel();
+        {
+            let mut requests = self.shared.requests();
+            if requests.closed {
+                return Err(HostError::RuntimeExited { waiting_for });
+            }
+            requests.pending.insert(id, reply);
         }
-    }
+        let mut guard = CancelOnDrop {
+            shared: &self.shared,
+            id: Some(id),
+        };
+        if let Err(error) = self.shared.transport.send(&make(id)) {
+            // Never reached the runtime: nothing to cancel.
+            guard.disarm();
+            self.shared.requests().pending.remove(&id);
+            return Err(if error.kind() == io::ErrorKind::BrokenPipe {
+                HostError::RuntimeExited { waiting_for }
+            } else {
+                error.into()
+            });
+        }
 
-    /// Maximum wait for the response to each subsequent request. On expiry
-    /// the request is cancelled and fails with [`HostError::Timeout`].
-    pub fn set_request_timeout(&mut self, timeout: Duration) {
-        self.request_timeout = timeout;
-    }
-
-    pub fn editor(&self) -> &E {
-        &self.editor
-    }
-
-    pub fn session(&self) -> &RuntimeSession {
-        &self.session
-    }
-
-    /// Runs the extension's `activate()`, forwarding what it does (command
-    /// registrations, ...) to the editor.
-    pub fn activate(&mut self) -> Result<(), HostError> {
-        let id = self.allocate_id();
-        self.session.send(&HostMessage::Activate { id })?;
-        self.wait_for_response(id, "activation")
-    }
-
-    /// Runs a registered command to completion, forwarding its side effects
-    /// (notifications, ...) to the editor.
-    pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
-        let id = self.allocate_id();
-        self.session.send(&HostMessage::ExecuteCommand {
-            id,
-            command: command.to_string(),
-        })?;
-        self.wait_for_response(id, "command completion")
+        let timeout = self.request_timeout();
+        let reply = match future::select(response, Delay::new(timeout)).await {
+            Either::Left((reply, _)) => reply,
+            Either::Right(((), response)) => {
+                if guard.cancel() {
+                    return Err(HostError::Timeout {
+                        waiting_for,
+                        after: timeout,
+                    });
+                }
+                // The response won the race against the timer.
+                response.await
+            }
+        };
+        guard.disarm();
+        match reply {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(message)) => Err(HostError::Runtime(message)),
+            Err(oneshot::Canceled) => Err(HostError::RuntimeExited { waiting_for }),
+        }
     }
 
     /// Stops the runtime (clean exit, or killed after the default grace
-    /// period) and gives the editor back.
-    pub fn shutdown(self) -> Result<(Option<ExitStatus>, E), HostError> {
-        self.shutdown_with_grace(DEFAULT_SHUTDOWN_GRACE)
+    /// period). Pending and later requests fail with
+    /// [`HostError::RuntimeExited`]; [`Notifications`] ends. Returns the
+    /// exit status of a local runtime; `None` for a remote one or when
+    /// already shut down.
+    pub async fn shutdown(&self) -> Result<Option<ExitStatus>, HostError> {
+        self.shutdown_with_grace(DEFAULT_SHUTDOWN_GRACE).await
     }
 
-    pub fn shutdown_with_grace(
-        self,
+    /// Stops the runtime, killing it if it has not exited after `grace`.
+    /// Waiting happens on a helper thread, never on the caller's executor.
+    pub async fn shutdown_with_grace(
+        &self,
         grace: Duration,
-    ) -> Result<(Option<ExitStatus>, E), HostError> {
-        let status = self.session.shutdown(grace)?;
-        Ok((status, self.editor))
-    }
-
-    fn allocate_id(&mut self) -> RequestId {
-        let id = RequestId(self.next_id);
-        self.next_id += 1;
-        id
-    }
-
-    /// Forwards notifications to the editor until the response to `id`
-    /// arrives. Responses to any other request (e.g. a late answer to a
-    /// cancelled one) are dropped. Notifications do not extend the
-    /// deadline: a chatty but stuck request still times out.
-    fn wait_for_response(
-        &mut self,
-        id: RequestId,
-        waiting_for: &'static str,
-    ) -> Result<(), HostError> {
-        let deadline = Instant::now() + self.request_timeout;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let message = match self.session.recv_timeout(remaining) {
-                Ok(Some(message)) => message,
-                Ok(None) => return Err(HostError::RuntimeExited { waiting_for }),
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    // Best effort: if the runtime is gone, the timeout is
-                    // still the error worth reporting.
-                    let _ = self.session.send(&HostMessage::Cancel { id });
-                    return Err(HostError::Timeout {
-                        waiting_for,
-                        after: self.request_timeout,
-                    });
-                }
-                Err(error) => return Err(error.into()),
-            };
-            match message {
-                RuntimeMessage::RegisterCommand { command } => {
-                    self.editor.commands().register_command(&command);
-                }
-                RuntimeMessage::ShowInformationMessage { message } => {
-                    self.editor
-                        .window()
-                        .show_message(MessageSeverity::Information, &message);
-                }
-                RuntimeMessage::Error {
-                    id: None, message, ..
-                } => return Err(HostError::Runtime(message)),
-                RuntimeMessage::Error {
-                    id: Some(answered),
-                    message,
-                } if answered == id => return Err(HostError::Runtime(message)),
-                response if response.response_to() == Some(id) => return Ok(()),
-                _stale => {}
-            }
-        }
+    ) -> Result<Option<ExitStatus>, HostError> {
+        let Some(session) = self.session().take() else {
+            return Ok(None);
+        };
+        self.shared.close();
+        let (done, status) = oneshot::channel();
+        thread::spawn(move || {
+            let _ = done.send(session.shutdown(grace));
+        });
+        let status = status
+            .await
+            .map_err(|_| io::Error::other("runtime shutdown thread panicked"))??;
+        Ok(status)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::executor::block_on;
+    use futures::future::{self, Either, FutureExt};
+    use futures_timer::Delay;
     use native_osscode_api::{CommandHost, WindowHost};
-    use native_osscode_protocol::{RequestId, Transport};
+    use native_osscode_protocol::Transport;
     use native_osscode_runtime::RuntimeKind;
     use std::cell::RefCell;
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Mutex};
 
-    /// Replies to each host message with a canned list of runtime messages.
-    /// Once the replies run out it either reports a closed channel or, when
-    /// `silent`, behaves like a live runtime that never answers.
+    type Script = Vec<(HostMessage, Vec<RuntimeMessage>)>;
+    type Sent = Arc<Mutex<Vec<HostMessage>>>;
+
+    /// Replies to each scripted host message with canned runtime messages,
+    /// delivered through a real blocking channel like a live runtime's.
+    /// Unscripted messages (`Cancel`, `Shutdown`) are only recorded. Once
+    /// the script is exhausted it either closes the channel (the runtime
+    /// exits) or, when `silent`, stays open and quiet forever.
     struct ScriptedTransport {
-        script: VecDeque<(HostMessage, Vec<RuntimeMessage>)>,
-        pending: VecDeque<RuntimeMessage>,
-        sent: Arc<Mutex<Vec<HostMessage>>>,
+        script: Mutex<VecDeque<(HostMessage, Vec<RuntimeMessage>)>>,
+        sent: Sent,
+        replies: Mutex<Option<mpsc::Sender<RuntimeMessage>>>,
+        incoming: Mutex<mpsc::Receiver<RuntimeMessage>>,
         silent: bool,
+        /// The runtime can no longer receive (its stdin is closed).
+        refuse_sends: bool,
     }
 
     impl Transport for ScriptedTransport {
-        fn send(&mut self, message: &HostMessage) -> io::Result<()> {
+        fn send(&self, message: &HostMessage) -> io::Result<()> {
+            if self.refuse_sends {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
             self.sent.lock().unwrap().push(message.clone());
-            if let Some((expected, replies)) = self.script.pop_front() {
+            let mut script = self.script.lock().unwrap();
+            let is_request = matches!(
+                message,
+                HostMessage::Activate { .. } | HostMessage::ExecuteCommand { .. }
+            );
+            if is_request {
+                let (expected, replies) = script.pop_front().expect("unscripted request");
                 assert_eq!(&expected, message);
-                self.pending.extend(replies);
+                let mut sender = self.replies.lock().unwrap();
+                for reply in replies {
+                    sender.as_ref().unwrap().send(reply).unwrap();
+                }
+                if script.is_empty() && !self.silent {
+                    sender.take();
+                }
             }
             Ok(())
         }
 
-        fn recv(&mut self) -> io::Result<Option<RuntimeMessage>> {
-            assert!(!self.silent, "would block forever");
-            Ok(self.pending.pop_front())
+        fn recv(&self) -> io::Result<Option<RuntimeMessage>> {
+            Ok(self.incoming.lock().unwrap().recv().ok())
         }
 
-        fn recv_timeout(&mut self, _timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
-            match self.pending.pop_front() {
-                Some(message) => Ok(Some(message)),
-                None if self.silent => Err(io::Error::new(io::ErrorKind::TimedOut, "silent")),
-                None => Ok(None),
+        fn recv_timeout(&self, timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+            match self.incoming.lock().unwrap().recv_timeout(timeout) {
+                Ok(message) => Ok(Some(message)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "silent"))
+                }
             }
         }
+
+        fn close(&self) {
+            self.replies.lock().unwrap().take();
+        }
+    }
+
+    /// Transport whose stream breaks with an I/O error.
+    struct BrokenStream;
+
+    impl Transport for BrokenStream {
+        fn send(&self, _message: &HostMessage) -> io::Result<()> {
+            Ok(())
+        }
+        fn recv(&self) -> io::Result<Option<RuntimeMessage>> {
+            Err(io::ErrorKind::ConnectionReset.into())
+        }
+        fn recv_timeout(&self, _timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+            self.recv()
+        }
+        fn close(&self) {}
     }
 
     #[derive(Default)]
@@ -287,39 +593,63 @@ mod tests {
         }
     }
 
-    type Sent = Arc<Mutex<Vec<HostMessage>>>;
+    fn scripted_host(script: Script, silent: bool) -> (ExtensionHost, Notifications, Sent) {
+        scripted_host_with(script, silent, false)
+    }
 
-    fn host(script: Vec<(HostMessage, Vec<RuntimeMessage>)>) -> (ExtensionHost<Recorder>, Sent) {
+    fn scripted_host_with(
+        script: Script,
+        silent: bool,
+        refuse_sends: bool,
+    ) -> (ExtensionHost, Notifications, Sent) {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (replies, incoming) = mpsc::channel();
+        let transport = ScriptedTransport {
+            script: Mutex::new(script.into()),
+            sent: sent.clone(),
+            replies: Mutex::new(Some(replies)),
+            incoming: Mutex::new(incoming),
+            silent,
+            refuse_sends,
+        };
+        let session = RuntimeSession::from_transport(RuntimeKind::Node, Box::new(transport));
+        let (host, notifications) = ExtensionHost::with_session(session);
+        (host, notifications, sent)
+    }
+
+    /// Runtime that answers the script, then exits.
+    fn host(script: Script) -> (ExtensionHost, Notifications, Sent) {
         scripted_host(script, false)
     }
 
-    fn silent_host(
-        script: Vec<(HostMessage, Vec<RuntimeMessage>)>,
-    ) -> (ExtensionHost<Recorder>, Sent) {
+    /// Runtime that answers the script, then stays alive but never answers.
+    fn silent_host(script: Script) -> (ExtensionHost, Notifications, Sent) {
         scripted_host(script, true)
     }
 
-    fn scripted_host(
-        script: Vec<(HostMessage, Vec<RuntimeMessage>)>,
-        silent: bool,
-    ) -> (ExtensionHost<Recorder>, Sent) {
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        let transport = ScriptedTransport {
-            script: script.into(),
-            pending: VecDeque::new(),
-            sent: sent.clone(),
-            silent,
-        };
-        let session = RuntimeSession::from_transport(RuntimeKind::Node, Box::new(transport));
-        (
-            ExtensionHost::with_session(session, Recorder::default()),
-            sent,
-        )
+    /// Next item of the stream (`None` once it ended), failing the test
+    /// instead of hanging if nothing comes.
+    fn next_within(notifications: &mut Notifications) -> Option<Notification> {
+        use futures::StreamExt;
+        match block_on(future::select(
+            notifications.next(),
+            Delay::new(Duration::from_secs(5)),
+        )) {
+            Either::Left((next, _)) => next,
+            Either::Right(_) => panic!("no notification and no end of stream within 5s"),
+        }
+    }
+
+    fn execute(id: u64, command: &str) -> HostMessage {
+        HostMessage::ExecuteCommand {
+            id: RequestId(id),
+            command: command.into(),
+        }
     }
 
     #[test]
-    fn routes_runtime_messages_to_the_editor() {
-        let (mut host, sent) = host(vec![
+    fn notifications_sent_before_a_response_are_ready_when_it_resolves() {
+        let (host, mut notifications, sent) = host(vec![
             (
                 HostMessage::Activate { id: RequestId(1) },
                 vec![
@@ -330,10 +660,7 @@ mod tests {
                 ],
             ),
             (
-                HostMessage::ExecuteCommand {
-                    id: RequestId(2),
-                    command: "a.run".into(),
-                },
+                execute(2, "a.run"),
                 vec![
                     RuntimeMessage::ShowInformationMessage {
                         message: "hi".into(),
@@ -342,57 +669,66 @@ mod tests {
                 ],
             ),
         ]);
+        let editor = Recorder::default();
 
-        host.activate().unwrap();
-        assert_eq!(*host.editor().commands.borrow(), vec!["a.run".to_string()]);
+        block_on(host.activate()).unwrap();
+        notifications.dispatch_ready(&editor);
+        assert_eq!(*editor.commands.borrow(), vec!["a.run".to_string()]);
 
-        host.execute_command("a.run").unwrap();
+        block_on(host.execute_command("a.run")).unwrap();
+        notifications.dispatch_ready(&editor);
         assert_eq!(
-            *host.editor().messages.borrow(),
+            *editor.messages.borrow(),
             vec![(MessageSeverity::Information, "hi".to_string())]
         );
 
-        let (status, _editor) = host.shutdown().unwrap();
+        let status = block_on(host.shutdown()).unwrap();
         assert_eq!(status, None, "no local process behind a scripted transport");
         assert_eq!(sent.lock().unwrap().last(), Some(&HostMessage::Shutdown));
     }
 
     #[test]
-    fn runtime_error_fails_the_pending_request() {
-        let (mut host, _) = host(vec![(
+    fn runtime_error_fails_its_request() {
+        let (host, _, _) = host(vec![(
             HostMessage::Activate { id: RequestId(1) },
             vec![RuntimeMessage::Error {
                 id: Some(RequestId(1)),
                 message: "boom".into(),
             }],
         )]);
-        match host.activate() {
+        match block_on(host.activate()) {
             Err(HostError::Runtime(message)) => assert_eq!(message, "boom"),
             other => panic!("expected runtime error, got {other:?}"),
         }
     }
 
     #[test]
-    fn error_not_tied_to_a_request_fails_the_pending_one() {
-        let (mut host, _) = host(vec![(
+    fn error_not_tied_to_a_request_is_a_notification() {
+        // With several requests in flight there is no way to know which one
+        // an id-less error belongs to, so none of them is failed by it.
+        let (host, mut notifications, _) = host(vec![(
             HostMessage::Activate { id: RequestId(1) },
-            vec![RuntimeMessage::Error {
-                id: None,
-                message: "invalid json".into(),
-            }],
+            vec![
+                RuntimeMessage::Error {
+                    id: None,
+                    message: "invalid json".into(),
+                },
+                RuntimeMessage::Activated { id: RequestId(1) },
+            ],
         )]);
-        assert!(matches!(host.activate(), Err(HostError::Runtime(_))));
+        let editor = Recorder::default();
+        block_on(host.activate()).unwrap();
+        notifications.dispatch_ready(&editor);
+        assert_eq!(
+            *editor.messages.borrow(),
+            vec![(MessageSeverity::Error, "invalid json".to_string())]
+        );
     }
 
     #[test]
     fn responses_to_other_requests_are_ignored() {
-        // A late answer to an earlier (e.g. cancelled) request must neither
-        // complete nor fail the one being waited on.
-        let (mut host, _) = host(vec![(
-            HostMessage::ExecuteCommand {
-                id: RequestId(1),
-                command: "a.run".into(),
-            },
+        let (host, _, _) = host(vec![(
+            execute(1, "a.run"),
             vec![
                 RuntimeMessage::CommandExecuted { id: RequestId(41) },
                 RuntimeMessage::Error {
@@ -402,48 +738,82 @@ mod tests {
                 RuntimeMessage::CommandExecuted { id: RequestId(1) },
             ],
         )]);
-        host.execute_command("a.run").unwrap();
+        block_on(host.execute_command("a.run")).unwrap();
     }
 
     #[test]
     fn each_request_gets_a_fresh_id() {
-        let (mut host, sent) = host(vec![
+        let (host, _, sent) = host(vec![
             (
                 HostMessage::Activate { id: RequestId(1) },
                 vec![RuntimeMessage::Activated { id: RequestId(1) }],
             ),
             (
-                HostMessage::ExecuteCommand {
-                    id: RequestId(2),
-                    command: "a".into(),
-                },
+                execute(2, "a"),
                 vec![RuntimeMessage::CommandExecuted { id: RequestId(2) }],
             ),
             (
-                HostMessage::ExecuteCommand {
-                    id: RequestId(3),
-                    command: "a".into(),
-                },
+                execute(3, "a"),
                 vec![RuntimeMessage::CommandExecuted { id: RequestId(3) }],
             ),
         ]);
-        host.activate().unwrap();
-        host.execute_command("a").unwrap();
-        host.execute_command("a").unwrap();
+        block_on(host.activate()).unwrap();
+        block_on(host.execute_command("a")).unwrap();
+        block_on(host.execute_command("a")).unwrap();
         assert_eq!(sent.lock().unwrap().len(), 3);
     }
 
     #[test]
-    fn unanswered_request_times_out_and_is_cancelled() {
-        let (mut host, sent) = silent_host(vec![(
-            HostMessage::ExecuteCommand {
-                id: RequestId(1),
-                command: "slow".into(),
-            },
-            vec![],
+    fn concurrent_requests_complete_independently() {
+        // "slow" never answers; "fast", sent after it, must not wait for it.
+        let (host, _, sent) = silent_host(vec![
+            (execute(1, "slow"), vec![]),
+            (
+                execute(2, "fast"),
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(2) }],
+            ),
+        ]);
+        let slow = host.execute_command("slow");
+        let fast = host.execute_command("fast");
+        match block_on(future::select(Box::pin(slow), Box::pin(fast))) {
+            Either::Right((result, slow)) => {
+                result.unwrap();
+                drop(slow);
+            }
+            Either::Left((result, _)) => panic!("slow finished first: {result:?}"),
+        }
+        assert_eq!(
+            sent.lock().unwrap().last(),
+            Some(&HostMessage::Cancel { id: RequestId(1) }),
+            "the abandoned slow request must be cancelled"
+        );
+    }
+
+    #[test]
+    fn dropping_a_request_cancels_it() {
+        let (host, _, sent) = silent_host(vec![(execute(1, "slow"), vec![])]);
+        assert!(host.execute_command("slow").now_or_never().is_none());
+        assert_eq!(
+            sent.lock().unwrap().last(),
+            Some(&HostMessage::Cancel { id: RequestId(1) })
+        );
+    }
+
+    #[test]
+    fn a_completed_request_is_not_cancelled() {
+        let (host, _, sent) = host(vec![(
+            execute(1, "a"),
+            vec![RuntimeMessage::CommandExecuted { id: RequestId(1) }],
         )]);
+        block_on(host.execute_command("a")).unwrap();
+        assert_eq!(*sent.lock().unwrap(), vec![execute(1, "a")]);
+    }
+
+    #[test]
+    fn unanswered_request_times_out_and_is_cancelled() {
+        let (host, _, sent) = silent_host(vec![(execute(1, "slow"), vec![])]);
         host.set_request_timeout(Duration::from_millis(10));
-        match host.execute_command("slow") {
+        match block_on(host.execute_command("slow")) {
             Err(HostError::Timeout {
                 waiting_for: "command completion",
                 after,
@@ -452,41 +822,113 @@ mod tests {
         }
         assert_eq!(
             sent.lock().unwrap().last(),
-            Some(&HostMessage::Cancel { id: RequestId(1) }),
-            "the runtime must be told to drop the abandoned request"
+            Some(&HostMessage::Cancel { id: RequestId(1) })
         );
     }
 
     #[test]
     fn notifications_still_arrive_before_a_timeout() {
-        let (mut host, _) = silent_host(vec![(
-            HostMessage::ExecuteCommand {
-                id: RequestId(1),
-                command: "slow".into(),
-            },
+        let (host, mut notifications, _) = silent_host(vec![(
+            execute(1, "slow"),
             vec![RuntimeMessage::ShowInformationMessage {
                 message: "working".into(),
             }],
         )]);
-        host.set_request_timeout(Duration::from_millis(10));
+        host.set_request_timeout(Duration::from_millis(50));
         assert!(matches!(
-            host.execute_command("slow"),
+            block_on(host.execute_command("slow")),
             Err(HostError::Timeout { .. })
         ));
+        // Only responses order notifications; after a timeout, wait for it.
         assert_eq!(
-            *host.editor().messages.borrow(),
-            vec![(MessageSeverity::Information, "working".to_string())]
+            next_within(&mut notifications),
+            Some(Notification::ShowMessage {
+                severity: MessageSeverity::Information,
+                message: "working".into()
+            })
         );
     }
 
     #[test]
-    fn closed_channel_is_reported() {
-        let (mut host, _) = host(vec![(HostMessage::Activate { id: RequestId(1) }, vec![])]);
+    fn runtime_exit_fails_pending_and_later_requests() {
+        let (host, _, _) = host(vec![(HostMessage::Activate { id: RequestId(1) }, vec![])]);
         assert!(matches!(
-            host.activate(),
+            block_on(host.activate()),
             Err(HostError::RuntimeExited {
                 waiting_for: "activation"
             })
         ));
+        assert!(matches!(
+            block_on(host.execute_command("a")),
+            Err(HostError::RuntimeExited { .. })
+        ));
+    }
+
+    #[test]
+    fn host_and_request_futures_can_move_across_threads() {
+        fn send_sync<T: Send + Sync>() {}
+        fn send<T: Send>(_: &T) {}
+        send_sync::<ExtensionHost>();
+        let (host, notifications, _) = silent_host(vec![]);
+        send(&host.execute_command("a"));
+        send(&notifications);
+    }
+
+    #[test]
+    fn a_runtime_that_cannot_receive_is_reported_as_exited() {
+        let (host, _, sent) = scripted_host_with(vec![], true, true);
+        assert!(matches!(
+            block_on(host.execute_command("a")),
+            Err(HostError::RuntimeExited {
+                waiting_for: "command completion"
+            })
+        ));
+        assert!(sent.lock().unwrap().is_empty(), "nothing to cancel");
+    }
+
+    #[test]
+    fn a_broken_stream_is_reported_before_notifications_end() {
+        let session = RuntimeSession::from_transport(RuntimeKind::Node, Box::new(BrokenStream));
+        let (host, mut notifications) = ExtensionHost::with_session(session);
+        match next_within(&mut notifications) {
+            Some(Notification::RuntimeError(message)) => {
+                assert!(message.contains("connection reset"), "{message}")
+            }
+            other => panic!("expected a runtime error, got {other:?}"),
+        }
+        assert_eq!(next_within(&mut notifications), None);
+        assert!(matches!(
+            block_on(host.activate()),
+            Err(HostError::RuntimeExited { .. })
+        ));
+    }
+
+    #[test]
+    fn shutdown_ends_notifications_even_if_the_runtime_never_closes() {
+        // A remote runtime does not close the channel for us.
+        let (host, mut notifications, sent) = silent_host(vec![]);
+        assert_eq!(block_on(host.shutdown()).unwrap(), None);
+        assert_eq!(next_within(&mut notifications), None);
+        assert_eq!(*sent.lock().unwrap(), vec![HostMessage::Shutdown]);
+    }
+
+    #[test]
+    fn dropping_the_host_ends_notifications_even_if_the_runtime_never_closes() {
+        let (host, mut notifications, _) = silent_host(vec![]);
+        drop(host);
+        assert_eq!(next_within(&mut notifications), None);
+    }
+
+    #[test]
+    fn a_shared_host_can_be_shut_down_and_then_refuses_requests() {
+        let (host, _, _) = silent_host(vec![]);
+        let host = Arc::new(host);
+        block_on(host.shutdown()).unwrap();
+        assert!(matches!(
+            block_on(host.execute_command("a")),
+            Err(HostError::RuntimeExited { .. })
+        ));
+        assert!(matches!(block_on(host.shutdown()), Ok(None)), "idempotent");
+        assert_eq!(host.pid(), None);
     }
 }

@@ -27,7 +27,7 @@ fn measure(runtime: &dyn ExtensionRuntime) -> Measurement {
         .unwrap_or_else(|error| panic!("activate under {}: {error}", runtime.kind()));
     let startup = started.elapsed();
 
-    let pid = host.session().pid().expect("local process");
+    let pid = host.pid().expect("local process");
     let rss_kb = rss::read_rss_kb(Os::current(), pid);
 
     host.shutdown()

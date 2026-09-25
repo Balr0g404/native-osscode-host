@@ -24,7 +24,7 @@ cancellation.
 ```text
 crates/
 ├── native-osscode-api        EditorHost API an IDE implements (commands, window)
-├── native-osscode-core       ExtensionHost: routes runtime messages to an EditorHost
+├── native-osscode-core       ExtensionHost: async, executor-agnostic requests + Notifications stream
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
@@ -97,9 +97,26 @@ activation, and reads each process's RSS right after — a first measurement
 (PLAN.md §38: no optimization without measurement), not a target or a
 claim that either runtime is faster in general.
 
-License checks (`cargo-deny`/`cargo-about`, PLAN.md §9) are deferred until
-the dependency graph is non-trivial; today's only third-party dependencies
-are `serde` and `serde_json` (MIT OR Apache-2.0).
+## Async API
+
+`ExtensionHost` requests (`activate`, `execute_command`) return plain
+`Future`s that run on any executor — no tokio or other async runtime is
+required, so the host fits the editor's own executor (GPUI's, for Zed).
+Several requests can be in flight at once, dropping a request's future
+cancels it, and each request has a timeout (`set_request_timeout`, 30 s by
+default). The host is `Send + Sync` with `&self` methods throughout
+(`shutdown` included), so it can live in an `Arc` shared with spawned
+tasks. Nothing it does blocks the caller's executor: sending only queues
+the message for a writer thread, and a runtime that stops reading its stdin
+cannot freeze the editor (PLAN.md §3). What the extension does arrives through the separate
+`Notifications` stream, which the editor consumes on its own thread —
+`Notifications::dispatch_ready(&editor)` applies everything received so far
+to an `EditorHost`. `native-osscode-testkit`'s `TestHost` is a blocking
+wrapper over all this for tests.
+
+License checks (`cargo-deny`/`cargo-about`, PLAN.md §9) are still to be
+wired up. Third-party dependencies today: `serde`/`serde_json` (protocol),
+`futures` and `futures-timer` (async host) — all MIT OR Apache-2.0.
 
 ## License
 

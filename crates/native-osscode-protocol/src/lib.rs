@@ -110,75 +110,171 @@ pub mod jsonl {
 /// §21). The M0 stdin/stdout JSON Lines stream is one implementation;
 /// Unix sockets, Named Pipes or a remote connection can be added later
 /// without touching the code that drives the runtime.
-pub trait Transport: Send {
-    fn send(&mut self, message: &HostMessage) -> std::io::Result<()>;
+///
+/// Shared (`&self`, `Sync`): one thread receives while any number of
+/// callers send. Contract for implementations:
+/// - `send` must never block on the runtime (it runs on the editor's
+///   executor, PLAN.md §3): queue the message and write it elsewhere.
+/// - a blocked `recv` must not hold up `send`.
+/// - `close` must make a blocked or later `recv` return `Ok(None)` and
+///   later `send`s fail, even if the peer is still alive (a remote runtime
+///   will not close the channel for us).
+pub trait Transport: Send + Sync {
+    /// Queues `message`. Fails with [`std::io::ErrorKind::BrokenPipe`] once
+    /// the runtime can no longer receive (it exited, or the transport was
+    /// closed). A write failure is only reported by a later `send`.
+    fn send(&self, message: &HostMessage) -> std::io::Result<()>;
 
-    /// Blocks until the next message arrives. `Ok(None)` means the runtime
-    /// closed the channel.
-    fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>>;
+    /// Blocks until the next message arrives. `Ok(None)` means the channel
+    /// is closed: the runtime exited, or [`Transport::close`] was called.
+    fn recv(&self) -> std::io::Result<Option<RuntimeMessage>>;
 
     /// Like [`Transport::recv`], but fails with
     /// [`std::io::ErrorKind::TimedOut`] if nothing arrives within
     /// `timeout`.
-    fn recv_timeout(
-        &mut self,
-        timeout: std::time::Duration,
-    ) -> std::io::Result<Option<RuntimeMessage>>;
+    fn recv_timeout(&self, timeout: std::time::Duration)
+        -> std::io::Result<Option<RuntimeMessage>>;
+
+    /// Closes both directions. Messages already received are still
+    /// returned by `recv` before it reports the end of the stream.
+    fn close(&self);
+}
+
+/// What the reader thread (or [`Transport::close`]) hands to `recv`.
+enum Incoming {
+    Message(std::io::Result<RuntimeMessage>),
+    Closed,
 }
 
 /// [`Transport`] over any pair of byte streams, one JSON object per line.
 ///
-/// Reading happens on a dedicated thread feeding a channel: `std` offers no
-/// portable timed read on a child process's pipe, and this keeps the
-/// workspace free of an async runtime or a polling crate. The thread ends
-/// when the stream reaches EOF (the runtime exited or was killed) or the
-/// transport is dropped.
-pub struct JsonLinesTransport<W> {
-    incoming: std::sync::mpsc::Receiver<std::io::Result<RuntimeMessage>>,
-    writer: W,
+/// Reading and writing each happen on a dedicated thread connected by a
+/// channel: `std` offers neither a timed read nor a non-blocking write on a
+/// child process's pipes, and this keeps the workspace free of an async
+/// runtime or a polling crate. So `send` never blocks, even on a runtime
+/// that stopped reading its stdin. The writer thread ends (dropping, hence
+/// closing, the stream) when the transport is closed or dropped; the reader
+/// thread at EOF (the runtime exited or was killed).
+pub struct JsonLinesTransport {
+    outgoing: std::sync::Mutex<Option<std::sync::mpsc::Sender<HostMessage>>>,
+    // Separate lock from `outgoing`: a receiver blocked here never holds up
+    // a sender.
+    incoming: std::sync::Mutex<std::sync::mpsc::Receiver<Incoming>>,
+    /// Lets `close` wake a `recv` blocked on a peer that never closes.
+    closer: std::sync::Mutex<Option<std::sync::mpsc::Sender<Incoming>>>,
+    closed: std::sync::atomic::AtomicBool,
 }
 
-impl<W: std::io::Write> JsonLinesTransport<W> {
-    pub fn new<R: std::io::BufRead + Send + 'static>(mut reader: R, writer: W) -> Self {
-        let (sender, incoming) = std::sync::mpsc::channel();
+impl JsonLinesTransport {
+    pub fn new<R, W>(mut reader: R, mut writer: W) -> Self
+    where
+        R: std::io::BufRead + Send + 'static,
+        W: std::io::Write + Send + 'static,
+    {
+        let (incoming_sender, incoming) = std::sync::mpsc::channel();
+        let closer = incoming_sender.clone();
+        // `closer` keeps the channel connected, so the end of the stream
+        // is signalled explicitly rather than by the sender disappearing.
         std::thread::spawn(move || loop {
             let message = match jsonl::read_message(&mut reader) {
                 Ok(Some(message)) => Ok(message),
-                Ok(None) => return,
+                Ok(None) => {
+                    let _ = incoming_sender.send(Incoming::Closed);
+                    return;
+                }
                 // One bad line is reported but does not end the stream.
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
                 Err(error) => {
-                    let _ = sender.send(Err(error));
+                    let _ = incoming_sender.send(Incoming::Message(Err(error)));
+                    let _ = incoming_sender.send(Incoming::Closed);
                     return;
                 }
             };
-            if sender.send(message).is_err() {
+            if incoming_sender.send(Incoming::Message(message)).is_err() {
                 return;
             }
         });
-        Self { incoming, writer }
+
+        let (outgoing, to_write) = std::sync::mpsc::channel::<HostMessage>();
+        std::thread::spawn(move || {
+            for message in to_write {
+                if jsonl::write_message(&mut writer, &message).is_err() {
+                    // The runtime is gone; dropping `to_write` makes the
+                    // next `send` fail.
+                    return;
+                }
+            }
+        });
+
+        Self {
+            outgoing: std::sync::Mutex::new(Some(outgoing)),
+            incoming: std::sync::Mutex::new(incoming),
+            closer: std::sync::Mutex::new(Some(closer)),
+            closed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn received(&self, incoming: Incoming) -> std::io::Result<Option<RuntimeMessage>> {
+        match incoming {
+            Incoming::Message(message) => message.map(Some),
+            Incoming::Closed => {
+                self.closed
+                    .store(true, std::sync::atomic::Ordering::Release);
+                Ok(None)
+            }
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
-impl<W: std::io::Write + Send> Transport for JsonLinesTransport<W> {
-    fn send(&mut self, message: &HostMessage) -> std::io::Result<()> {
-        jsonl::write_message(&mut self.writer, message)
+fn poisoned<T>(_: T) -> std::io::Error {
+    std::io::Error::other("transport lock poisoned by a panicking thread")
+}
+
+fn broken_pipe() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        "the runtime can no longer receive messages",
+    )
+}
+
+impl Transport for JsonLinesTransport {
+    fn send(&self, message: &HostMessage) -> std::io::Result<()> {
+        let outgoing = self.outgoing.lock().map_err(poisoned)?;
+        match outgoing.as_ref() {
+            Some(sender) => sender.send(message.clone()).map_err(|_| broken_pipe()),
+            None => Err(broken_pipe()),
+        }
     }
 
-    fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>> {
-        match self.incoming.recv() {
-            Ok(message) => message.map(Some),
+    fn recv(&self) -> std::io::Result<Option<RuntimeMessage>> {
+        if self.is_closed() {
+            return Ok(None);
+        }
+        match self.incoming.lock().map_err(poisoned)?.recv() {
+            Ok(incoming) => self.received(incoming),
             Err(std::sync::mpsc::RecvError) => Ok(None),
         }
     }
 
     fn recv_timeout(
-        &mut self,
+        &self,
         timeout: std::time::Duration,
     ) -> std::io::Result<Option<RuntimeMessage>> {
         use std::sync::mpsc::RecvTimeoutError;
-        match self.incoming.recv_timeout(timeout) {
-            Ok(message) => message.map(Some),
+        if self.is_closed() {
+            return Ok(None);
+        }
+        match self
+            .incoming
+            .lock()
+            .map_err(poisoned)?
+            .recv_timeout(timeout)
+        {
+            Ok(incoming) => self.received(incoming),
             Err(RecvTimeoutError::Disconnected) => Ok(None),
             Err(RecvTimeoutError::Timeout) => Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
@@ -186,12 +282,26 @@ impl<W: std::io::Write + Send> Transport for JsonLinesTransport<W> {
             )),
         }
     }
+
+    fn close(&self) {
+        if let Ok(mut outgoing) = self.outgoing.lock() {
+            // Ends the writer thread, which drops (closes) the stream.
+            outgoing.take();
+        }
+        if let Ok(mut closer) = self.closer.lock() {
+            if let Some(closer) = closer.take() {
+                let _ = closer.send(Incoming::Closed);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufReader;
+    use std::io::{BufReader, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn round_trips_host_messages() {
@@ -251,19 +361,34 @@ mod tests {
         assert_eq!(decoded, None);
     }
 
-    #[test]
-    fn json_lines_transport_reads_and_writes() {
-        let input = b"{\"type\":\"command_executed\",\"id\":1}\n";
-        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
-        transport
-            .send(&HostMessage::Activate { id: RequestId(1) })
-            .unwrap();
-        assert_eq!(
-            transport.recv().unwrap(),
-            Some(RuntimeMessage::CommandExecuted { id: RequestId(1) })
-        );
-        assert_eq!(transport.recv().unwrap(), None);
-        assert_eq!(transport.writer, b"{\"type\":\"activate\",\"id\":1}\n");
+    /// In-memory stream the test can inspect while the writer thread owns
+    /// it.
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedBuf {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SharedBuf {
+        /// Writes happen on another thread: wait (bounded) for them.
+        fn wait_for(&self, expected: &[u8]) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while *self.0.lock().unwrap() != expected {
+                assert!(
+                    Instant::now() < deadline,
+                    "wrote {:?}",
+                    String::from_utf8_lossy(&self.0.lock().unwrap())
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     /// A byte stream that never produces data nor EOF, like a runtime
@@ -272,27 +397,149 @@ mod tests {
 
     impl std::io::Read for Silent {
         fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
-            std::thread::sleep(std::time::Duration::from_secs(3600));
+            std::thread::sleep(Duration::from_secs(3600));
             Ok(0)
         }
     }
 
+    /// A runtime that stopped reading its stdin: every write blocks.
+    struct Stuck;
+
+    impl Write for Stuck {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(3600));
+            Ok(0)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A runtime that is gone: every write fails.
+    struct Gone;
+
+    impl Write for Gone {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn json_lines_transport_reads_and_writes() {
+        let input = b"{\"type\":\"command_executed\",\"id\":1}\n";
+        let written = SharedBuf::default();
+        let transport = JsonLinesTransport::new(BufReader::new(&input[..]), written.clone());
+        transport
+            .send(&HostMessage::Activate { id: RequestId(1) })
+            .unwrap();
+        assert_eq!(
+            transport.recv().unwrap(),
+            Some(RuntimeMessage::CommandExecuted { id: RequestId(1) })
+        );
+        assert_eq!(transport.recv().unwrap(), None);
+        written.wait_for(b"{\"type\":\"activate\",\"id\":1}\n");
+    }
+
+    #[test]
+    fn transport_can_be_shared_between_a_reader_and_writers() {
+        fn shareable<T: Send + Sync>(_: &T) {}
+        let written = SharedBuf::default();
+        let transport = JsonLinesTransport::new(BufReader::new(Silent), written.clone());
+        shareable(&transport);
+        let transport = Arc::new(transport);
+        let writer = {
+            let transport = transport.clone();
+            std::thread::spawn(move || transport.send(&HostMessage::Shutdown))
+        };
+        writer.join().unwrap().unwrap();
+        written.wait_for(b"{\"type\":\"shutdown\"}\n");
+    }
+
+    #[test]
+    fn send_never_blocks_on_a_runtime_that_stopped_reading() {
+        let transport = JsonLinesTransport::new(BufReader::new(Silent), Stuck);
+        let started = Instant::now();
+        for id in 0..100 {
+            transport
+                .send(&HostMessage::Activate { id: RequestId(id) })
+                .unwrap();
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn send_fails_once_the_runtime_is_gone() {
+        let transport = JsonLinesTransport::new(BufReader::new(Silent), Gone);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match transport.send(&HostMessage::Shutdown) {
+                Ok(()) => assert!(Instant::now() < deadline, "send never failed"),
+                Err(error) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn close_ends_a_recv_blocked_on_a_live_peer() {
+        let transport = Arc::new(JsonLinesTransport::new(
+            BufReader::new(Silent),
+            SharedBuf::default(),
+        ));
+        let (result_sender, result) = std::sync::mpsc::channel();
+        let receiver = transport.clone();
+        std::thread::spawn(move || {
+            let _ = result_sender.send(receiver.recv());
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        transport.close();
+        let received = result
+            .recv_timeout(Duration::from_secs(5))
+            .expect("recv still blocked after close");
+        assert_eq!(received.unwrap(), None);
+        assert_eq!(transport.recv().unwrap(), None);
+        assert_eq!(
+            transport.send(&HostMessage::Shutdown).unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn messages_received_before_close_are_still_returned() {
+        let input = b"{\"type\":\"activated\",\"id\":1}\n";
+        let transport = JsonLinesTransport::new(BufReader::new(&input[..]), SharedBuf::default());
+        // Let the reader thread queue the message before closing.
+        std::thread::sleep(Duration::from_millis(50));
+        transport.close();
+        assert_eq!(
+            transport.recv().unwrap(),
+            Some(RuntimeMessage::Activated { id: RequestId(1) })
+        );
+        assert_eq!(transport.recv().unwrap(), None);
+    }
+
     #[test]
     fn recv_timeout_gives_up_on_a_silent_runtime() {
-        let mut transport = JsonLinesTransport::new(BufReader::new(Silent), Vec::new());
-        let started = std::time::Instant::now();
+        let transport = JsonLinesTransport::new(BufReader::new(Silent), SharedBuf::default());
+        let started = Instant::now();
         let error = transport
-            .recv_timeout(std::time::Duration::from_millis(50))
+            .recv_timeout(Duration::from_millis(50))
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
     fn recv_timeout_returns_available_messages_then_eof() {
         let input = b"{\"type\":\"activated\",\"id\":1}\n";
-        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
-        let timeout = std::time::Duration::from_secs(5);
+        let transport = JsonLinesTransport::new(BufReader::new(&input[..]), SharedBuf::default());
+        let timeout = Duration::from_secs(5);
         assert_eq!(
             transport.recv_timeout(timeout).unwrap(),
             Some(RuntimeMessage::Activated { id: RequestId(1) })
@@ -303,7 +550,7 @@ mod tests {
     #[test]
     fn an_unparseable_line_does_not_close_the_channel() {
         let input = b"not json\n{\"type\":\"activated\",\"id\":1}\n";
-        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
+        let transport = JsonLinesTransport::new(BufReader::new(&input[..]), SharedBuf::default());
         assert_eq!(
             transport.recv().unwrap_err().kind(),
             std::io::ErrorKind::InvalidData

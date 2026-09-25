@@ -15,6 +15,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::process::{Child, ExitStatus};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,7 +162,7 @@ pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// runtimes.
 pub struct RuntimeSession {
     kind: RuntimeKind,
-    transport: Box<dyn Transport>,
+    transport: Arc<dyn Transport>,
     process: Option<Child>,
 }
 
@@ -170,7 +171,7 @@ impl RuntimeSession {
     pub fn new(kind: RuntimeKind, transport: Box<dyn Transport>, process: Child) -> Self {
         Self {
             kind,
-            transport,
+            transport: Arc::from(transport),
             process: Some(process),
         }
     }
@@ -180,7 +181,7 @@ impl RuntimeSession {
     pub fn from_transport(kind: RuntimeKind, transport: Box<dyn Transport>) -> Self {
         Self {
             kind,
-            transport,
+            transport: Arc::from(transport),
             process: None,
         }
     }
@@ -194,17 +195,23 @@ impl RuntimeSession {
         self.process.as_ref().map(Child::id)
     }
 
-    pub fn send(&mut self, message: &HostMessage) -> io::Result<()> {
+    pub fn send(&self, message: &HostMessage) -> io::Result<()> {
         self.transport.send(message)
     }
 
-    pub fn recv(&mut self) -> io::Result<Option<RuntimeMessage>> {
+    pub fn recv(&self) -> io::Result<Option<RuntimeMessage>> {
         self.transport.recv()
     }
 
     /// See [`Transport::recv_timeout`].
-    pub fn recv_timeout(&mut self, timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+    pub fn recv_timeout(&self, timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
         self.transport.recv_timeout(timeout)
+    }
+
+    /// The session's transport, shareable with a thread that receives while
+    /// others send.
+    pub fn transport(&self) -> Arc<dyn Transport> {
+        self.transport.clone()
     }
 
     /// Asks the runtime to exit, waits up to `grace`, then kills it.
@@ -226,6 +233,10 @@ impl RuntimeSession {
 }
 
 impl Drop for RuntimeSession {
+    /// Runs after [`RuntimeSession::shutdown`] too. Closing the transport is
+    /// what releases a runtime that is not a local process (nothing else
+    /// would close a socket to a remote one) and ends any thread still
+    /// receiving from it.
     fn drop(&mut self) {
         if let Some(child) = self.process.as_mut() {
             if let Ok(None) = child.try_wait() {
@@ -233,6 +244,7 @@ impl Drop for RuntimeSession {
                 let _ = child.wait();
             }
         }
+        self.transport.close();
     }
 }
 
@@ -242,5 +254,62 @@ impl fmt::Debug for RuntimeSession {
             .field("kind", &self.kind)
             .field("pid", &self.pid())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    /// Remote-like transport: never closes on its own; records what the
+    /// session does to it.
+    #[derive(Default)]
+    struct Probe {
+        sent: Mutex<Vec<HostMessage>>,
+        closed: AtomicBool,
+    }
+
+    struct ProbeTransport(Arc<Probe>);
+
+    impl Transport for ProbeTransport {
+        fn send(&self, message: &HostMessage) -> io::Result<()> {
+            self.0.sent.lock().unwrap().push(message.clone());
+            Ok(())
+        }
+        fn recv(&self) -> io::Result<Option<RuntimeMessage>> {
+            Ok(None)
+        }
+        fn recv_timeout(&self, _timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+            Ok(None)
+        }
+        fn close(&self) {
+            self.0.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn session() -> (RuntimeSession, Arc<Probe>) {
+        let probe = Arc::new(Probe::default());
+        let session = RuntimeSession::from_transport(
+            RuntimeKind::Node,
+            Box::new(ProbeTransport(probe.clone())),
+        );
+        (session, probe)
+    }
+
+    #[test]
+    fn shutdown_asks_the_runtime_to_exit_then_closes_the_transport() {
+        let (session, probe) = session();
+        assert_eq!(session.shutdown(DEFAULT_SHUTDOWN_GRACE).unwrap(), None);
+        assert_eq!(*probe.sent.lock().unwrap(), vec![HostMessage::Shutdown]);
+        assert!(probe.closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn dropping_a_session_closes_its_transport() {
+        let (session, probe) = session();
+        drop(session);
+        assert!(probe.closed.load(Ordering::SeqCst));
     }
 }

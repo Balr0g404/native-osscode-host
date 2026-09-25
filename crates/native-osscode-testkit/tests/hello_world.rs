@@ -8,10 +8,7 @@ use native_osscode_testkit::launch_fixture;
 #[test]
 fn hello_world_extension_shows_information_message() {
     let mut host = launch_fixture("hello-world").expect("launch node runtime");
-    assert!(
-        host.session().pid().is_some(),
-        "node runs as a local process"
-    );
+    assert!(host.pid().is_some(), "node runs as a local process");
 
     host.activate().expect("activate extension");
     assert_eq!(
@@ -57,7 +54,7 @@ fn unknown_command_is_reported_as_runtime_error() {
 #[test]
 fn dropping_the_host_does_not_leak_the_runtime() {
     let host = launch_fixture("hello-world").expect("launch node runtime");
-    let pid = host.session().pid().expect("local process");
+    let pid = host.pid().expect("local process");
     drop(host);
     // Drop kills and reaps the child; if it did not, the test process would
     // still own a live `node` here. Reaching this point without hanging is

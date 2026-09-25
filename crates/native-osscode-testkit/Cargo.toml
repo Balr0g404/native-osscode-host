@@ -6,6 +6,7 @@ license.workspace = true
 description = "Minimal fake editor host used to validate extension runtimes end-to-end (native-osscode-host)."
 
 [dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 native-osscode-api = { path = "../native-osscode-api" }
 native-osscode-core = { path = "../native-osscode-core" }
 native-osscode-platform = { path = "../native-osscode-platform" }
