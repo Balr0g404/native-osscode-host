@@ -18,7 +18,11 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::process::ExitStatus;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long [`ExtensionHost`] waits for the response to a request before
+/// giving up on it (see [`ExtensionHost::set_request_timeout`]).
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum HostError {
@@ -28,6 +32,12 @@ pub enum HostError {
     /// waiting for `waiting_for`.
     RuntimeExited {
         waiting_for: &'static str,
+    },
+    /// No response to the request arrived within `after`. The request was
+    /// cancelled; the runtime stays usable.
+    Timeout {
+        waiting_for: &'static str,
+        after: Duration,
     },
     /// The runtime reported an error (activation failure, throwing command,
     /// unknown command, ...).
@@ -41,6 +51,9 @@ impl fmt::Display for HostError {
             HostError::Io(error) => write!(f, "runtime I/O error: {error}"),
             HostError::RuntimeExited { waiting_for } => {
                 write!(f, "runtime exited while waiting for {waiting_for}")
+            }
+            HostError::Timeout { waiting_for, after } => {
+                write!(f, "no {waiting_for} after {after:?}; request cancelled")
             }
             HostError::Runtime(message) => write!(f, "runtime error: {message}"),
         }
@@ -74,6 +87,7 @@ pub struct ExtensionHost<E> {
     session: RuntimeSession,
     editor: E,
     next_id: u64,
+    request_timeout: Duration,
 }
 
 impl<E: EditorHost> ExtensionHost<E> {
@@ -94,7 +108,14 @@ impl<E: EditorHost> ExtensionHost<E> {
             session,
             editor,
             next_id: 1,
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
         }
+    }
+
+    /// Maximum wait for the response to each subsequent request. On expiry
+    /// the request is cancelled and fails with [`HostError::Timeout`].
+    pub fn set_request_timeout(&mut self, timeout: Duration) {
+        self.request_timeout = timeout;
     }
 
     pub fn editor(&self) -> &E {
@@ -146,17 +167,30 @@ impl<E: EditorHost> ExtensionHost<E> {
 
     /// Forwards notifications to the editor until the response to `id`
     /// arrives. Responses to any other request (e.g. a late answer to a
-    /// cancelled one) are dropped.
+    /// cancelled one) are dropped. Notifications do not extend the
+    /// deadline: a chatty but stuck request still times out.
     fn wait_for_response(
         &mut self,
         id: RequestId,
         waiting_for: &'static str,
     ) -> Result<(), HostError> {
+        let deadline = Instant::now() + self.request_timeout;
         loop {
-            let message = self
-                .session
-                .recv()?
-                .ok_or(HostError::RuntimeExited { waiting_for })?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let message = match self.session.recv_timeout(remaining) {
+                Ok(Some(message)) => message,
+                Ok(None) => return Err(HostError::RuntimeExited { waiting_for }),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    // Best effort: if the runtime is gone, the timeout is
+                    // still the error worth reporting.
+                    let _ = self.session.send(&HostMessage::Cancel { id });
+                    return Err(HostError::Timeout {
+                        waiting_for,
+                        after: self.request_timeout,
+                    });
+                }
+                Err(error) => return Err(error.into()),
+            };
             match message {
                 RuntimeMessage::RegisterCommand { command } => {
                     self.editor.commands().register_command(&command);
@@ -191,10 +225,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// Replies to each host message with a canned list of runtime messages.
+    /// Once the replies run out it either reports a closed channel or, when
+    /// `silent`, behaves like a live runtime that never answers.
     struct ScriptedTransport {
         script: VecDeque<(HostMessage, Vec<RuntimeMessage>)>,
         pending: VecDeque<RuntimeMessage>,
         sent: Arc<Mutex<Vec<HostMessage>>>,
+        silent: bool,
     }
 
     impl Transport for ScriptedTransport {
@@ -208,7 +245,16 @@ mod tests {
         }
 
         fn recv(&mut self) -> io::Result<Option<RuntimeMessage>> {
+            assert!(!self.silent, "would block forever");
             Ok(self.pending.pop_front())
+        }
+
+        fn recv_timeout(&mut self, _timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+            match self.pending.pop_front() {
+                Some(message) => Ok(Some(message)),
+                None if self.silent => Err(io::Error::new(io::ErrorKind::TimedOut, "silent")),
+                None => Ok(None),
+            }
         }
     }
 
@@ -241,14 +287,28 @@ mod tests {
         }
     }
 
-    fn host(
+    type Sent = Arc<Mutex<Vec<HostMessage>>>;
+
+    fn host(script: Vec<(HostMessage, Vec<RuntimeMessage>)>) -> (ExtensionHost<Recorder>, Sent) {
+        scripted_host(script, false)
+    }
+
+    fn silent_host(
         script: Vec<(HostMessage, Vec<RuntimeMessage>)>,
-    ) -> (ExtensionHost<Recorder>, Arc<Mutex<Vec<HostMessage>>>) {
+    ) -> (ExtensionHost<Recorder>, Sent) {
+        scripted_host(script, true)
+    }
+
+    fn scripted_host(
+        script: Vec<(HostMessage, Vec<RuntimeMessage>)>,
+        silent: bool,
+    ) -> (ExtensionHost<Recorder>, Sent) {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let transport = ScriptedTransport {
             script: script.into(),
             pending: VecDeque::new(),
             sent: sent.clone(),
+            silent,
         };
         let session = RuntimeSession::from_transport(RuntimeKind::Node, Box::new(transport));
         (
@@ -371,6 +431,52 @@ mod tests {
         host.execute_command("a").unwrap();
         host.execute_command("a").unwrap();
         assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn unanswered_request_times_out_and_is_cancelled() {
+        let (mut host, sent) = silent_host(vec![(
+            HostMessage::ExecuteCommand {
+                id: RequestId(1),
+                command: "slow".into(),
+            },
+            vec![],
+        )]);
+        host.set_request_timeout(Duration::from_millis(10));
+        match host.execute_command("slow") {
+            Err(HostError::Timeout {
+                waiting_for: "command completion",
+                after,
+            }) => assert_eq!(after, Duration::from_millis(10)),
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+        assert_eq!(
+            sent.lock().unwrap().last(),
+            Some(&HostMessage::Cancel { id: RequestId(1) }),
+            "the runtime must be told to drop the abandoned request"
+        );
+    }
+
+    #[test]
+    fn notifications_still_arrive_before_a_timeout() {
+        let (mut host, _) = silent_host(vec![(
+            HostMessage::ExecuteCommand {
+                id: RequestId(1),
+                command: "slow".into(),
+            },
+            vec![RuntimeMessage::ShowInformationMessage {
+                message: "working".into(),
+            }],
+        )]);
+        host.set_request_timeout(Duration::from_millis(10));
+        assert!(matches!(
+            host.execute_command("slow"),
+            Err(HostError::Timeout { .. })
+        ));
+        assert_eq!(
+            *host.editor().messages.borrow(),
+            vec![(MessageSeverity::Information, "working".to_string())]
+        );
     }
 
     #[test]

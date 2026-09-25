@@ -64,6 +64,7 @@ dependencies = [
  "native-osscode-api",
  "native-osscode-core",
  "native-osscode-platform",
+ "native-osscode-protocol",
  "native-osscode-runtime",
 ]
 

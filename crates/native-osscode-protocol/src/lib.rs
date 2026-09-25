@@ -116,31 +116,75 @@ pub trait Transport: Send {
     /// Blocks until the next message arrives. `Ok(None)` means the runtime
     /// closed the channel.
     fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>>;
+
+    /// Like [`Transport::recv`], but fails with
+    /// [`std::io::ErrorKind::TimedOut`] if nothing arrives within
+    /// `timeout`.
+    fn recv_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Option<RuntimeMessage>>;
 }
 
 /// [`Transport`] over any pair of byte streams, one JSON object per line.
-pub struct JsonLinesTransport<R, W> {
-    reader: R,
+///
+/// Reading happens on a dedicated thread feeding a channel: `std` offers no
+/// portable timed read on a child process's pipe, and this keeps the
+/// workspace free of an async runtime or a polling crate. The thread ends
+/// when the stream reaches EOF (the runtime exited or was killed) or the
+/// transport is dropped.
+pub struct JsonLinesTransport<W> {
+    incoming: std::sync::mpsc::Receiver<std::io::Result<RuntimeMessage>>,
     writer: W,
 }
 
-impl<R: std::io::BufRead, W: std::io::Write> JsonLinesTransport<R, W> {
-    pub fn new(reader: R, writer: W) -> Self {
-        Self { reader, writer }
+impl<W: std::io::Write> JsonLinesTransport<W> {
+    pub fn new<R: std::io::BufRead + Send + 'static>(mut reader: R, writer: W) -> Self {
+        let (sender, incoming) = std::sync::mpsc::channel();
+        std::thread::spawn(move || loop {
+            let message = match jsonl::read_message(&mut reader) {
+                Ok(Some(message)) => Ok(message),
+                Ok(None) => return,
+                // One bad line is reported but does not end the stream.
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            };
+            if sender.send(message).is_err() {
+                return;
+            }
+        });
+        Self { incoming, writer }
     }
 }
 
-impl<R, W> Transport for JsonLinesTransport<R, W>
-where
-    R: std::io::BufRead + Send,
-    W: std::io::Write + Send,
-{
+impl<W: std::io::Write + Send> Transport for JsonLinesTransport<W> {
     fn send(&mut self, message: &HostMessage) -> std::io::Result<()> {
         jsonl::write_message(&mut self.writer, message)
     }
 
     fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>> {
-        jsonl::read_message(&mut self.reader)
+        match self.incoming.recv() {
+            Ok(message) => message.map(Some),
+            Err(std::sync::mpsc::RecvError) => Ok(None),
+        }
+    }
+
+    fn recv_timeout(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Option<RuntimeMessage>> {
+        use std::sync::mpsc::RecvTimeoutError;
+        match self.incoming.recv_timeout(timeout) {
+            Ok(message) => message.map(Some),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Timeout) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("no message from the runtime within {timeout:?}"),
+            )),
+        }
     }
 }
 
@@ -220,6 +264,54 @@ mod tests {
         );
         assert_eq!(transport.recv().unwrap(), None);
         assert_eq!(transport.writer, b"{\"type\":\"activate\",\"id\":1}\n");
+    }
+
+    /// A byte stream that never produces data nor EOF, like a runtime
+    /// that is alive but silent.
+    struct Silent;
+
+    impl std::io::Read for Silent {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn recv_timeout_gives_up_on_a_silent_runtime() {
+        let mut transport = JsonLinesTransport::new(BufReader::new(Silent), Vec::new());
+        let started = std::time::Instant::now();
+        let error = transport
+            .recv_timeout(std::time::Duration::from_millis(50))
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn recv_timeout_returns_available_messages_then_eof() {
+        let input = b"{\"type\":\"activated\",\"id\":1}\n";
+        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
+        let timeout = std::time::Duration::from_secs(5);
+        assert_eq!(
+            transport.recv_timeout(timeout).unwrap(),
+            Some(RuntimeMessage::Activated { id: RequestId(1) })
+        );
+        assert_eq!(transport.recv_timeout(timeout).unwrap(), None);
+    }
+
+    #[test]
+    fn an_unparseable_line_does_not_close_the_channel() {
+        let input = b"not json\n{\"type\":\"activated\",\"id\":1}\n";
+        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
+        assert_eq!(
+            transport.recv().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            transport.recv().unwrap(),
+            Some(RuntimeMessage::Activated { id: RequestId(1) })
+        );
     }
 
     #[test]

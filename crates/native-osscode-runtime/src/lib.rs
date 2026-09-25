@@ -202,6 +202,11 @@ impl RuntimeSession {
         self.transport.recv()
     }
 
+    /// See [`Transport::recv_timeout`].
+    pub fn recv_timeout(&mut self, timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+        self.transport.recv_timeout(timeout)
+    }
+
     /// Asks the runtime to exit, waits up to `grace`, then kills it.
     /// Returns the exit status of a local runtime, `None` otherwise.
     pub fn shutdown(mut self, grace: Duration) -> io::Result<Option<ExitStatus>> {

@@ -4,8 +4,8 @@ Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
 without depending on Electron, Tauri, or VS Code as the GUI. See
 [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
 
-This repository currently implements **M0** through **M4** from the roadmap
-(`PLAN.md` §29, §39 steps 1–12): a Rust workspace, a JSON Lines wire
+This repository currently implements **M0** through **M5** from the roadmap
+(`PLAN.md` §29, §39 steps 1–13): a Rust workspace, a JSON Lines wire
 protocol, a Node "mini-host" that loads a real VS Code extension, an
 end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
@@ -15,7 +15,9 @@ through those abstractions, dedicated fixtures exercising ESM entry
 points, npm dependencies, `child_process`, `worker_threads`, module hooks,
 and a native (N-API) addon under both runtimes so every
 `RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run,
-and a startup/RAM comparison between the two runtimes.
+a startup/RAM comparison between the two runtimes, and a real RPC protocol:
+request IDs, responses, notifications, per-request timeouts, and
+cancellation.
 
 ## Layout
 
@@ -41,7 +43,8 @@ fixtures/
 ├── child-process/               Spawns and reads output from a child process
 ├── worker-threads/              Spawns a worker_threads.Worker
 ├── module-hooks/                Registers its own require.extensions hook
-└── native-addon/                Requires a compiled N-API addon (build first, see below)
+├── native-addon/                Requires a compiled N-API addon (build first, see below)
+└── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
 ```
 
 ## Running the demo

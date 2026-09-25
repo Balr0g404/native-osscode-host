@@ -11,6 +11,9 @@ native-osscode-core = { path = "../native-osscode-core" }
 native-osscode-platform = { path = "../native-osscode-platform" }
 native-osscode-runtime = { path = "../native-osscode-runtime" }
 
+[dev-dependencies]
+native-osscode-protocol = { path = "../native-osscode-protocol" }
+
 [[bin]]
 name = "test-editor"
 path = "src/bin/test_editor.rs"

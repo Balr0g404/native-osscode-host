@@ -105,24 +105,50 @@ async function deactivate() {
   }
 }
 
+// Requests still being handled, and those among them the host has given up
+// on (`cancel`): a cancelled request's response is dropped. Running JS
+// cannot be interrupted, so the work itself still finishes.
+const inFlight = new Set();
+const cancelled = new Set();
+
+function respond(id, message) {
+  inFlight.delete(id);
+  if (cancelled.delete(id)) {
+    return;
+  }
+  send({ ...message, id });
+}
+
+const REQUEST_TYPES = new Set(['activate', 'execute_command']);
+
 async function handleMessage(message) {
+  if (REQUEST_TYPES.has(message.type)) {
+    inFlight.add(message.id);
+  }
   switch (message.type) {
     case 'activate': {
       await loadExtension();
       if (extensionModule && typeof extensionModule.activate === 'function') {
         await extensionModule.activate(extensionContext);
       }
-      send({ type: 'activated', id: message.id });
+      respond(message.id, { type: 'activated' });
       break;
     }
     case 'execute_command': {
       const callback = commands.get(message.command);
       if (!callback) {
-        send({ type: 'error', id: message.id, message: `unknown command: ${message.command}` });
+        respond(message.id, { type: 'error', message: `unknown command: ${message.command}` });
         break;
       }
       await callback();
-      send({ type: 'command_executed', id: message.id });
+      respond(message.id, { type: 'command_executed' });
+      break;
+    }
+    case 'cancel': {
+      // `id` names the request to drop. One already answered is ignored.
+      if (inFlight.has(message.id)) {
+        cancelled.add(message.id);
+      }
       break;
     }
     case 'shutdown': {
@@ -156,9 +182,8 @@ rl.on('line', (line) => {
     return;
   }
   handleMessage(message).catch((error) => {
-    send({
+    respond(message.id, {
       type: 'error',
-      id: message.id,
       message: error && error.message ? error.message : String(error),
     });
   });

@@ -1,0 +1,23 @@
+{
+  "name": "slow-command",
+  "displayName": "Slow Command",
+  "description": "M5 fixture: commands that answer immediately, late, or never — for request timeouts and cancellation.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:slowCommand.fast",
+    "onCommand:slowCommand.wait",
+    "onCommand:slowCommand.hang"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "slowCommand.fast", "title": "Slow Command: Fast" },
+      { "command": "slowCommand.wait", "title": "Slow Command: Wait 300ms" },
+      { "command": "slowCommand.hang", "title": "Slow Command: Never Finish" }
+    ]
+  }
+}
