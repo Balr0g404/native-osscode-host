@@ -27,6 +27,9 @@ pub enum RuntimeMessage {
     RegisterCommand { command: String },
     /// The extension called `vscode.window.showInformationMessage`.
     ShowInformationMessage { message: String },
+    /// A command callback started by `HostMessage::ExecuteCommand` has
+    /// returned (or its promise resolved).
+    CommandExecuted { command: String },
     /// An error occurred while handling a message.
     Error { message: String },
 }
@@ -68,6 +71,44 @@ pub mod jsonl {
     }
 }
 
+/// Host side of a bidirectional channel to an extension runtime (PLAN.md
+/// §21). The M0 stdin/stdout JSON Lines stream is one implementation;
+/// Unix sockets, Named Pipes or a remote connection can be added later
+/// without touching the code that drives the runtime.
+pub trait Transport: Send {
+    fn send(&mut self, message: &HostMessage) -> std::io::Result<()>;
+
+    /// Blocks until the next message arrives. `Ok(None)` means the runtime
+    /// closed the channel.
+    fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>>;
+}
+
+/// [`Transport`] over any pair of byte streams, one JSON object per line.
+pub struct JsonLinesTransport<R, W> {
+    reader: R,
+    writer: W,
+}
+
+impl<R: std::io::BufRead, W: std::io::Write> JsonLinesTransport<R, W> {
+    pub fn new(reader: R, writer: W) -> Self {
+        Self { reader, writer }
+    }
+}
+
+impl<R, W> Transport for JsonLinesTransport<R, W>
+where
+    R: std::io::BufRead + Send,
+    W: std::io::Write + Send,
+{
+    fn send(&mut self, message: &HostMessage) -> std::io::Result<()> {
+        jsonl::write_message(&mut self.writer, message)
+    }
+
+    fn recv(&mut self) -> std::io::Result<Option<RuntimeMessage>> {
+        jsonl::read_message(&mut self.reader)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +140,21 @@ mod tests {
         let mut reader = BufReader::new(&b""[..]);
         let decoded: Option<HostMessage> = jsonl::read_message(&mut reader).unwrap();
         assert_eq!(decoded, None);
+    }
+
+    #[test]
+    fn json_lines_transport_reads_and_writes() {
+        let input = b"{\"type\":\"command_executed\",\"command\":\"a.b\"}\n";
+        let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
+        transport.send(&HostMessage::Activate).unwrap();
+        assert_eq!(
+            transport.recv().unwrap(),
+            Some(RuntimeMessage::CommandExecuted {
+                command: "a.b".to_string()
+            })
+        );
+        assert_eq!(transport.recv().unwrap(), None);
+        assert_eq!(transport.writer, b"{\"type\":\"activate\"}\n");
     }
 
     #[test]

@@ -1,0 +1,10 @@
+[package]
+name = "native-osscode-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ExtensionRuntime abstraction and runtime implementations (Node, ...) for native-osscode-host."
+
+[dependencies]
+native-osscode-platform = { path = "../native-osscode-platform" }
+native-osscode-protocol = { path = "../native-osscode-protocol" }

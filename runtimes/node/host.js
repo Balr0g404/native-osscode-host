@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Node mini-host for the M0 proof of concept (PLAN.md §29 / §35 reference:
+// Node mini-host for the Node reference runtime (PLAN.md §29 / §35 reference:
 // "VS Code Hello World -> Node -> fake vscode API -> JSON Lines -> Rust
 // TestEditor"). It loads a real VS Code extension, shims just enough of the
 // `vscode` module for `commands.registerCommand` /
@@ -56,6 +56,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 };
 
 let extensionModule = null;
+const extensionContext = { subscriptions: [] };
 
 function loadExtension() {
   const manifest = require(path.join(extensionDir, 'package.json'));
@@ -63,12 +64,31 @@ function loadExtension() {
   extensionModule = require(entry);
 }
 
+// Mirrors VS Code's shutdown order: `deactivate()` first, then dispose the
+// context subscriptions. Failures are logged, never block the exit.
+async function deactivate() {
+  try {
+    if (extensionModule && typeof extensionModule.deactivate === 'function') {
+      await extensionModule.deactivate();
+    }
+  } catch (error) {
+    process.stderr.write(`deactivate() failed: ${error && error.stack ? error.stack : error}\n`);
+  }
+  for (const subscription of extensionContext.subscriptions.splice(0)) {
+    try {
+      subscription.dispose();
+    } catch (error) {
+      process.stderr.write(`dispose() failed: ${error && error.stack ? error.stack : error}\n`);
+    }
+  }
+}
+
 async function handleMessage(message) {
   switch (message.type) {
     case 'activate': {
       loadExtension();
       if (extensionModule && typeof extensionModule.activate === 'function') {
-        await extensionModule.activate({ subscriptions: [] });
+        await extensionModule.activate(extensionContext);
       }
       send({ type: 'activated' });
       break;
@@ -80,11 +100,12 @@ async function handleMessage(message) {
         break;
       }
       await callback();
+      send({ type: 'command_executed', command: message.command });
       break;
     }
     case 'shutdown': {
+      // Exits through the 'close' handler below.
       rl.close();
-      process.exit(0);
       break;
     }
     default:
@@ -93,6 +114,12 @@ async function handleMessage(message) {
 }
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
+
+// Single exit path: an explicit `shutdown` and the host closing our stdin
+// (e.g. it crashed) both end here.
+rl.on('close', () => {
+  deactivate().finally(() => process.exit(0));
+});
 
 rl.on('line', (line) => {
   const trimmed = line.trim();

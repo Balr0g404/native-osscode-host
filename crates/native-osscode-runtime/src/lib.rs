@@ -1,0 +1,235 @@
+//! `ExtensionRuntime` abstraction (PLAN.md §6–7, §24): a JS runtime able to
+//! execute VS Code extensions (Node today; Deno and Edge.js later), the
+//! capabilities it declares, and the [`RuntimeSession`] that owns a running
+//! instance and its lifecycle.
+
+mod node;
+
+pub use node::NodeRuntime;
+
+use native_osscode_platform::{self as platform, Os, Platform};
+use native_osscode_protocol::{HostMessage, RuntimeMessage, Transport};
+use std::fmt;
+use std::io;
+use std::path::Path;
+use std::process::{Child, ExitStatus};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuntimeKind {
+    Node,
+    Deno,
+    Edge,
+}
+
+impl fmt::Display for RuntimeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RuntimeKind::Node => "Node",
+            RuntimeKind::Deno => "Deno",
+            RuntimeKind::Edge => "Edge.js",
+        })
+    }
+}
+
+/// Support level for a capability (PLAN.md §27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    Supported,
+    Partial,
+    Unsupported,
+}
+
+/// Platform status for a runtime (PLAN.md §7: a platform is only declared
+/// supported once automated tests cover it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformSupport {
+    /// Covered by the CI matrix.
+    Tested,
+    /// Expected to work, not covered by CI.
+    Untested,
+    Unsupported,
+}
+
+/// What a runtime can do, declared statically so the compatibility analyzer
+/// and runtime selection (PLAN.md §12, M22) can reason about it without
+/// starting the runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeCapabilities {
+    pub commonjs: Support,
+    pub esm: Support,
+    pub npm: Support,
+    pub node_api: Support,
+    pub child_process: Support,
+    pub worker_threads: Support,
+    /// Fine-grained permissions (filesystem, network, env, process, FFI).
+    pub permissions: Support,
+    pub sandbox: Support,
+    /// `vscode` API members the runtime's shim implements, e.g.
+    /// `"commands.registerCommand"`.
+    pub vscode_apis: &'static [&'static str],
+    pub platforms: &'static [(Os, PlatformSupport)],
+}
+
+impl RuntimeCapabilities {
+    pub fn platform_support(&self, os: Os) -> PlatformSupport {
+        self.platforms
+            .iter()
+            .find(|(candidate, _)| *candidate == os)
+            .map(|(_, support)| *support)
+            .unwrap_or(PlatformSupport::Unsupported)
+    }
+
+    pub fn supports_api(&self, api: &str) -> bool {
+        self.vscode_apis.contains(&api)
+    }
+}
+
+#[derive(Debug)]
+pub enum LaunchError {
+    /// The runtime's executable could not be found on this machine.
+    RuntimeNotFound {
+        kind: RuntimeKind,
+        executable: String,
+    },
+    /// The runtime is known not to work on this OS.
+    UnsupportedPlatform {
+        kind: RuntimeKind,
+        os: Os,
+    },
+    Io(io::Error),
+}
+
+impl fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LaunchError::RuntimeNotFound { kind, executable } => {
+                write!(f, "{kind} runtime not found (looked for `{executable}`)")
+            }
+            LaunchError::UnsupportedPlatform { kind, os } => {
+                write!(f, "{kind} runtime is not supported on {os:?}")
+            }
+            LaunchError::Io(error) => write!(f, "failed to launch runtime: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for LaunchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LaunchError::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for LaunchError {
+    fn from(error: io::Error) -> Self {
+        LaunchError::Io(error)
+    }
+}
+
+/// A JS runtime able to host VS Code extensions.
+pub trait ExtensionRuntime {
+    fn kind(&self) -> RuntimeKind;
+
+    fn capabilities(&self) -> &RuntimeCapabilities;
+
+    /// Starts a runtime instance for the extension in `extension_dir`. The
+    /// extension is loaded but not activated until the host sends
+    /// [`HostMessage::Activate`] (PLAN.md §23: lazy activation).
+    fn launch(
+        &self,
+        platform: &dyn Platform,
+        extension_dir: &Path,
+    ) -> Result<RuntimeSession, LaunchError>;
+}
+
+/// How long [`RuntimeSession::shutdown`] waits for a clean exit before
+/// killing the runtime.
+pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// A running runtime instance: its protocol [`Transport`] plus, for a local
+/// runtime, the OS process it lives in. Dropping a session kills a process
+/// that is still running, so a crashed or abandoned host never leaks
+/// runtimes.
+pub struct RuntimeSession {
+    kind: RuntimeKind,
+    transport: Box<dyn Transport>,
+    process: Option<Child>,
+}
+
+impl RuntimeSession {
+    /// Session backed by a local child process.
+    pub fn new(kind: RuntimeKind, transport: Box<dyn Transport>, process: Child) -> Self {
+        Self {
+            kind,
+            transport,
+            process: Some(process),
+        }
+    }
+
+    /// Session with no local process (in-process, remote, or test
+    /// runtimes — PLAN.md §37 requires not assuming the runtime is local).
+    pub fn from_transport(kind: RuntimeKind, transport: Box<dyn Transport>) -> Self {
+        Self {
+            kind,
+            transport,
+            process: None,
+        }
+    }
+
+    pub fn kind(&self) -> RuntimeKind {
+        self.kind
+    }
+
+    /// OS process id of a local runtime.
+    pub fn pid(&self) -> Option<u32> {
+        self.process.as_ref().map(Child::id)
+    }
+
+    pub fn send(&mut self, message: &HostMessage) -> io::Result<()> {
+        self.transport.send(message)
+    }
+
+    pub fn recv(&mut self) -> io::Result<Option<RuntimeMessage>> {
+        self.transport.recv()
+    }
+
+    /// Asks the runtime to exit, waits up to `grace`, then kills it.
+    /// Returns the exit status of a local runtime, `None` otherwise.
+    pub fn shutdown(mut self, grace: Duration) -> io::Result<Option<ExitStatus>> {
+        // A runtime that already died has closed its stdin: that is not an
+        // error for shutdown, the wait below reports how it exited.
+        match self.transport.send(&HostMessage::Shutdown) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+            Err(error) if self.process.is_none() => return Err(error),
+            Err(_) => {}
+        }
+        match self.process.as_mut() {
+            Some(child) => platform::terminate(child, grace).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+impl Drop for RuntimeSession {
+    fn drop(&mut self) {
+        if let Some(child) = self.process.as_mut() {
+            if let Ok(None) = child.try_wait() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl fmt::Debug for RuntimeSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuntimeSession")
+            .field("kind", &self.kind)
+            .field("pid", &self.pid())
+            .finish()
+    }
+}

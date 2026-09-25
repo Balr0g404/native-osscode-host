@@ -1,108 +1,82 @@
-//! `TestEditor`: a minimal fake `EditorHost` used to drive an extension
-//! runtime end-to-end without a real IDE. This is the M0 proof-of-concept
-//! counterpart described in PLAN.md §29 (M0 — POC Node / Linux).
+//! `TestEditor`: a minimal fake [`EditorHost`] that records what extensions
+//! do, used to drive extension runtimes end-to-end without a real IDE
+//! (PLAN.md §29, M0–M2).
 
-use native_osscode_protocol::{jsonl, HostMessage, RuntimeMessage};
-use std::io::{self, BufReader};
+use native_osscode_api::{CommandHost, EditorHost, MessageSeverity, WindowHost};
+use native_osscode_core::{ExtensionHost, HostError};
+use native_osscode_platform::NativePlatform;
+use native_osscode_runtime::NodeRuntime;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 
-/// A spawned extension runtime process, talking the JSON Lines protocol
-/// over its stdin/stdout.
+/// Records every call an extension makes into the editor.
+#[derive(Debug, Default)]
 pub struct TestEditor {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    /// Commands observed via `RuntimeMessage::RegisterCommand` so far.
-    pub commands: Vec<String>,
+    commands: RefCell<Vec<String>>,
+    messages: RefCell<Vec<(MessageSeverity, String)>>,
 }
 
 impl TestEditor {
-    /// Spawns the Node mini-host (`runtimes/node/host.js`) against a fixture
-    /// extension directory under `fixtures/<name>` in the workspace root.
-    pub fn spawn_fixture(name: &str) -> io::Result<Self> {
-        let root = workspace_root();
-        let host_script = root.join("runtimes/node/host.js");
-        let extension_dir = root.join("fixtures").join(name);
-        Self::spawn("node", &host_script, &extension_dir)
+    /// Commands registered so far, in registration order.
+    pub fn commands(&self) -> Vec<String> {
+        self.commands.borrow().clone()
     }
 
-    /// Spawns `runtime_bin host_script extension_dir`, wiring stdin/stdout
-    /// for the JSON Lines protocol. Stderr is inherited so runtime crashes
-    /// are visible in the host's own output.
-    pub fn spawn(runtime_bin: &str, host_script: &Path, extension_dir: &Path) -> io::Result<Self> {
-        let mut child = Command::new(runtime_bin)
-            .arg(host_script)
-            .arg(extension_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+    /// Notifications shown so far, in order.
+    pub fn messages(&self) -> Vec<(MessageSeverity, String)> {
+        self.messages.borrow().clone()
+    }
+}
 
-        let stdin = child.stdin.take().expect("child stdin was piped");
-        let stdout = BufReader::new(child.stdout.take().expect("child stdout was piped"));
+impl CommandHost for TestEditor {
+    fn register_command(&self, command: &str) {
+        self.commands.borrow_mut().push(command.to_string());
+    }
+}
 
-        Ok(Self {
-            child,
-            stdin,
-            stdout,
-            commands: Vec::new(),
-        })
+impl WindowHost for TestEditor {
+    fn show_message(&self, severity: MessageSeverity, message: &str) {
+        self.messages
+            .borrow_mut()
+            .push((severity, message.to_string()));
+    }
+}
+
+impl EditorHost for TestEditor {
+    fn commands(&self) -> &dyn CommandHost {
+        self
     }
 
-    /// Sends `Activate` and reads runtime messages until the extension
-    /// finishes activating, collecting any commands it registered.
-    pub fn activate(&mut self) -> io::Result<()> {
-        jsonl::write_message(&mut self.stdin, &HostMessage::Activate)?;
-        loop {
-            match jsonl::read_message::<_, RuntimeMessage>(&mut self.stdout)? {
-                Some(RuntimeMessage::RegisterCommand { command }) => {
-                    self.commands.push(command);
-                }
-                Some(RuntimeMessage::Activated) => return Ok(()),
-                Some(RuntimeMessage::Error { message }) => {
-                    return Err(io::Error::other(format!(
-                        "extension failed to activate: {message}"
-                    )));
-                }
-                Some(other) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("unexpected message during activation: {other:?}"),
-                    ));
-                }
-                None => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "runtime exited before activation completed",
-                    ));
-                }
-            }
-        }
+    fn window(&self) -> &dyn WindowHost {
+        self
     }
+}
 
-    /// Invokes a registered command and returns the next message the
-    /// runtime emits in response (e.g. `ShowInformationMessage`).
-    pub fn execute_command(&mut self, command: &str) -> io::Result<RuntimeMessage> {
-        jsonl::write_message(
-            &mut self.stdin,
-            &HostMessage::ExecuteCommand {
-                command: command.to_string(),
-            },
-        )?;
-        jsonl::read_message::<_, RuntimeMessage>(&mut self.stdout)?.ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "runtime exited before responding to execute_command",
-            )
-        })
-    }
+/// The Node reference runtime, using `runtimes/node/host.js` from this
+/// workspace.
+pub fn node_runtime() -> NodeRuntime {
+    NodeRuntime::new(
+        workspace_root()
+            .join("runtimes")
+            .join("node")
+            .join("host.js"),
+    )
+}
 
-    /// Sends `Shutdown` and waits for the runtime process to exit.
-    pub fn shutdown(mut self) -> io::Result<ExitStatus> {
-        jsonl::write_message(&mut self.stdin, &HostMessage::Shutdown)?;
-        self.child.wait()
-    }
+/// Path of `fixtures/<name>` in this workspace.
+pub fn fixture_dir(name: &str) -> PathBuf {
+    workspace_root().join("fixtures").join(name)
+}
+
+/// Launches `fixtures/<name>` under the Node runtime with a fresh
+/// [`TestEditor`]. The extension is not activated yet.
+pub fn launch_fixture(name: &str) -> Result<ExtensionHost<TestEditor>, HostError> {
+    ExtensionHost::launch(
+        &node_runtime(),
+        &NativePlatform,
+        &fixture_dir(name),
+        TestEditor::default(),
+    )
 }
 
 fn workspace_root() -> PathBuf {
