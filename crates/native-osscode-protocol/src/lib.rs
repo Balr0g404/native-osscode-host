@@ -1,19 +1,35 @@
 //! JSON Lines wire protocol between the editor host (Rust) and an extension
-//! runtime (Node/Deno/Edge). This is the M0 proof-of-concept protocol: one
-//! JSON object per line on stdin/stdout, covering only what the Hello World
-//! scenario needs (`commands.registerCommand`, `window.showInformationMessage`).
+//! runtime (Node/Deno/Edge): one JSON object per line on stdin/stdout.
+//!
+//! Since M5 (PLAN.md §29) it is a real RPC: every host *request* carries a
+//! [`RequestId`] that the runtime echoes in its *response* (or in an
+//! [`RuntimeMessage::Error`]); everything else is a *notification* with no
+//! id and no reply (`Shutdown`, `Cancel`, `RegisterCommand`,
+//! `ShowInformationMessage`).
 
 use serde::{Deserialize, Serialize};
+
+/// Correlates a host request with the runtime's response. Allocated by the
+/// host, unique per session; a plain number on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RequestId(pub u64);
 
 /// Messages sent from the editor host to the extension runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
-    /// Require the extension's entry point and call its `activate()`.
-    Activate,
-    /// Invoke a previously registered command by id.
-    ExecuteCommand { command: String },
-    /// Ask the runtime to exit cleanly.
+    /// Request: require the extension's entry point and call its
+    /// `activate()`. Answered by [`RuntimeMessage::Activated`].
+    Activate { id: RequestId },
+    /// Request: invoke a previously registered command. Answered by
+    /// [`RuntimeMessage::CommandExecuted`].
+    ExecuteCommand { id: RequestId, command: String },
+    /// Notification: the host no longer waits for request `id`; the runtime
+    /// must not send its response. Running JS cannot be preempted, so this
+    /// is "stop caring", not "interrupt".
+    Cancel { id: RequestId },
+    /// Notification: ask the runtime to exit cleanly.
     Shutdown,
 }
 
@@ -21,17 +37,36 @@ pub enum HostMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeMessage {
-    /// `activate()` returned (or resolved) successfully.
-    Activated,
-    /// The extension called `vscode.commands.registerCommand`.
+    /// Response to [`HostMessage::Activate`]: `activate()` returned (or
+    /// resolved).
+    Activated { id: RequestId },
+    /// Response to [`HostMessage::ExecuteCommand`]: the callback returned
+    /// (or its promise resolved).
+    CommandExecuted { id: RequestId },
+    /// Error response to request `id`, or — with no id — an error not tied
+    /// to any request (e.g. an unparseable line).
+    Error {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<RequestId>,
+        message: String,
+    },
+    /// Notification: the extension called `vscode.commands.registerCommand`.
     RegisterCommand { command: String },
-    /// The extension called `vscode.window.showInformationMessage`.
+    /// Notification: the extension called
+    /// `vscode.window.showInformationMessage`.
     ShowInformationMessage { message: String },
-    /// A command callback started by `HostMessage::ExecuteCommand` has
-    /// returned (or its promise resolved).
-    CommandExecuted { command: String },
-    /// An error occurred while handling a message.
-    Error { message: String },
+}
+
+impl RuntimeMessage {
+    /// The request this message answers, if it is a response.
+    pub fn response_to(&self) -> Option<RequestId> {
+        match self {
+            RuntimeMessage::Activated { id } | RuntimeMessage::CommandExecuted { id } => Some(*id),
+            RuntimeMessage::Error { id, .. } => *id,
+            RuntimeMessage::RegisterCommand { .. }
+            | RuntimeMessage::ShowInformationMessage { .. } => None,
+        }
+    }
 }
 
 /// Minimal newline-delimited JSON helpers shared by both ends of the
@@ -120,6 +155,7 @@ mod tests {
         jsonl::write_message(
             &mut buffer,
             &HostMessage::ExecuteCommand {
+                id: RequestId(7),
                 command: "helloWorld.sayHello".to_string(),
             },
         )
@@ -130,7 +166,36 @@ mod tests {
         assert_eq!(
             decoded,
             HostMessage::ExecuteCommand {
+                id: RequestId(7),
                 command: "helloWorld.sayHello".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn request_ids_are_plain_numbers_on_the_wire() {
+        let json = serde_json::to_string(&HostMessage::Activate { id: RequestId(3) }).unwrap();
+        assert_eq!(json, r#"{"type":"activate","id":3}"#);
+    }
+
+    #[test]
+    fn errors_may_or_may_not_carry_a_request_id() {
+        let with_id: RuntimeMessage =
+            serde_json::from_str(r#"{"type":"error","id":4,"message":"boom"}"#).unwrap();
+        assert_eq!(
+            with_id,
+            RuntimeMessage::Error {
+                id: Some(RequestId(4)),
+                message: "boom".to_string()
+            }
+        );
+        let without_id: RuntimeMessage =
+            serde_json::from_str(r#"{"type":"error","message":"bad json"}"#).unwrap();
+        assert_eq!(
+            without_id,
+            RuntimeMessage::Error {
+                id: None,
+                message: "bad json".to_string()
             }
         );
     }
@@ -144,23 +209,23 @@ mod tests {
 
     #[test]
     fn json_lines_transport_reads_and_writes() {
-        let input = b"{\"type\":\"command_executed\",\"command\":\"a.b\"}\n";
+        let input = b"{\"type\":\"command_executed\",\"id\":1}\n";
         let mut transport = JsonLinesTransport::new(BufReader::new(&input[..]), Vec::new());
-        transport.send(&HostMessage::Activate).unwrap();
+        transport
+            .send(&HostMessage::Activate { id: RequestId(1) })
+            .unwrap();
         assert_eq!(
             transport.recv().unwrap(),
-            Some(RuntimeMessage::CommandExecuted {
-                command: "a.b".to_string()
-            })
+            Some(RuntimeMessage::CommandExecuted { id: RequestId(1) })
         );
         assert_eq!(transport.recv().unwrap(), None);
-        assert_eq!(transport.writer, b"{\"type\":\"activate\"}\n");
+        assert_eq!(transport.writer, b"{\"type\":\"activate\",\"id\":1}\n");
     }
 
     #[test]
     fn skips_blank_lines() {
-        let mut reader = BufReader::new(&b"\n\n{\"type\":\"activated\"}\n"[..]);
+        let mut reader = BufReader::new(&b"\n\n{\"type\":\"activated\",\"id\":2}\n"[..]);
         let decoded: RuntimeMessage = jsonl::read_message(&mut reader).unwrap().unwrap();
-        assert_eq!(decoded, RuntimeMessage::Activated);
+        assert_eq!(decoded, RuntimeMessage::Activated { id: RequestId(2) });
     }
 }

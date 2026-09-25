@@ -100,17 +100,17 @@ async function handleMessage(message) {
       if (extensionModule && typeof extensionModule.activate === 'function') {
         await extensionModule.activate(extensionContext);
       }
-      send({ type: 'activated' });
+      send({ type: 'activated', id: message.id });
       break;
     }
     case 'execute_command': {
       const callback = commands.get(message.command);
       if (!callback) {
-        send({ type: 'error', message: `unknown command: ${message.command}` });
+        send({ type: 'error', id: message.id, message: `unknown command: ${message.command}` });
         break;
       }
       await callback();
-      send({ type: 'command_executed', command: message.command });
+      send({ type: 'command_executed', id: message.id });
       break;
     }
     case 'shutdown': {
@@ -144,6 +144,10 @@ rl.on('line', (line) => {
     return;
   }
   handleMessage(message).catch((error) => {
-    send({ type: 'error', message: error && error.message ? error.message : String(error) });
+    send({
+      type: 'error',
+      id: message.id,
+      message: error && error.message ? error.message : String(error),
+    });
   });
 });

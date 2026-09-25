@@ -10,7 +10,7 @@
 
 use native_osscode_api::{EditorHost, MessageSeverity};
 use native_osscode_platform::Platform;
-use native_osscode_protocol::{HostMessage, RuntimeMessage};
+use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage};
 use native_osscode_runtime::{
     ExtensionRuntime, LaunchError, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
 };
@@ -73,6 +73,7 @@ impl From<io::Error> for HostError {
 pub struct ExtensionHost<E> {
     session: RuntimeSession,
     editor: E,
+    next_id: u64,
 }
 
 impl<E: EditorHost> ExtensionHost<E> {
@@ -89,7 +90,11 @@ impl<E: EditorHost> ExtensionHost<E> {
     }
 
     pub fn with_session(session: RuntimeSession, editor: E) -> Self {
-        Self { session, editor }
+        Self {
+            session,
+            editor,
+            next_id: 1,
+        }
     }
 
     pub fn editor(&self) -> &E {
@@ -103,24 +108,20 @@ impl<E: EditorHost> ExtensionHost<E> {
     /// Runs the extension's `activate()`, forwarding what it does (command
     /// registrations, ...) to the editor.
     pub fn activate(&mut self) -> Result<(), HostError> {
-        self.session.send(&HostMessage::Activate)?;
-        self.run_until("activation", |message| {
-            matches!(message, RuntimeMessage::Activated)
-        })
+        let id = self.allocate_id();
+        self.session.send(&HostMessage::Activate { id })?;
+        self.wait_for_response(id, "activation")
     }
 
     /// Runs a registered command to completion, forwarding its side effects
     /// (notifications, ...) to the editor.
     pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
+        let id = self.allocate_id();
         self.session.send(&HostMessage::ExecuteCommand {
+            id,
             command: command.to_string(),
         })?;
-        self.run_until("command completion", |message| {
-            matches!(
-                message,
-                RuntimeMessage::CommandExecuted { command: done } if done == command
-            )
-        })
+        self.wait_for_response(id, "command completion")
     }
 
     /// Stops the runtime (clean exit, or killed after the default grace
@@ -137,38 +138,45 @@ impl<E: EditorHost> ExtensionHost<E> {
         Ok((status, self.editor))
     }
 
-    fn run_until(
+    fn allocate_id(&mut self) -> RequestId {
+        let id = RequestId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    /// Forwards notifications to the editor until the response to `id`
+    /// arrives. Responses to any other request (e.g. a late answer to a
+    /// cancelled one) are dropped.
+    fn wait_for_response(
         &mut self,
+        id: RequestId,
         waiting_for: &'static str,
-        is_done: impl Fn(&RuntimeMessage) -> bool,
     ) -> Result<(), HostError> {
         loop {
             let message = self
                 .session
                 .recv()?
                 .ok_or(HostError::RuntimeExited { waiting_for })?;
-            if is_done(&message) {
-                return Ok(());
+            match message {
+                RuntimeMessage::RegisterCommand { command } => {
+                    self.editor.commands().register_command(&command);
+                }
+                RuntimeMessage::ShowInformationMessage { message } => {
+                    self.editor
+                        .window()
+                        .show_message(MessageSeverity::Information, &message);
+                }
+                RuntimeMessage::Error {
+                    id: None, message, ..
+                } => return Err(HostError::Runtime(message)),
+                RuntimeMessage::Error {
+                    id: Some(answered),
+                    message,
+                } if answered == id => return Err(HostError::Runtime(message)),
+                response if response.response_to() == Some(id) => return Ok(()),
+                _stale => {}
             }
-            self.dispatch(message)?;
         }
-    }
-
-    fn dispatch(&mut self, message: RuntimeMessage) -> Result<(), HostError> {
-        match message {
-            RuntimeMessage::RegisterCommand { command } => {
-                self.editor.commands().register_command(&command);
-            }
-            RuntimeMessage::ShowInformationMessage { message } => {
-                self.editor
-                    .window()
-                    .show_message(MessageSeverity::Information, &message);
-            }
-            RuntimeMessage::Error { message } => return Err(HostError::Runtime(message)),
-            // Acknowledgements for requests nobody is waiting on are dropped.
-            RuntimeMessage::Activated | RuntimeMessage::CommandExecuted { .. } => {}
-        }
-        Ok(())
     }
 }
 
@@ -176,7 +184,7 @@ impl<E: EditorHost> ExtensionHost<E> {
 mod tests {
     use super::*;
     use native_osscode_api::{CommandHost, WindowHost};
-    use native_osscode_protocol::Transport;
+    use native_osscode_protocol::{RequestId, Transport};
     use native_osscode_runtime::RuntimeKind;
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -253,25 +261,24 @@ mod tests {
     fn routes_runtime_messages_to_the_editor() {
         let (mut host, sent) = host(vec![
             (
-                HostMessage::Activate,
+                HostMessage::Activate { id: RequestId(1) },
                 vec![
                     RuntimeMessage::RegisterCommand {
                         command: "a.run".into(),
                     },
-                    RuntimeMessage::Activated,
+                    RuntimeMessage::Activated { id: RequestId(1) },
                 ],
             ),
             (
                 HostMessage::ExecuteCommand {
+                    id: RequestId(2),
                     command: "a.run".into(),
                 },
                 vec![
                     RuntimeMessage::ShowInformationMessage {
                         message: "hi".into(),
                     },
-                    RuntimeMessage::CommandExecuted {
-                        command: "a.run".into(),
-                    },
+                    RuntimeMessage::CommandExecuted { id: RequestId(2) },
                 ],
             ),
         ]);
@@ -293,8 +300,9 @@ mod tests {
     #[test]
     fn runtime_error_fails_the_pending_request() {
         let (mut host, _) = host(vec![(
-            HostMessage::Activate,
+            HostMessage::Activate { id: RequestId(1) },
             vec![RuntimeMessage::Error {
+                id: Some(RequestId(1)),
                 message: "boom".into(),
             }],
         )]);
@@ -305,8 +313,69 @@ mod tests {
     }
 
     #[test]
+    fn error_not_tied_to_a_request_fails_the_pending_one() {
+        let (mut host, _) = host(vec![(
+            HostMessage::Activate { id: RequestId(1) },
+            vec![RuntimeMessage::Error {
+                id: None,
+                message: "invalid json".into(),
+            }],
+        )]);
+        assert!(matches!(host.activate(), Err(HostError::Runtime(_))));
+    }
+
+    #[test]
+    fn responses_to_other_requests_are_ignored() {
+        // A late answer to an earlier (e.g. cancelled) request must neither
+        // complete nor fail the one being waited on.
+        let (mut host, _) = host(vec![(
+            HostMessage::ExecuteCommand {
+                id: RequestId(1),
+                command: "a.run".into(),
+            },
+            vec![
+                RuntimeMessage::CommandExecuted { id: RequestId(41) },
+                RuntimeMessage::Error {
+                    id: Some(RequestId(42)),
+                    message: "stale".into(),
+                },
+                RuntimeMessage::CommandExecuted { id: RequestId(1) },
+            ],
+        )]);
+        host.execute_command("a.run").unwrap();
+    }
+
+    #[test]
+    fn each_request_gets_a_fresh_id() {
+        let (mut host, sent) = host(vec![
+            (
+                HostMessage::Activate { id: RequestId(1) },
+                vec![RuntimeMessage::Activated { id: RequestId(1) }],
+            ),
+            (
+                HostMessage::ExecuteCommand {
+                    id: RequestId(2),
+                    command: "a".into(),
+                },
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(2) }],
+            ),
+            (
+                HostMessage::ExecuteCommand {
+                    id: RequestId(3),
+                    command: "a".into(),
+                },
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(3) }],
+            ),
+        ]);
+        host.activate().unwrap();
+        host.execute_command("a").unwrap();
+        host.execute_command("a").unwrap();
+        assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
     fn closed_channel_is_reported() {
-        let (mut host, _) = host(vec![(HostMessage::Activate, vec![])]);
+        let (mut host, _) = host(vec![(HostMessage::Activate { id: RequestId(1) }, vec![])]);
         assert!(matches!(
             host.activate(),
             Err(HostError::RuntimeExited {
