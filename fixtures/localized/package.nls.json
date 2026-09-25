@@ -1,0 +1,6 @@
+{
+  "displayName": "Localized Fixture",
+  "description": "M6 fixture: manifest strings resolved from package.nls*.json.",
+  "command.greet.title": { "message": "Greet", "comment": ["Command title"] },
+  "category": "Localized"
+}

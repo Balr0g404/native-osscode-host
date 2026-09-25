@@ -4,8 +4,8 @@ Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
 without depending on Electron, Tauri, or VS Code as the GUI. See
 [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
 
-This repository currently implements **M0** through **M5** from the roadmap
-(`PLAN.md` §29, §39 steps 1–13): a Rust workspace, a JSON Lines wire
+This repository currently implements **M0** through **M6** from the roadmap
+(`PLAN.md` §29, §39 steps 1–14): a Rust workspace, a JSON Lines wire
 protocol, a Node "mini-host" that loads a real VS Code extension, an
 end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
@@ -15,9 +15,10 @@ through those abstractions, dedicated fixtures exercising ESM entry
 points, npm dependencies, `child_process`, `worker_threads`, module hooks,
 and a native (N-API) addon under both runtimes so every
 `RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run,
-a startup/RAM comparison between the two runtimes, and a real RPC protocol:
-request IDs, responses, notifications, per-request timeouts, and
-cancellation.
+a startup/RAM comparison between the two runtimes, a real RPC protocol
+(request IDs, responses, notifications, per-request timeouts,
+cancellation) behind an async API, and extension manifests read without
+running any JS: validated, localized and classified as VS Code does it.
 
 ## Layout
 
@@ -25,6 +26,7 @@ cancellation.
 crates/
 ├── native-osscode-api        EditorHost API an IDE implements (commands, window)
 ├── native-osscode-core       ExtensionHost: async, executor-agnostic requests + Notifications stream
+├── native-osscode-manifest   package.json: validation, engines.vscode, activation events, classification
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
@@ -44,7 +46,11 @@ fixtures/
 ├── worker-threads/              Spawns a worker_threads.Worker
 ├── module-hooks/                Registers its own require.extensions hook
 ├── native-addon/                Requires a compiled N-API addon (build first, see below)
-└── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
+├── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
+├── declarative-theme/           A color theme with no code at all
+├── browser-only/                A web extension (`browser`, no `main`)
+├── localized/                   Manifest strings from package.nls*.json
+└── manifests/                   Unmodified manifests of 5 published extensions (see its README)
 ```
 
 ## Running the demo
@@ -85,6 +91,29 @@ cd fixtures/native-addon && npx --yes node-gyp rebuild
 This requires a C/C++ toolchain and Python 3 (already present on
 GitHub-hosted runners; on Linux, `build-essential`+`python3` or
 equivalent).
+
+## Manifests
+
+`native-osscode-manifest` reads an extension's `package.json` without
+running any of its code, and follows VS Code's own rules rather than
+approximating them — its `engines.vscode` checks run VS Code's test table
+(255 cases) verbatim:
+
+- validation errors and warnings of VS Code's `validateExtensionManifest`;
+- `engines.vscode` compatibility (`^`, `>=`, `x`, date-stamped pre-releases);
+- `package.nls.json` / `package.nls.<locale>.json` placeholder resolution;
+- activation events, including those implied by contributed commands and
+  languages (other implicit sources, e.g. views, are not derived yet);
+- the declarative / executable / hybrid classification of PLAN.md §5.
+
+It is checked against the manifests of Prettier, ESLint, YAML, Catppuccin
+and vscode-icons (`fixtures/manifests`). Known differences from VS Code:
+language-pack translations are not supported; a localized command title
+keeps only its translation (not VS Code's `{ value, original }` pair);
+`main`/`browser` paths with backslashes are flagged as leaving the
+extension folder on every OS, not just Windows; product dates are UTC
+only; and a web-only extension (`browser`, no `main`) is refused by the
+desktop runtimes instead of being silently skipped.
 
 ## Benchmarks
 

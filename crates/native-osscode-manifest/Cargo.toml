@@ -1,0 +1,9 @@
+[package]
+name = "native-osscode-manifest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VS Code extension manifest (package.json) parsing, validation and classification, without running any JS (native-osscode-host)."
+
+[dependencies]
+serde_json = "1"

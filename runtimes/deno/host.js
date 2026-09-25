@@ -78,9 +78,22 @@ const require = createRequire(import.meta.url);
 let extensionModule = null;
 const extensionContext = { subscriptions: [] };
 
+// An extension without a (truthy) `main` has no code for a desktop runtime;
+// activating it does nothing, as in VS Code. One with a `browser` entry
+// instead is a web extension: VS Code's desktop host also turns it into a
+// silent no-op, but this project refuses it, so that an extension that
+// cannot work here says so.
 async function loadExtension() {
   const manifest = require(path.join(extensionDir, 'package.json'));
-  const entry = path.join(extensionDir, manifest.main || './extension.js');
+  if (!manifest.main) {
+    if (manifest.browser) {
+      throw new Error(
+        'web-only extension: it has a `browser` entry point but no `main`, which desktop runtimes need',
+      );
+    }
+    return;
+  }
+  const entry = path.join(extensionDir, manifest.main);
   extensionModule = entry.endsWith('.mjs')
     ? await import(pathToFileURL(entry).href)
     : require(entry);

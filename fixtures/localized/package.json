@@ -1,0 +1,15 @@
+{
+  "name": "localized",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "localized.greet", "title": "%command.greet.title%", "category": "%category%" },
+      { "command": "localized.missing", "title": "%command.missing.title%" }
+    ]
+  }
+}

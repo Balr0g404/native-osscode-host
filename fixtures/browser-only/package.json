@@ -1,0 +1,10 @@
+{
+  "name": "browser-only",
+  "displayName": "Browser Only",
+  "description": "M6 fixture: a web extension with a `browser` entry point and no `main`; desktop runtimes cannot run it.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.80.0" },
+  "browser": "./web.js",
+  "activationEvents": ["onStartupFinished"]
+}

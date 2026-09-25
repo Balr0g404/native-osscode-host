@@ -1,0 +1,13 @@
+{
+  "name": "declarative-theme",
+  "displayName": "Declarative Theme",
+  "description": "M6 fixture: a color theme with no code at all (no main, no browser).",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.0.0" },
+  "contributes": {
+    "themes": [
+      { "label": "Native Dark", "uiTheme": "vs-dark", "path": "./themes/native-dark.json" }
+    ]
+  }
+}

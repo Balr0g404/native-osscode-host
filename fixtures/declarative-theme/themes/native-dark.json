@@ -1,0 +1,11 @@
+{
+  "name": "Native Dark",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#1e1e1e",
+    "editor.foreground": "#d4d4d4"
+  },
+  "tokenColors": [
+    { "scope": "comment", "settings": { "foreground": "#6a9955", "fontStyle": "italic" } }
+  ]
+}
