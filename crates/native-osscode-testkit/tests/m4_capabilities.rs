@@ -1,8 +1,12 @@
 //! M4 (PLAN.md §29): exercises the capabilities `RuntimeCapabilities`
 //! declares for Node and Deno — ESM entry points, npm dependencies,
-//! child_process, worker_threads, and module hooks — against dedicated
-//! fixtures, under both runtimes, so each capability claim in `node.rs` /
-//! `deno.rs` is backed by a real run rather than an assertion.
+//! child_process, worker_threads, module hooks, and a native (N-API)
+//! addon — against dedicated fixtures, under both runtimes, so each
+//! capability claim in `node.rs` / `deno.rs` is backed by a real run
+//! rather than an assertion.
+//!
+//! `fixtures/native-addon` must be compiled first:
+//! `cd fixtures/native-addon && npx --yes node-gyp rebuild` (see README.md).
 
 use native_osscode_runtime::ExtensionRuntime;
 use native_osscode_testkit::{deno_runtime, launch_fixture_with_runtime, node_runtime};
@@ -92,4 +96,16 @@ fn node_extension_registers_its_own_module_hook() {
 fn deno_extension_registers_its_own_module_hook() {
     let message = run_and_get_message(&deno_runtime(), "module-hooks", "moduleHooks.greet");
     assert_eq!(message, "Hello from a required .txt module hook!");
+}
+
+#[test]
+fn node_loads_a_native_addon() {
+    let message = run_and_get_message(&node_runtime(), "native-addon", "nativeAddon.greet");
+    assert_eq!(message, "native addon says hi");
+}
+
+#[test]
+fn deno_loads_a_native_addon() {
+    let message = run_and_get_message(&deno_runtime(), "native-addon", "nativeAddon.greet");
+    assert_eq!(message, "native addon says hi");
 }

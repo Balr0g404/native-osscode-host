@@ -3,6 +3,11 @@ node_modules/
 *.log
 .DS_Store
 
+# fixtures/native-addon is compiled from source with `node-gyp rebuild`
+# (see README.md); the binary is platform/architecture/Node-ABI specific
+# and must never be committed.
+fixtures/native-addon/build/
+
 # fixtures/npm-dependency vendors one minimal stand-in dependency on purpose
 # (M4: exercising npm/node_modules resolution without network access in CI).
 !fixtures/npm-dependency/node_modules/

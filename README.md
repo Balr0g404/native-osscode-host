@@ -4,14 +4,17 @@ Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
 without depending on Electron, Tauri, or VS Code as the GUI. See
 [`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
 
-This repository currently implements **M0** through **M3** from the roadmap
-(`PLAN.md` §29, §39 steps 1–11): a Rust workspace, a JSON Lines wire
+This repository currently implements **M0** through **M4** from the roadmap
+(`PLAN.md` §29, §39 steps 1–12): a Rust workspace, a JSON Lines wire
 protocol, a Node "mini-host" that loads a real VS Code extension, an
 end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
 `RuntimeCapabilities`, `EditorHost`) the next runtimes and editors plug
-into, and a second runtime — Deno — running the same Hello World scenario
-through those abstractions.
+into, a second runtime — Deno — running the same Hello World scenario
+through those abstractions, and dedicated fixtures exercising ESM entry
+points, npm dependencies, `child_process`, `worker_threads`, module hooks,
+and a native (N-API) addon under both runtimes, so every
+`RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run.
 
 ## Layout
 
@@ -29,7 +32,13 @@ runtimes/
 └── deno/host.js                Deno mini-host: same shim and wire protocol, under Deno
 
 fixtures/
-└── hello-world/                A real (if minimal) VS Code extension
+├── hello-world/                 A real (if minimal) VS Code extension
+├── esm-hello-world/             Same, with an ESM (.mjs) entry point
+├── npm-dependency/              Requires a vendored node_modules dependency
+├── child-process/               Spawns and reads output from a child process
+├── worker-threads/              Spawns a worker_threads.Worker
+├── module-hooks/                Registers its own require.extensions hook
+└── native-addon/                Requires a compiled N-API addon (build first, see below)
 ```
 
 ## Running the demo
@@ -58,6 +67,18 @@ Requires a `node` binary and a `deno` binary on `PATH` (any recent Node.js
 and Deno 2.x work; neither mini-host has dependencies of its own). CI
 (`.github/workflows/ci.yml`) runs the same checks on Linux, Windows, and
 macOS.
+
+`fixtures/native-addon` also needs to be compiled once before its tests can
+pass (it is a real N-API addon, so the compiled `.node` binary is
+platform/architecture/Node-ABI specific and is never committed):
+
+```bash
+cd fixtures/native-addon && npx --yes node-gyp rebuild
+```
+
+This requires a C/C++ toolchain and Python 3 (already present on
+GitHub-hosted runners; on Linux, `build-essential`+`python3` or
+equivalent).
 
 License checks (`cargo-deny`/`cargo-about`, PLAN.md §9) are deferred until
 the dependency graph is non-trivial; today's only third-party dependencies

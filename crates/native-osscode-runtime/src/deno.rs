@@ -25,9 +25,11 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // `node_modules` resolution through `createRequire` works for a real
     // dependency; see fixtures/npm-dependency.
     npm: Support::Supported,
-    // No native addon (`.node` file / N-API) loading without extra FFI
-    // plumbing Deno does not provide out of the box.
-    node_api: Support::Unsupported,
+    // Loads a compiled N-API addon through Deno's FFI-backed Node compat
+    // layer with `--allow-ffi` (see `launch` below); verified against
+    // fixtures/native-addon. Contrary to this crate's earlier, unverified
+    // assumption, Deno does support this.
+    node_api: Support::Supported,
     // Requires `--allow-run` + `--allow-env` (see `launch` below); verified
     // against fixtures/child-process.
     child_process: Support::Supported,
@@ -38,9 +40,9 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     module_hooks: Support::Supported,
     // Deno denies filesystem/network/env/process/FFI access by default and
     // grants it back per flag (PLAN.md §25); today's host is launched with
-    // unscoped `--allow-read --allow-run --allow-env` (matching Node's
-    // current total lack of sandboxing); per-extension permission scoping
-    // is M21.
+    // unscoped `--allow-read --allow-run --allow-env --allow-ffi` (matching
+    // Node's current total lack of sandboxing); per-extension permission
+    // scoping is M21.
     permissions: Support::Supported,
     sandbox: Support::Supported,
     vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],
@@ -119,6 +121,7 @@ impl ExtensionRuntime for DenoRuntime {
             .arg("--allow-read")
             .arg("--allow-run")
             .arg("--allow-env")
+            .arg("--allow-ffi")
             .arg(&self.host_script)
             .arg(extension_dir);
         let mut child = platform.spawn(&spec)?;

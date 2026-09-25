@@ -31,6 +31,10 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Build native-addon fixture
+        working-directory: fixtures/native-addon
+        run: npx --yes node-gyp rebuild
+
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
@@ -40,5 +44,5 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo test (includes the Node and Deno Hello World POCs)
+      - name: cargo test (includes the Node/Deno Hello World and M4 capability fixtures)
         run: cargo test --workspace

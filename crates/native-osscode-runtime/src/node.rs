@@ -16,6 +16,8 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // fixtures/esm-hello-world.
     esm: Support::Supported,
     npm: Support::Supported,
+    // Loads a compiled N-API addon (`require('*.node')`); see
+    // fixtures/native-addon.
     node_api: Support::Supported,
     child_process: Support::Supported,
     worker_threads: Support::Supported,

@@ -1,0 +1,22 @@
+{
+  "name": "native-addon",
+  "displayName": "Native Addon",
+  "description": "M4 fixture: an extension that requires a compiled N-API addon (see addon.c / binding.gyp). Build with `node-gyp rebuild` in this directory before running the tests.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:nativeAddon.greet"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "nativeAddon.greet",
+        "title": "Native Addon: Greet"
+      }
+    ]
+  }
+}
