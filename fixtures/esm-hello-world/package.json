@@ -1,0 +1,22 @@
+{
+  "name": "esm-hello-world",
+  "displayName": "ESM Hello World",
+  "description": "M4 fixture: an extension with an ESM (.mjs) entry point, loaded via dynamic import() instead of require().",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.mjs",
+  "activationEvents": [
+    "onCommand:esmHelloWorld.sayHello"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "esmHelloWorld.sayHello",
+        "title": "ESM Hello World: Say Hello"
+      }
+    ]
+  }
+}

@@ -12,13 +12,14 @@ use std::path::{Path, PathBuf};
 
 const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     commonjs: Support::Supported,
-    // The mini-host loads extensions with `require`; ESM entry points need
-    // a dynamic `import()` path that is not wired yet.
-    esm: Support::Unsupported,
+    // A `.mjs` entry point is loaded via dynamic `import()`; see
+    // fixtures/esm-hello-world.
+    esm: Support::Supported,
     npm: Support::Supported,
     node_api: Support::Supported,
     child_process: Support::Supported,
     worker_threads: Support::Supported,
+    module_hooks: Support::Supported,
     permissions: Support::Unsupported,
     sandbox: Support::Unsupported,
     vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],

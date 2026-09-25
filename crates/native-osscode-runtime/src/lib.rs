@@ -64,6 +64,10 @@ pub struct RuntimeCapabilities {
     pub node_api: Support,
     pub child_process: Support,
     pub worker_threads: Support,
+    /// Whether the runtime lets extension code itself intercept module
+    /// resolution/loading (e.g. Node's `require.extensions`), as opposed to
+    /// only the host being able to (PLAN.md §29 M4).
+    pub module_hooks: Support,
     /// Fine-grained permissions (filesystem, network, env, process, FFI).
     pub permissions: Support,
     pub sandbox: Support,

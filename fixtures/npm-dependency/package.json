@@ -1,0 +1,22 @@
+{
+  "name": "npm-dependency",
+  "displayName": "NPM Dependency",
+  "description": "M4 fixture: an extension that requires a real node_modules dependency (vendored locally so no network access is needed in CI).",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:npmDependency.greet"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "npmDependency.greet",
+        "title": "NPM Dependency: Greet"
+      }
+    ]
+  }
+}

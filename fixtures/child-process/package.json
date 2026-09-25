@@ -1,0 +1,22 @@
+{
+  "name": "child-process",
+  "displayName": "Child Process",
+  "description": "M4 fixture: an extension that spawns a child process and reports its output. Spawns `node` explicitly (not `process.execPath`) so the same fixture works whether the host itself is running under Node or Deno.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:childProcess.run"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "childProcess.run",
+        "title": "Child Process: Run"
+      }
+    ]
+  }
+}

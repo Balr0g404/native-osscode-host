@@ -15,28 +15,43 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // CommonJS through `node:module`'s `createRequire`, with `Module._load`
     // patched exactly like the Node host.
     commonjs: Support::Supported,
-    // Deno treats a plain `.js` file as ESM by default, unlike Node.
+    // A `.mjs` entry point is loaded via dynamic `import()`, same as Node.
+    // Unlike Node, an ESM extension cannot get the `vscode` shim through a
+    // patched resolver (Deno's `node:module` `register()` loader hooks do
+    // not synthesize a virtual module the way Node's do — verified, not
+    // assumed); it must reach it itself via `createRequire`. See
+    // fixtures/esm-hello-world/extension.mjs.
     esm: Support::Supported,
-    // Deno resolves `npm:` specifiers and has a Node-compatible
-    // `node_modules` mode, but that has not been exercised by any fixture
-    // yet.
-    npm: Support::Partial,
+    // `node_modules` resolution through `createRequire` works for a real
+    // dependency; see fixtures/npm-dependency.
+    npm: Support::Supported,
     // No native addon (`.node` file / N-API) loading without extra FFI
     // plumbing Deno does not provide out of the box.
     node_api: Support::Unsupported,
+    // Requires `--allow-run` + `--allow-env` (see `launch` below); verified
+    // against fixtures/child-process.
     child_process: Support::Supported,
+    // Requires `--allow-env`; verified against fixtures/worker-threads.
     worker_threads: Support::Supported,
+    // `require.extensions` works the same as in Node; verified against
+    // fixtures/module-hooks.
+    module_hooks: Support::Supported,
     // Deno denies filesystem/network/env/process/FFI access by default and
     // grants it back per flag (PLAN.md §25); today's host is launched with
-    // an unscoped `--allow-read`; per-extension permission scoping is M21.
+    // unscoped `--allow-read --allow-run --allow-env` (matching Node's
+    // current total lack of sandboxing); per-extension permission scoping
+    // is M21.
     permissions: Support::Supported,
     sandbox: Support::Supported,
     vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],
-    // All three run the Hello World end-to-end test in CI.
+    // PLAN.md §7: a platform is only declared Tested once automated tests
+    // cover it. Linux is verified locally; Windows and macOS are not yet
+    // covered by any CI run of this runtime — upgrade once CI is green
+    // there (the workflow now installs Deno on all three).
     platforms: &[
         (Os::Linux, PlatformSupport::Tested),
-        (Os::Windows, PlatformSupport::Tested),
-        (Os::MacOs, PlatformSupport::Tested),
+        (Os::Windows, PlatformSupport::Untested),
+        (Os::MacOs, PlatformSupport::Untested),
     ],
 };
 
@@ -102,6 +117,8 @@ impl ExtensionRuntime for DenoRuntime {
         let spec = ProcessSpec::new(executable)
             .arg("run")
             .arg("--allow-read")
+            .arg("--allow-run")
+            .arg("--allow-env")
             .arg(&self.host_script)
             .arg(extension_dir);
         let mut child = platform.spawn(&spec)?;
@@ -120,9 +137,8 @@ impl ExtensionRuntime for DenoRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ExtensionRuntime, LaunchError, PlatformSupport, RuntimeKind};
-    use crate::DenoRuntime;
-    use native_osscode_platform::{NativePlatform, Os, Platform, ProcessSpec};
+    use super::*;
+    use native_osscode_platform::NativePlatform;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::process::Child;
@@ -170,12 +186,23 @@ mod tests {
     }
 
     #[test]
-    fn declares_tested_platforms_and_apis() {
+    fn declares_platform_support_backed_by_ci_only() {
         let runtime = DenoRuntime::new("host.js");
         let capabilities = runtime.capabilities();
-        for os in Os::ALL {
-            assert_eq!(capabilities.platform_support(os), PlatformSupport::Tested);
-        }
+        // Only Linux has actually run this runtime's tests so far; Windows
+        // and macOS get Deno in CI (ci.yml) but no run has confirmed it yet.
+        assert_eq!(
+            capabilities.platform_support(Os::Linux),
+            PlatformSupport::Tested
+        );
+        assert_eq!(
+            capabilities.platform_support(Os::Windows),
+            PlatformSupport::Untested
+        );
+        assert_eq!(
+            capabilities.platform_support(Os::MacOs),
+            PlatformSupport::Untested
+        );
         assert!(capabilities.supports_api("commands.registerCommand"));
         assert!(!capabilities.supports_api("window.createWebviewPanel"));
     }

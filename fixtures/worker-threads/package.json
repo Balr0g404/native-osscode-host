@@ -1,0 +1,22 @@
+{
+  "name": "worker-threads",
+  "displayName": "Worker Threads",
+  "description": "M4 fixture: an extension that spawns a worker_threads.Worker and relays the message it posts back.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:workerThreads.run"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "workerThreads.run",
+        "title": "Worker Threads: Run"
+      }
+    ]
+  }
+}

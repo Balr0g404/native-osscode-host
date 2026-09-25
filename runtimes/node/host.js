@@ -7,10 +7,18 @@
 // `vscode` module for `commands.registerCommand` /
 // `window.showInformationMessage`, and speaks the native-osscode-protocol
 // JSON Lines wire format on stdin/stdout.
+//
+// An entry point ending in `.mjs` is loaded as ESM via dynamic `import()`
+// instead of `require()` (M4: exercising the same ESM/npm/child_process/
+// worker_threads/module-hooks fixtures under both Node and Deno). An ESM
+// extension reaches the `vscode` shim the same way any other CommonJS
+// consumer does: `createRequire(import.meta.url)('vscode')` — see
+// `fixtures/esm-hello-world/extension.mjs`.
 
 const Module = require('module');
 const path = require('path');
 const readline = require('readline');
+const { pathToFileURL } = require('url');
 
 const extensionDir = process.argv[2];
 if (!extensionDir) {
@@ -58,10 +66,12 @@ Module._load = function patchedLoad(request, parent, isMain) {
 let extensionModule = null;
 const extensionContext = { subscriptions: [] };
 
-function loadExtension() {
+async function loadExtension() {
   const manifest = require(path.join(extensionDir, 'package.json'));
   const entry = path.join(extensionDir, manifest.main || './extension.js');
-  extensionModule = require(entry);
+  extensionModule = entry.endsWith('.mjs')
+    ? await import(pathToFileURL(entry).href)
+    : require(entry);
 }
 
 // Mirrors VS Code's shutdown order: `deactivate()` first, then dispose the
@@ -86,7 +96,7 @@ async function deactivate() {
 async function handleMessage(message) {
   switch (message.type) {
     case 'activate': {
-      loadExtension();
+      await loadExtension();
       if (extensionModule && typeof extensionModule.activate === 'function') {
         await extensionModule.activate(extensionContext);
       }

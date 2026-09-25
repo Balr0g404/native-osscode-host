@@ -2,3 +2,8 @@
 node_modules/
 *.log
 .DS_Store
+
+# fixtures/npm-dependency vendors one minimal stand-in dependency on purpose
+# (M4: exercising npm/node_modules resolution without network access in CI).
+!fixtures/npm-dependency/node_modules/
+!fixtures/npm-dependency/node_modules/**

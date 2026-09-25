@@ -15,10 +15,19 @@
 // top level; and the extension itself is still loaded as CommonJS (it does
 // `require('vscode')`), via `node:module`'s `createRequire` with
 // `Module._load` patched the same way Node's host does it.
+//
+// An entry point ending in `.mjs` is loaded as ESM via dynamic `import()`
+// instead of `require()` (M4). Deno's `node:module` `register()` loader
+// hooks do not synthesize a virtual ES module the way Node's do (verified
+// empirically), so unlike CommonJS extensions, an ESM extension cannot get
+// the `vscode` shim through a patched resolver here — it reaches it the
+// same way `runtimes/node/host.js` documents:
+// `createRequire(import.meta.url)('vscode')` from inside the extension.
 
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 
 const extensionDir = process.argv[2];
 if (!extensionDir) {
@@ -69,10 +78,12 @@ const require = createRequire(import.meta.url);
 let extensionModule = null;
 const extensionContext = { subscriptions: [] };
 
-function loadExtension() {
+async function loadExtension() {
   const manifest = require(path.join(extensionDir, 'package.json'));
   const entry = path.join(extensionDir, manifest.main || './extension.js');
-  extensionModule = require(entry);
+  extensionModule = entry.endsWith('.mjs')
+    ? await import(pathToFileURL(entry).href)
+    : require(entry);
 }
 
 // Mirrors VS Code's shutdown order: `deactivate()` first, then dispose the
@@ -97,7 +108,7 @@ async function deactivate() {
 async function handleMessage(message) {
   switch (message.type) {
     case 'activate': {
-      loadExtension();
+      await loadExtension();
       if (extensionModule && typeof extensionModule.activate === 'function') {
         await extensionModule.activate(extensionContext);
       }

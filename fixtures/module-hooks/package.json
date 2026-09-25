@@ -1,0 +1,22 @@
+{
+  "name": "module-hooks",
+  "displayName": "Module Hooks",
+  "description": "M4 fixture: an extension that registers its own require.extensions hook to load a non-JS file as a module.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:moduleHooks.greet"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "moduleHooks.greet",
+        "title": "Module Hooks: Greet"
+      }
+    ]
+  }
+}
