@@ -19,6 +19,15 @@ name = "native-osscode-api"
 version = "0.0.1"
 
 [[package]]
+name = "native-osscode-benchmarks"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-platform",
+ "native-osscode-runtime",
+ "native-osscode-testkit",
+]
+
+[[package]]
 name = "native-osscode-core"
 version = "0.0.1"
 dependencies = [

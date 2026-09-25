@@ -11,10 +11,11 @@ end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
 abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
 `RuntimeCapabilities`, `EditorHost`) the next runtimes and editors plug
 into, a second runtime — Deno — running the same Hello World scenario
-through those abstractions, and dedicated fixtures exercising ESM entry
+through those abstractions, dedicated fixtures exercising ESM entry
 points, npm dependencies, `child_process`, `worker_threads`, module hooks,
-and a native (N-API) addon under both runtimes, so every
-`RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run.
+and a native (N-API) addon under both runtimes so every
+`RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run,
+and a startup/RAM comparison between the two runtimes.
 
 ## Layout
 
@@ -26,6 +27,8 @@ crates/
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
 └── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
+
+benchmarks/                   Node vs Deno startup/RAM comparison (M4)
 
 runtimes/
 ├── node/host.js                Node mini-host: shims `vscode`, speaks JSON Lines
@@ -79,6 +82,17 @@ cd fixtures/native-addon && npx --yes node-gyp rebuild
 This requires a C/C++ toolchain and Python 3 (already present on
 GitHub-hosted runners; on Linux, `build-essential`+`python3` or
 equivalent).
+
+## Benchmarks
+
+```bash
+cargo run -p native-osscode-benchmarks --bin compare
+```
+
+Launches `fixtures/hello-world` under Node and then Deno, times launch to
+activation, and reads each process's RSS right after — a first measurement
+(PLAN.md §38: no optimization without measurement), not a target or a
+claim that either runtime is faster in general.
 
 License checks (`cargo-deny`/`cargo-about`, PLAN.md §9) are deferred until
 the dependency graph is non-trivial; today's only third-party dependencies

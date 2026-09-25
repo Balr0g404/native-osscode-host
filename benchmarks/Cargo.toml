@@ -1,0 +1,15 @@
+[package]
+name = "native-osscode-benchmarks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "M4 (PLAN.md §29): startup/RAM comparison between the Node and Deno runtimes."
+
+[dependencies]
+native-osscode-platform = { path = "../crates/native-osscode-platform" }
+native-osscode-runtime = { path = "../crates/native-osscode-runtime" }
+native-osscode-testkit = { path = "../crates/native-osscode-testkit" }
+
+[[bin]]
+name = "compare"
+path = "src/main.rs"
