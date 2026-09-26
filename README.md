@@ -20,7 +20,8 @@ a startup/RAM comparison between the two runtimes, a real RPC protocol
 cancellation) behind an async API, and extension manifests read without
 running any JS: validated, localized and classified as VS Code does it —
 installed from VSIX packages, and analyzed for compatibility before they
-run.
+run. Color themes load natively, with no JS runtime, into an
+editor-agnostic theme.
 
 ## Layout
 
@@ -33,6 +34,7 @@ crates/
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
+├── native-osscode-theme      Color themes (VS Code + TextMate rules) → EditorTheme, `theme-preview` CLI
 ├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
 └── native-osscode-vsix       VSIX: validate, safely extract, install, classify
 
@@ -181,6 +183,36 @@ contribution loader yet, and no runtime resolves `import ... from
 'vscode'` in an ES module (Prettier's case) — the report says exactly
 which, and that is the work of M9–M12. Runtime observation (§12 C) comes
 with the compatibility database (M20).
+
+## Themes
+
+```bash
+cargo run -p native-osscode-theme --bin theme-preview -- fixtures/vsix/Catppuccin.catppuccin-vsc-3.19.0.vsix
+cargo run -p native-osscode-theme --bin theme-preview -- --json fixtures/declarative-theme
+```
+
+`native-osscode-theme` loads a color theme the way VS Code does
+(`colorThemeData.ts`), without Node or Deno: JSONC, the `include` chain,
+`"default"` to drop an inherited color, invalid colors drawn red,
+`tokenColors` inline or from a `.tmTheme` plist, and the old `settings`
+format. Token rules are resolved by a port of vscode-textmate's theme trie
+(scope specificity, parent scopes, `>`), tested against vscode-textmate's
+own cases; the default token style is VS Code's, built from
+`editor.foreground`/`editor.background`. Theme files are untrusted input:
+every path they reference must stay inside the extension (symlinks and
+drive letters included), and file size, `include` depth, property list
+nesting, scope depth and selector count are bounded rather than left to
+exhaust memory or the stack.
+
+An `EditorTheme` is what an editor gets: ~100 slots (editor, gutter,
+diagnostics, window parts, widgets, terminal ANSI colors) filled from VS
+Code color ids, tree-sitter-style highlight names (`keyword`, `string`,
+`function.builtin`, ...) resolved through TextMate scopes, and a coverage
+count. `theme-preview` prints it with 24-bit color swatches. Catppuccin
+Mocha maps 101 of its 564 color ids: the rest style VS Code surfaces an
+editor may not have (notebooks, SCM graphs, chat, ...), and are listed in
+`coverage.unmapped` rather than guessed at. Icon themes, grammars,
+snippets and language declarations are M9's next steps.
 
 ## Benchmarks
 

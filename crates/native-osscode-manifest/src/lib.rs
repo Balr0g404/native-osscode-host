@@ -381,7 +381,8 @@ fn read(path: &Path) -> Result<String, ManifestError> {
     })
 }
 
-/// Blanks out `//` and `/* */` comments and drops trailing commas — what VS
+/// Blanks out `//` and `/* */` comments and byte order marks and drops
+/// trailing commas — what VS
 /// Code's JSON parser accepts, with its default options, in message
 /// bundles (`package.json` itself is read with strict `JSON.parse`).
 fn strip_jsonc(text: &str) -> String {
@@ -413,6 +414,9 @@ fn strip_jsonc(text: &str) -> String {
             i += 2;
             without_comments.push(' ');
             continue;
+        } else if c == '\u{feff}' {
+            // VS Code's scanner counts a byte order mark as whitespace.
+            without_comments.push(' ');
         } else {
             in_string = c == '"';
             without_comments.push(c);
@@ -449,9 +453,16 @@ fn strip_jsonc(text: &str) -> String {
     json
 }
 
+/// Parses JSON with comments and trailing commas, as VS Code's own JSON
+/// parser does with its default options — the format of message bundles,
+/// theme files, language configurations and snippet files.
+pub fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&strip_jsonc(text))
+}
+
 /// A message bundle's JSON, or `None` if it cannot be read or parsed.
 fn read_bundle(path: &Path) -> Option<Value> {
-    serde_json::from_str(&strip_jsonc(&std::fs::read_to_string(path).ok()?)).ok()
+    parse_jsonc(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// A usable bundle's messages; anything else (unreadable, not an object)
@@ -1374,6 +1385,14 @@ mod tests {
 
     fn pair(name: &str, description: &str) -> (String, String) {
         (name.to_string(), description.to_string())
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_whitespace_outside_strings() {
+        assert_eq!(
+            parse_jsonc("\u{feff}{\"a\": \"\u{feff}\"}").unwrap(),
+            serde_json::json!({ "a": "\u{feff}" })
+        );
     }
 
     #[test]
