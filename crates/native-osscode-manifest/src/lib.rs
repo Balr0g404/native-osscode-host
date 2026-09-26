@@ -457,6 +457,12 @@ fn strip_jsonc(text: &str) -> String {
 /// parser does with its default options — the format of message bundles,
 /// theme files, language configurations and snippet files.
 pub fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
+    parse_jsonc_to(text)
+}
+
+/// [`parse_jsonc`] into any type, e.g. one that keeps the order of object
+/// keys, which [`Value`] does not.
+pub fn parse_jsonc_to<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     serde_json::from_str(&strip_jsonc(text))
 }
 

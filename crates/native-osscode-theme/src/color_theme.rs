@@ -3,7 +3,7 @@
 //! from a `.tmTheme`, the old `settings` format, and `"default"` values.
 
 use crate::color::Color;
-use crate::paths::resolve;
+use crate::paths::{read, resolve};
 use crate::textmate::TokenTheme;
 use crate::ThemeError;
 use native_osscode_manifest::parse_jsonc;
@@ -14,9 +14,6 @@ use std::path::{Path, PathBuf};
 /// Deepest `include` chain followed; VS Code has no limit, so a cycle would
 /// never end there.
 const MAX_INCLUDE_DEPTH: usize = 16;
-
-/// Largest theme file read. Real ones are well under a megabyte.
-pub const MAX_THEME_FILE: u64 = 16 * 1024 * 1024;
 
 /// Deepest `<array>`/`<dict>` nesting read from a `.tmTheme`; the property
 /// list parser recurses once per level. Real ones nest about four deep.
@@ -176,25 +173,6 @@ fn plist_to_json(value: plist::Value) -> Value {
         }
         _ => Value::Null,
     }
-}
-
-fn read(root: &Path, relative: &Path) -> Result<Vec<u8>, ThemeError> {
-    use std::io::Read;
-    let path = root.join(relative);
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(MAX_THEME_FILE + 1).read_to_end(&mut bytes))
-        .map_err(|source| ThemeError::Io {
-            path: path.clone(),
-            source,
-        })?;
-    if bytes.len() as u64 > MAX_THEME_FILE {
-        return Err(invalid(
-            relative,
-            format!("larger than {MAX_THEME_FILE} bytes"),
-        ));
-    }
-    Ok(bytes)
 }
 
 /// How deeply `<array>` and `<dict>` elements nest in an XML property list,
@@ -854,7 +832,7 @@ mod tests {
 
     #[test]
     fn oversized_theme_files_are_refused() {
-        let big = " ".repeat(MAX_THEME_FILE as usize + 1);
+        let big = " ".repeat(crate::MAX_THEME_FILE as usize + 1);
         let extension = Extension::new(&[("big.json", &big)]);
         let error = extension.load("./big.json").unwrap_err().to_string();
         assert!(error.contains("larger than"), "{error}");

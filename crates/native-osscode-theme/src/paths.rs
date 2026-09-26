@@ -7,7 +7,7 @@
 //! changes in between is not covered: the extension folder is expected to be
 //! one this host installed and nothing else writes to.
 
-use crate::ThemeError;
+use crate::{ThemeError, MAX_THEME_FILE};
 use std::path::{Component, Path, PathBuf};
 
 /// Whether `segment` names one entry of a folder on every OS: not a drive
@@ -52,6 +52,26 @@ pub(crate) fn resolve(root: &Path, from: &Path, path: &str) -> Result<PathBuf, T
         }
     }
     Ok(relative)
+}
+
+/// A file of the extension, at most [`MAX_THEME_FILE`] bytes.
+pub(crate) fn read(root: &Path, relative: &Path) -> Result<Vec<u8>, ThemeError> {
+    use std::io::Read;
+    let path = root.join(relative);
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MAX_THEME_FILE + 1).read_to_end(&mut bytes))
+        .map_err(|source| ThemeError::Io {
+            path: path.clone(),
+            source,
+        })?;
+    if bytes.len() as u64 > MAX_THEME_FILE {
+        return Err(ThemeError::Invalid {
+            path: relative.to_path_buf(),
+            message: format!("larger than {MAX_THEME_FILE} bytes"),
+        });
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

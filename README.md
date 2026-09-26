@@ -34,7 +34,7 @@ crates/
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
-├── native-osscode-theme      Color themes (VS Code + TextMate rules) → EditorTheme, `theme-preview` CLI
+├── native-osscode-theme      Color, file icon and product icon themes → editor-agnostic data, `theme-preview` CLI
 ├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
 └── native-osscode-vsix       VSIX: validate, safely extract, install, classify
 
@@ -54,6 +54,8 @@ fixtures/
 ├── native-addon/                Requires a compiled N-API addon (build first, see below)
 ├── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
 ├── declarative-theme/           A color theme with no code at all
+├── file-icon-theme/             VS Code's Seti file icon theme (see its README)
+├── product-icon-theme/          The Fluent Icons product icon theme (see its README)
 ├── browser-only/                A web extension (`browser`, no `main`)
 ├── localized/                   Manifest strings from package.nls*.json
 ├── manifests/                   Unmodified manifests of 5 published extensions (see its README)
@@ -189,6 +191,7 @@ with the compatibility database (M20).
 ```bash
 cargo run -p native-osscode-theme --bin theme-preview -- fixtures/vsix/Catppuccin.catppuccin-vsc-3.19.0.vsix
 cargo run -p native-osscode-theme --bin theme-preview -- --json fixtures/declarative-theme
+cargo run -p native-osscode-theme --bin theme-preview -- fixtures/file-icon-theme fixtures/product-icon-theme
 ```
 
 `native-osscode-theme` loads a color theme the way VS Code does
@@ -211,8 +214,34 @@ Code color ids, tree-sitter-style highlight names (`keyword`, `string`,
 count. `theme-preview` prints it with 24-bit color swatches. Catppuccin
 Mocha maps 101 of its 564 color ids: the rest style VS Code surfaces an
 editor may not have (notebooks, SCM graphs, chat, ...), and are listed in
-`coverage.unmapped` rather than guessed at. Icon themes, grammars,
-snippets and language declarations are M9's next steps.
+`coverage.unmapped` rather than guessed at.
+
+File icon themes follow VS Code, quirks included. VS Code turns one into
+CSS and lets the browser's cascade pick an icon; `FileIconTheme` keeps the
+rules VS Code would write and applies the cascade itself (most specific
+selector first, the later rule on a tie — in JavaScript's property order —
+each property on its own), for files, folders open or not, root folders,
+parent folders, languages, and light/high-contrast variants, with glyphs
+decoded as CSS does (`"\\E001"` is U+E001). It was checked against VS
+Code's own style sheet code running in Chromium: no difference over 18,000
+queries on Seti, Material Icon Theme and vscode-icons and 1,200 random
+themes, including those VS Code fails to load (it must fail here too).
+The differences left are on malformed themes and listed in
+`file_icon_theme.rs`; the main one is deliberate: a path leaving the
+extension fails the theme, where VS Code only warns. A query takes about
+1.5 µs (Material Icon Theme, 12,000 rules), and a theme's keys cost memory
+in proportion to their length, not their number of dots.
+
+Product icon themes resolve through VS Code's icon registry (generated
+from its sources: which icon each of its ~370 registered icons defaults
+to), so a theme that styles `files` styles the explorer view.
+The table is regenerated with
+`crates/native-osscode-theme/scripts/generate_icon_registry.py`.
+`NativeProductIcon` names 104 icons of an editor's own UI (views, actions,
+find widget, debugging, symbols...) and `coverage()` says how many a theme
+styles. Icons that extensions register themselves (`contributes.icons`)
+are not in the registry yet. Grammars, snippets and language
+declarations are M9's next steps.
 
 ## Benchmarks
 

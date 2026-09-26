@@ -55,10 +55,12 @@ fn json_output_is_the_editor_themes() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    let themes: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let all: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let themes = &all["color_themes"];
     assert_eq!(themes[0]["name"], "Catppuccin Mocha");
     assert_eq!(themes[0]["colors"]["editor.background"], "#1e1e2e");
     assert_eq!(themes[0]["appearance"], "dark");
+    assert_eq!(all["file_icon_themes"], serde_json::json!([]));
 }
 
 #[test]
@@ -77,7 +79,7 @@ fn an_extension_without_themes_fails() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no color theme"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no theme"));
 }
 
 #[test]
@@ -113,4 +115,90 @@ fn text_from_a_theme_cannot_drive_the_terminal() {
     );
     assert!(stdout.contains("Evil\\u{1b}]0;pwned"), "{stdout}");
     assert!(stdout.contains("warning:"), "{stdout}");
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name)
+}
+
+#[test]
+fn previews_a_file_icon_theme() {
+    let output = Command::new(env!("CARGO_BIN_EXE_theme-preview"))
+        .arg("--no-color")
+        .arg(fixture("file-icon-theme"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The label comes localized from package.nls.json.
+    assert!(
+        stdout.contains("Seti (Visual Studio Code) (file icons)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("glyph U+E"), "{stdout}");
+
+    let json = Command::new(env!("CARGO_BIN_EXE_theme-preview"))
+        .arg("--json")
+        .arg(fixture("file-icon-theme"))
+        .output()
+        .unwrap();
+    let all: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let seti = &all["file_icon_themes"][0];
+    assert_eq!(seti["id"], "vs-seti");
+    assert_eq!(seti["fonts"][0]["sources"][0]["path"], "icons/seti.woff");
+    let package = &seti["samples"][0];
+    assert_eq!(package["item"], "package.json");
+    assert!(package["icon"]["glyph"].is_string(), "{package}");
+}
+
+#[test]
+fn previews_a_product_icon_theme() {
+    let output = Command::new(env!("CARGO_BIN_EXE_theme-preview"))
+        .arg("--no-color")
+        .arg(fixture("product-icon-theme"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("Fluent Icons (product icons)"), "{stdout}");
+    assert!(stdout.contains("editor icons styled"), "{stdout}");
+    assert!(stdout.contains("view.explorer"), "{stdout}");
+    assert!(stdout.contains("U+2710"), "{stdout}");
+}
+
+#[test]
+fn a_broken_theme_does_not_hide_the_others() {
+    let dir = std::env::temp_dir().join(format!(
+        "native-osscode-theme-preview-partial-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        r#"{ "name": "partial", "publisher": "p", "version": "1.0.0", "engines": { "vscode": "^1.0.0" },
+             "contributes": { "themes": [{ "label": "Good", "uiTheme": "vs-dark", "path": "./good.json" },
+                                         { "label": "Bad", "uiTheme": "vs-dark", "path": "./missing.json" }] } }"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("good.json"), "{}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_theme-preview"))
+        .arg("--no-color")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Good (dark)"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing.json"));
 }

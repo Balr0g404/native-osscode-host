@@ -2,9 +2,17 @@
 
 pub mod color;
 pub mod color_theme;
+mod css;
 pub mod editor_theme;
+pub mod file_icon_theme;
+mod icon_registry;
+mod ordered;
 mod paths;
+pub mod product_icon_theme;
 pub mod textmate;
+
+/// Largest theme file read. Real ones are well under a megabyte.
+pub const MAX_THEME_FILE: u64 = 16 * 1024 * 1024;
 
 use std::fmt;
 use std::path::PathBuf;

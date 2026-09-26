@@ -1,15 +1,22 @@
 //! `theme-preview [--json] [--no-color] <extension folder or .vsix>...`
 //!
-//! Loads every color theme an extension contributes, natively (no Node or
-//! Deno), and prints what an editor would get from it: how many of the
-//! theme's color ids map onto editor surfaces, swatches of the main ones
-//! and the syntax highlight names in their colors (PLAN.md §16, M9).
-//! Exit status 0 once every theme loaded, 2 on bad usage or failure.
+//! Loads every theme an extension contributes, natively (no Node or Deno),
+//! and prints what an editor would get from it (PLAN.md §16, M9):
+//! - color themes: how many of the theme's color ids map onto editor
+//!   surfaces, swatches of the main ones, the syntax highlight names in
+//!   their colors;
+//! - file icon themes: the icons of a few typical files and folders;
+//! - product icon themes: how many of the editor's own icons they style.
+//!
+//! Exit status 0 once every theme loaded, 2 on bad usage or when a theme or
+//! an extension cannot be loaded (the other themes are still shown).
 
 use native_osscode_manifest::Manifest;
 use native_osscode_theme::color::Color;
 use native_osscode_theme::color_theme::ColorTheme;
-use native_osscode_theme::editor_theme::{EditorTheme, Slot};
+use native_osscode_theme::editor_theme::{Appearance, EditorTheme, Slot};
+use native_osscode_theme::file_icon_theme::{FileIcon, FileIconTheme, IconQuery};
+use native_osscode_theme::product_icon_theme::{NativeProductIcon, ProductIconTheme};
 use native_osscode_vsix::{IfInstalled, Installer, Vsix};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -38,10 +45,54 @@ const KEY_SLOTS: &[Slot] = &[
     Slot::TerminalAnsiBlue,
 ];
 
-struct Loaded {
-    path: String,
-    theme: EditorTheme,
-    diagnostics: Vec<String>,
+/// Sample files (name, language id) for icon themes.
+const SAMPLE_FILES: &[(&str, Option<&str>)] = &[
+    ("package.json", Some("json")),
+    ("main.rs", Some("rust")),
+    ("index.ts", Some("typescript")),
+    ("README.md", Some("markdown")),
+    (".gitignore", Some("ignore")),
+    ("notes.xyz", None),
+];
+
+/// Sample folders: (name, expanded).
+const SAMPLE_FOLDERS: &[(&str, bool)] = &[
+    ("src", false),
+    ("src", true),
+    (".github", false),
+    ("node_modules", false),
+];
+
+/// Product icons shown with their glyph.
+const SAMPLE_PRODUCT_ICONS: &[NativeProductIcon] = &[
+    NativeProductIcon::ViewExplorer,
+    NativeProductIcon::ViewSearch,
+    NativeProductIcon::ViewSourceControl,
+    NativeProductIcon::ViewRunAndDebug,
+    NativeProductIcon::ViewExtensions,
+    NativeProductIcon::Manage,
+    NativeProductIcon::Close,
+    NativeProductIcon::TreeItemExpanded,
+    NativeProductIcon::Error,
+    NativeProductIcon::Warning,
+    NativeProductIcon::DebugStart,
+    NativeProductIcon::GitBranch,
+];
+
+enum Loaded {
+    Color {
+        path: String,
+        theme: EditorTheme,
+        diagnostics: Vec<String>,
+    },
+    FileIcons {
+        path: String,
+        theme: FileIconTheme,
+    },
+    ProductIcons {
+        path: String,
+        theme: ProductIconTheme,
+    },
 }
 
 fn main() -> ExitCode {
@@ -65,30 +116,67 @@ fn main() -> ExitCode {
     }
 
     let mut loaded = Vec::new();
+    let mut failed = false;
     for path in &paths {
         match load(path) {
-            Ok(themes) => loaded.extend(themes),
+            Ok((themes, errors)) => {
+                loaded.extend(themes);
+                for error in &errors {
+                    eprintln!("{}: {}", path.display(), printable(error));
+                }
+                failed |= !errors.is_empty();
+            }
             Err(error) => {
                 eprintln!("{}: {}", path.display(), printable(&error));
-                return ExitCode::from(2);
+                failed = true;
             }
         }
     }
     let output = if json {
-        let themes: Vec<&EditorTheme> = loaded.iter().map(|loaded| &loaded.theme).collect();
-        serde_json::to_string_pretty(&themes).expect("themes serialize") + "\n"
+        let mut color_themes = Vec::new();
+        let mut file_icon_themes = Vec::new();
+        let mut product_icon_themes = Vec::new();
+        for loaded in &loaded {
+            match loaded {
+                Loaded::Color { theme, .. } => {
+                    color_themes.push(serde_json::to_value(theme).expect("theme serializes"))
+                }
+                Loaded::FileIcons { theme, .. } => file_icon_themes.push(file_icons_json(theme)),
+                Loaded::ProductIcons { theme, .. } => product_icon_themes.push(serde_json::json!({
+                    "id": theme.id,
+                    "label": theme.label,
+                    "fonts": theme.fonts,
+                    "definitions": theme.definitions,
+                    "coverage": theme.coverage(),
+                    "diagnostics": theme.diagnostics,
+                })),
+            }
+        }
+        let all = serde_json::json!({
+            "color_themes": color_themes,
+            "file_icon_themes": file_icon_themes,
+            "product_icon_themes": product_icon_themes,
+        });
+        serde_json::to_string_pretty(&all).expect("themes serialize") + "\n"
     } else {
         let texts: Vec<String> = loaded.iter().map(|loaded| render(loaded, color)).collect();
         texts.join("\n")
     };
     // A reader that stops early (`| head`) is not an error.
     let _ = std::io::stdout().lock().write_all(output.as_bytes());
-    ExitCode::SUCCESS
+    if failed {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
-/// The color themes of an extension folder, or of a .vsix installed into a
+/// The themes of an extension folder, or of a .vsix installed into a
 /// temporary folder first (the same checks as a real install).
-fn load(path: &Path) -> Result<Vec<Loaded>, String> {
+/// The themes that loaded, and why the others did not.
+type Themes = (Vec<Loaded>, Vec<String>);
+
+fn load(path: &Path) -> Result<Themes, String> {
     if path
         .extension()
         .is_some_and(|extension| extension == "vsix")
@@ -159,35 +247,213 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
-fn load_folder(dir: &Path) -> Result<Vec<Loaded>, String> {
+fn load_folder(dir: &Path) -> Result<Themes, String> {
     let manifest = Manifest::load(dir).map_err(|error| error.to_string())?;
-    let contributions = manifest
-        .contributes
-        .get("themes")
-        .and_then(|themes| themes.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if contributions.is_empty() {
-        return Err("the extension contributes no color theme".to_string());
+    let contributions = |point: &str| {
+        manifest
+            .contributes
+            .get(point)
+            .and_then(|themes| themes.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let path = |contribution: &serde_json::Value| {
+        contribution["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut loaded = Vec::new();
+    let mut errors = Vec::new();
+    let all = ["themes", "iconThemes", "productIconThemes"]
+        .into_iter()
+        .flat_map(|point| contributions(point).into_iter().map(move |c| (point, c)))
+        .collect::<Vec<_>>();
+    if all.is_empty() {
+        return Err("the extension contributes no theme".to_string());
     }
-    contributions
-        .iter()
-        .map(|contribution| {
-            let theme = ColorTheme::load(dir, contribution).map_err(|error| error.to_string())?;
-            Ok(Loaded {
-                path: contribution["path"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
+    for (point, contribution) in all {
+        let path = path(&contribution);
+        let result = match point {
+            "themes" => ColorTheme::load(dir, &contribution).map(|theme| Loaded::Color {
+                path: path.clone(),
                 diagnostics: theme.diagnostics.clone(),
                 theme: EditorTheme::from_color_theme(&theme),
-            })
-        })
-        .collect()
+            }),
+            "iconThemes" => {
+                FileIconTheme::load(dir, &contribution).map(|theme| Loaded::FileIcons {
+                    path: path.clone(),
+                    theme,
+                })
+            }
+            _ => ProductIconTheme::load(dir, &contribution).map(|theme| Loaded::ProductIcons {
+                path: path.clone(),
+                theme,
+            }),
+        };
+        match result {
+            Ok(theme) => loaded.push(theme),
+            Err(error) => errors.push(format!("{point} `{path}`: {error}")),
+        }
+    }
+    Ok((loaded, errors))
+}
+
+/// The sample items and their icons, under a dark color theme.
+fn samples(theme: &FileIconTheme) -> Vec<(String, Option<FileIcon>)> {
+    let dark = Appearance::Dark;
+    let mut out = Vec::new();
+    for (name, language) in SAMPLE_FILES {
+        let mut query = IconQuery::file(name);
+        if let Some(language) = language {
+            query = query.language(language);
+        }
+        out.push((name.to_string(), theme.icon(&query, dark)));
+    }
+    for (name, expanded) in SAMPLE_FOLDERS {
+        let mut query = IconQuery::folder(name);
+        if *expanded {
+            query = query.expanded();
+        }
+        let label = format!("{name}/{}", if *expanded { " (open)" } else { "" });
+        out.push((label, theme.icon(&query, dark)));
+    }
+    out
+}
+
+fn file_icons_json(theme: &FileIconTheme) -> serde_json::Value {
+    let samples: Vec<serde_json::Value> = samples(theme)
+        .into_iter()
+        .map(|(item, icon)| serde_json::json!({ "item": item, "icon": icon }))
+        .collect();
+    serde_json::json!({
+        "id": theme.id,
+        "label": theme.label,
+        "has_file_icons": theme.has_file_icons,
+        "has_folder_icons": theme.has_folder_icons,
+        "hides_explorer_arrows": theme.hides_explorer_arrows,
+        "show_language_mode_icons": theme.show_language_mode_icons,
+        "fonts": theme.fonts,
+        "samples": samples,
+        "diagnostics": theme.diagnostics,
+    })
+}
+
+fn code_points(text: &str) -> String {
+    text.chars()
+        .map(|c| format!("U+{:04X}", u32::from(c)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn describe_icon(icon: &Option<FileIcon>, color: bool) -> String {
+    let Some(icon) = icon else {
+        return "none".to_string();
+    };
+    let mut parts = Vec::new();
+    if let Some(glyph) = &icon.glyph {
+        let font = icon.font_id.as_deref().unwrap_or("?");
+        parts.push(format!(
+            "glyph {} ({})",
+            code_points(glyph),
+            printable(font)
+        ));
+    }
+    if let Some(value) = icon.color {
+        let swatch = if color {
+            format!("{}  \x1b[0m ", background(value))
+        } else {
+            String::new()
+        };
+        parts.push(format!("{swatch}{value}"));
+    }
+    if let Some(image) = &icon.image {
+        let kind = if image.mask { "mask" } else { "image" };
+        parts.push(format!(
+            "{kind} {}",
+            printable(&image.path.to_string_lossy())
+        ));
+    }
+    if parts.is_empty() {
+        "blank".to_string()
+    } else {
+        parts.join(", ")
+    }
 }
 
 fn render(loaded: &Loaded, color: bool) -> String {
-    let theme = &loaded.theme;
+    match loaded {
+        Loaded::Color {
+            path,
+            theme,
+            diagnostics,
+        } => render_color(path, theme, diagnostics, color),
+        Loaded::FileIcons { path, theme } => {
+            let mut out = String::new();
+            let _ = writeln!(
+                out,
+                "{} (file icons) — {}",
+                printable(&theme.label),
+                printable(path)
+            );
+            let _ = writeln!(
+                out,
+                "  file icons: {}, folder icons: {}, {} font(s)",
+                theme.has_file_icons,
+                theme.has_folder_icons,
+                theme.fonts.len()
+            );
+            let samples = samples(theme);
+            let width = samples
+                .iter()
+                .map(|(item, _)| item.chars().count())
+                .max()
+                .unwrap_or(0);
+            for (item, icon) in &samples {
+                let _ = writeln!(out, "  {item:width$}  {}", describe_icon(icon, color));
+            }
+            for diagnostic in &theme.diagnostics {
+                let _ = writeln!(out, "  warning: {}", printable(diagnostic));
+            }
+            out
+        }
+        Loaded::ProductIcons { path, theme } => {
+            let mut out = String::new();
+            let coverage = theme.coverage();
+            let _ = writeln!(
+                out,
+                "{} (product icons) — {}",
+                printable(&theme.label),
+                printable(path)
+            );
+            let _ = writeln!(
+                out,
+                "  {} icons, {} font(s); {} / {} editor icons styled",
+                coverage.definitions,
+                theme.fonts.len(),
+                coverage.native_resolved,
+                coverage.native_total
+            );
+            for icon in SAMPLE_PRODUCT_ICONS {
+                let glyph = theme
+                    .icon(*icon)
+                    .map_or("—".to_string(), |icon| code_points(&icon.character));
+                let _ = writeln!(out, "  {:24}  {glyph}", icon.name());
+            }
+            if !coverage.unknown.is_empty() {
+                let unknown: Vec<String> =
+                    coverage.unknown.iter().map(|id| printable(id)).collect();
+                let _ = writeln!(out, "  ids VS Code does not know: {}", unknown.join(", "));
+            }
+            for diagnostic in &theme.diagnostics {
+                let _ = writeln!(out, "  warning: {}", printable(diagnostic));
+            }
+            out
+        }
+    }
+}
+
+fn render_color(path: &str, theme: &EditorTheme, diagnostics: &[String], color: bool) -> String {
     let coverage = &theme.coverage;
     let mut out = String::new();
     let appearance = serde_json::to_value(theme.appearance).expect("appearance serializes");
@@ -196,7 +462,7 @@ fn render(loaded: &Loaded, color: bool) -> String {
         "{} ({}) — {}",
         printable(&theme.name),
         appearance.as_str().unwrap_or_default(),
-        printable(&loaded.path)
+        printable(path)
     );
     let percent = if coverage.theme_colors == 0 {
         "none set".to_string()
@@ -252,7 +518,7 @@ fn render(loaded: &Loaded, color: bool) -> String {
         }
     }
     let _ = writeln!(out);
-    for diagnostic in &loaded.diagnostics {
+    for diagnostic in diagnostics {
         let _ = writeln!(out, "  warning: {}", printable(diagnostic));
     }
     out

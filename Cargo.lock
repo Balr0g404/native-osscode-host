@@ -382,6 +382,7 @@ dependencies = [
 name = "native-osscode-manifest"
 version = "0.0.1"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 
