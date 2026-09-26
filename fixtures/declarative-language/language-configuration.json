@@ -1,0 +1,31 @@
+{
+	// JSON with comments, like VS Code's own language configurations.
+	"comments": {
+		"lineComment": { "comment": "//", "noIndent": true },
+		"blockComment": ["/*", "*/"]
+	},
+	"brackets": [
+		["{", "}"],
+		["(", ")", "extra"]
+	],
+	"autoClosingPairs": [
+		["{", "}"],
+		{ "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+		{ "open": "'" }
+	],
+	"surroundingPairs": [["{", "}"], { "open": "<", "close": ">" }],
+	"autoCloseBefore": ";:.,=}])> \n\t",
+	"wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\s]+)",
+	"indentationRules": {
+		"increaseIndentPattern": { "pattern": "^.*\\{\\s*$", "flags": "u" },
+		"decreaseIndentPattern": "^\\s*\\}"
+	},
+	"folding": {
+		"offSide": true,
+		"markers": { "start": "^\\s*#region\\b", "end": "^\\s*#endregion\\b" }
+	},
+	"onEnterRules": [
+		{ "beforeText": "^\\s*//", "action": { "indent": "none", "appendText": "// " } },
+		{ "beforeText": "x", "action": { "indent": "sideways" } }
+	],
+}

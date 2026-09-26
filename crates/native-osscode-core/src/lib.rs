@@ -16,6 +16,10 @@
 //! (PLAN.md §3): a per-session driver thread reads the runtime, and the
 //! editor pulls [`Notifications`] on its own thread.
 
+pub mod declarative;
+
+pub use declarative::{ContributionError, DeclarativeExtension};
+
 use futures::channel::{mpsc, oneshot};
 use futures::executor::block_on;
 use futures::future::{self, Either};

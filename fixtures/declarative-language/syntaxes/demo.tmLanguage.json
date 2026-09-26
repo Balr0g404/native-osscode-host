@@ -1,0 +1,9 @@
+{
+	// vscode-textmate reads JSON grammars with comments.
+	"name": "Demo",
+	"scopeName": "source.demo",
+	"patterns": [
+		{ "match": "#.*$", "name": "comment.line.number-sign.demo" },
+		{ "begin": "\"", "end": "\"", "name": "string.quoted.demo" }
+	]
+}

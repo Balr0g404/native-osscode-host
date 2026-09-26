@@ -20,16 +20,18 @@ a startup/RAM comparison between the two runtimes, a real RPC protocol
 cancellation) behind an async API, and extension manifests read without
 running any JS: validated, localized and classified as VS Code does it —
 installed from VSIX packages, and analyzed for compatibility before they
-run. Color themes load natively, with no JS runtime, into an
-editor-agnostic theme.
+run. What extensions declare without code — color, file icon and product
+icon themes, languages, grammars and snippets — loads natively, with no
+JS runtime, and reaches the editor through `EditorHost`.
 
 ## Layout
 
 ```text
 crates/
-├── native-osscode-api        EditorHost API an IDE implements (commands, window)
+├── native-osscode-api        EditorHost API an IDE implements (commands, window, declarative contributions)
 ├── native-osscode-compat     Compatibility analyzer: static JS analysis (Oxc), report, `compat` CLI
-├── native-osscode-core       ExtensionHost: async, executor-agnostic requests + Notifications stream
+├── native-osscode-core       ExtensionHost (async requests + Notifications) and DeclarativeExtension loader
+├── native-osscode-languages  Language declarations and configurations, detection, grammars, snippets
 ├── native-osscode-manifest   package.json: validation, engines.vscode, activation events, classification
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
@@ -54,6 +56,8 @@ fixtures/
 ├── native-addon/                Requires a compiled N-API addon (build first, see below)
 ├── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
 ├── declarative-theme/           A color theme with no code at all
+├── declarative-language/        A language, grammars and snippets, with VS Code's edge cases
+├── language-ini/                VS Code's Ini language extension (see its README)
 ├── file-icon-theme/             VS Code's Seti file icon theme (see its README)
 ├── product-icon-theme/          The Fluent Icons product icon theme (see its README)
 ├── browser-only/                A web extension (`browser`, no `main`)
@@ -196,12 +200,13 @@ processes, non-JavaScript files, other extensions it depends on, a
 is only `COMPATIBLE` when nothing was hidden. Platforms are OS + CPU pairs
 (PLAN.md §31), checked against the targets of shipped `.node` binaries.
 
-Today every real extension tried comes out `PARTIAL` or `UNSUPPORTED`:
-the `vscode` shim only implements `commands.registerCommand` and
-`window.showInformationMessage`, there is no command palette nor native
-contribution loader yet, and no runtime resolves `import ... from
-'vscode'` in an ES module (Prettier's case) — the report says exactly
-which, and that is the work of M9–M12. Runtime observation (§12 C) comes
+Declarative extensions — themes, icon themes, languages, grammars,
+snippets — come out `COMPATIBLE`: the host loads them natively (below).
+Every real extension with code tried comes out `PARTIAL` or
+`UNSUPPORTED`: the `vscode` shim only implements `commands.registerCommand`
+and `window.showInformationMessage`, there is no command palette, and no
+runtime resolves `import ... from 'vscode'` in an ES module (Prettier's
+case) — the report says exactly which, and that is the work of M10–M12. Runtime observation (§12 C) comes
 with the compatibility database (M20).
 
 ## Themes
@@ -260,9 +265,49 @@ find widget, debugging, symbols...) and `coverage()` says how many a theme
 styles. Icons that extensions register themselves (`contributes.icons`)
 are not in the registry yet.
 
-These loaders are a library for now: nothing in `ExtensionHost` or
-`EditorHost` applies a theme to an editor yet. Grammars, snippets and
-language declarations are M9's next steps.
+## Languages, grammars and snippets
+
+`native-osscode-languages` loads the rest of what VS Code extensions
+declare for languages, again following VS Code's code rather than its
+documentation (validation messages included):
+
+- `contributes.languages` and their `language-configuration.json`
+  (comments, brackets, auto-closing and surrounding pairs, word pattern,
+  indentation, folding, on-enter rules — each invalid part dropped with
+  the warning VS Code logs);
+- `LanguageRegistry`: declarations merged across extensions as
+  `languagesRegistry.ts` does (names, aliases, MIME types, primary
+  declaration), and a file's language detected from its name, a
+  `filenamePatterns` glob, its extension or its first line, with VS Code's
+  priorities;
+- `contributes.grammars`: validated, with the TextMate grammar (JSON or
+  property list) handed as data to the editor's own tokenizer;
+- `contributes.snippets`: snippet files parsed in their key order
+  (prefix lists, body arrays, old nested layout, `.code-snippets` scopes,
+  `include`/`exclude`), and the snippets a language gets.
+
+It is checked against VS Code's own Ini extension (`fixtures/language-ini`)
+and a fixture built from VS Code's edge cases
+(`fixtures/declarative-language`). Known differences: regular expressions
+are JavaScript ones and are kept as written for the editor to compile —
+only `firstLine` is compiled here, with Rust's `regex`, and skipped if it
+uses syntax that crate lacks; a syntax error fails a snippet file, where
+VS Code's lenient parser keeps what it could read; and a grammar file is
+read when loaded, not when a document first needs it.
+
+## Declarative extensions in the editor
+
+`native_osscode_core::DeclarativeExtension` loads every declarative
+contribution of an installed extension and `apply` hands them to the
+editor's `EditorHost::contributions()` — languages first, then grammars,
+snippets and themes (translated into `EditorTheme` slots) — without
+starting Node or Deno. A contribution that fails to load is reported and
+the others still load. A hybrid extension (Catppuccin: themes plus code)
+gets its themes this way and its code from an `ExtensionHost`. An editor
+that does not override `contributions()` ignores them; `TestEditor`
+records them and detects languages, which is how
+`crates/native-osscode-testkit/tests/declarative.rs` installs the
+Catppuccin VSIX and VS Code's Ini extension end to end.
 
 ## Benchmarks
 

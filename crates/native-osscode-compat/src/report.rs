@@ -83,6 +83,16 @@ fn activation_kind(event: &ActivationEvent) -> String {
     }
 }
 
+/// Contribution points the host loads natively and hands to the editor.
+const NATIVE_CONTRIBUTIONS: &[&str] = &[
+    "themes",
+    "iconThemes",
+    "productIconThemes",
+    "languages",
+    "grammars",
+    "snippets",
+];
+
 /// What the host provides, to analyze extensions against.
 #[derive(Debug, Clone)]
 pub struct HostSupport {
@@ -99,8 +109,10 @@ pub struct HostSupport {
 }
 
 impl HostSupport {
-    /// native-osscode-host today: the Node and Deno runtimes, and no native
-    /// contribution loaders yet (they arrive with M9).
+    /// native-osscode-host today: the Node and Deno runtimes, and the
+    /// declarative loaders of M9 (`native_osscode_core::declarative`):
+    /// color, file icon and product icon themes, languages, grammars and
+    /// snippets.
     pub fn current() -> Self {
         Self {
             runtimes: vec![
@@ -113,7 +125,10 @@ impl HostSupport {
                     DenoRuntime::new("host.js").capabilities().clone(),
                 ),
             ],
-            contributions: BTreeMap::new(),
+            contributions: NATIVE_CONTRIBUTIONS
+                .iter()
+                .map(|point| (point.to_string(), Level::Supported))
+                .collect(),
             product: None,
             activation: HOST_ACTIVATION
                 .iter()
@@ -1463,7 +1478,9 @@ mod tests {
 
     #[test]
     fn a_theme_without_a_native_loader_is_unsupported() {
-        let report = analyze(&fixture("declarative-theme"), &HostSupport::current()).unwrap();
+        let mut host = HostSupport::current();
+        host.contributions.clear();
+        let report = analyze(&fixture("declarative-theme"), &host).unwrap();
         assert_eq!(report.extension_type, "declarative");
         assert_eq!(report.status, Status::Unsupported);
         assert_eq!(blocker_kinds(&report), vec![BlockerKind::Hard]);
@@ -1473,9 +1490,7 @@ mod tests {
 
     #[test]
     fn a_theme_with_a_native_loader_is_compatible() {
-        let mut host = HostSupport::current();
-        host.contributions.insert("themes".into(), Level::Supported);
-        let report = analyze(&fixture("declarative-theme"), &host).unwrap();
+        let report = analyze(&fixture("declarative-theme"), &HostSupport::current()).unwrap();
         assert_eq!(report.status, Status::Compatible);
         assert_eq!(report.confidence, Confidence::High);
     }

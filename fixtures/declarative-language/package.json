@@ -1,0 +1,46 @@
+{
+  "name": "declarative-language",
+  "displayName": "Declarative Language",
+  "description": "M9 fixture: a language, its grammars and snippets, and no code at all.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.0.0" },
+  "contributes": {
+    "languages": [
+      {
+        "id": "demo",
+        "aliases": ["Demo", "demo-lang"],
+        "extensions": [".demo", ".demo.txt"],
+        "filenames": ["Demofile"],
+        "filenamePatterns": ["**/demo/*.conf"],
+        "firstLine": "^#!.*\\bdemo\\b",
+        "mimetypes": ["text/x-demo-source"],
+        "configuration": "./language-configuration.json"
+      },
+      { "id": "demo", "extensions": [".dm"] },
+      { "id": "demo-template", "aliases": [], "extensions": [".demot"] },
+      { "extensions": [".broken"] }
+    ],
+    "grammars": [
+      {
+        "language": "demo",
+        "scopeName": "source.demo",
+        "path": "./syntaxes/demo.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.ini": "ini", "meta.embedded.bad": 5 },
+        "tokenTypes": { "string.quoted.demo": "string", "meta.bogus": "bogus" }
+      },
+      {
+        "scopeName": "text.demo.injection",
+        "path": "./syntaxes/injection.tmLanguage",
+        "injectTo": ["source.demo"],
+        "balancedBracketScopes": "not an array"
+      },
+      { "language": "demo", "scopeName": "", "path": "./syntaxes/demo.tmLanguage.json" }
+    ],
+    "snippets": [
+      { "language": "demo", "path": "./snippets/demo.json" },
+      { "path": "./snippets/global.code-snippets" },
+      { "path": "./snippets/demo.json" }
+    ]
+  }
+}

@@ -11,6 +11,10 @@ native-osscode-api = { path = "../native-osscode-api" }
 native-osscode-protocol = { path = "../native-osscode-protocol" }
 native-osscode-runtime = { path = "../native-osscode-runtime" }
 native-osscode-platform = { path = "../native-osscode-platform" }
+native-osscode-languages = { path = "../native-osscode-languages" }
+native-osscode-manifest = { path = "../native-osscode-manifest" }
+native-osscode-theme = { path = "../native-osscode-theme" }
 # `executor`: the driver thread blocks on the bounded notification queue.
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 futures-timer = "3"
+serde_json = "1.0.151"

@@ -6,6 +6,14 @@ mod css;
 pub mod editor_theme;
 pub mod file_icon_theme;
 mod icon_registry;
+
+/// Reading an extension's files the way the theme loaders do, for the
+/// other declarative loaders (grammars, snippets, language configurations).
+pub mod files {
+    pub use crate::color_theme::parse_xml_plist;
+    pub use crate::ordered::{Json, Object};
+    pub use crate::paths::{read, resolve};
+}
 mod ordered;
 mod paths;
 pub mod product_icon_theme;

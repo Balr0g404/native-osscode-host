@@ -1554,6 +1554,8 @@ mod tests {
             ("slow-command", ExtensionType::Executable),
             ("localized", ExtensionType::Executable),
             ("declarative-theme", ExtensionType::Declarative),
+            ("declarative-language", ExtensionType::Declarative),
+            ("language-ini", ExtensionType::Declarative),
             ("browser-only", ExtensionType::Executable),
             ("esm-type-module", ExtensionType::Executable),
         ];

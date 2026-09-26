@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Number(f64),
@@ -21,7 +21,7 @@ pub(crate) enum Json {
 /// key keeps its first position and its last value, as `obj[key] = value`
 /// does in VS Code's JSON parser.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Object {
+pub struct Object {
     entries: Vec<(String, Json)>,
     /// Position of each key in `entries`.
     index: HashMap<String, usize>,
@@ -76,7 +76,7 @@ impl Object {
             .collect();
     }
 
-    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+    pub fn get(&self, key: &str) -> Option<&Json> {
         self.index.get(key).map(|&at| &self.entries[at].1)
     }
 
@@ -91,14 +91,14 @@ impl Object {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Json)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Json)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
     }
 }
 
 impl Json {
     /// JavaScript truthiness.
-    pub(crate) fn truthy(&self) -> bool {
+    pub fn truthy(&self) -> bool {
         match self {
             Json::Null | Json::Bool(false) => false,
             Json::Number(n) => *n != 0.0 && !n.is_nan(),
@@ -107,14 +107,14 @@ impl Json {
         }
     }
 
-    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+    pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Object(object) => object.get(key),
             _ => None,
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Json::String(s) => Some(s),
             _ => None,
@@ -125,7 +125,7 @@ impl Json {
     /// object's entries, an array's indices, a string's UTF-16 units (a
     /// lone surrogate, which Rust strings cannot hold, becomes U+FFFD);
     /// nothing for other values.
-    pub(crate) fn entries(&self) -> Vec<(String, Json)> {
+    pub fn entries(&self) -> Vec<(String, Json)> {
         match self {
             Json::Object(object) => object
                 .iter()
@@ -149,7 +149,7 @@ impl Json {
     }
 
     /// JavaScript's `String(value)`, as when a value is used as a key.
-    pub(crate) fn js_string(&self) -> String {
+    pub fn js_string(&self) -> String {
         match self {
             Json::Null => "null".to_string(),
             Json::Bool(flag) => flag.to_string(),
@@ -169,7 +169,7 @@ impl Json {
     }
 
     /// A short description for messages.
-    pub(crate) fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &'static str {
         match self {
             Json::Null => "null",
             Json::Bool(_) => "a boolean",

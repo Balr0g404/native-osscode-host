@@ -1,0 +1,10 @@
+{
+	"Todo": {
+		"prefix": "todo",
+		"body": "TODO: $0",
+		"scope": "demo, ini ,",
+		"include": "*.demo",
+		"exclude": ["skip.*"]
+	},
+	"Everywhere": { "prefix": "year", "body": "$CURRENT_YEAR" }
+}

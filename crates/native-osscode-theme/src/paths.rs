@@ -24,7 +24,7 @@ fn is_plain_name(segment: &str) -> bool {
 }
 
 /// `path` relative to `from` (a folder inside `root`, itself relative).
-pub(crate) fn resolve(root: &Path, from: &Path, path: &str) -> Result<PathBuf, ThemeError> {
+pub fn resolve(root: &Path, from: &Path, path: &str) -> Result<PathBuf, ThemeError> {
     let outside = || ThemeError::OutsideExtension(path.to_string());
     let mut parts: Vec<String> = from
         .components()
@@ -55,7 +55,7 @@ pub(crate) fn resolve(root: &Path, from: &Path, path: &str) -> Result<PathBuf, T
 }
 
 /// A file of the extension, at most [`MAX_THEME_FILE`] bytes.
-pub(crate) fn read(root: &Path, relative: &Path) -> Result<Vec<u8>, ThemeError> {
+pub fn read(root: &Path, relative: &Path) -> Result<Vec<u8>, ThemeError> {
     use std::io::Read;
     let path = root.join(relative);
     let mut bytes = Vec::new();

@@ -5,7 +5,14 @@
 
 use futures::executor::block_on;
 use futures::StreamExt;
-use native_osscode_api::{CommandHost, EditorHost, MessageSeverity, WindowHost};
+use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
+use native_osscode_api::theme::color_theme::ColorTheme;
+use native_osscode_api::theme::editor_theme::EditorTheme;
+use native_osscode_api::theme::file_icon_theme::FileIconTheme;
+use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
+use native_osscode_api::{
+    CommandHost, ContributingExtension, ContributionHost, EditorHost, MessageSeverity, WindowHost,
+};
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_platform::NativePlatform;
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind};
@@ -14,11 +21,44 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
+/// A declarative contribution the editor received, by extension id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Contribution {
+    Language {
+        extension: String,
+        id: String,
+    },
+    Grammar {
+        extension: String,
+        scope_name: String,
+        language: Option<String>,
+    },
+    Snippets {
+        extension: String,
+        path: String,
+        count: usize,
+    },
+    ColorTheme {
+        extension: String,
+        label: String,
+    },
+    FileIconTheme {
+        extension: String,
+        label: String,
+    },
+    ProductIconTheme {
+        extension: String,
+        label: String,
+    },
+}
+
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
     commands: RefCell<Vec<String>>,
     messages: RefCell<Vec<(MessageSeverity, String)>>,
+    contributions: RefCell<Vec<Contribution>>,
+    languages: RefCell<LanguageRegistry>,
 }
 
 impl TestEditor {
@@ -30,6 +70,81 @@ impl TestEditor {
     /// Notifications shown so far, in order.
     pub fn messages(&self) -> Vec<(MessageSeverity, String)> {
         self.messages.borrow().clone()
+    }
+
+    /// Declarative contributions received so far, in order.
+    pub fn contributions(&self) -> Vec<Contribution> {
+        self.contributions.borrow().clone()
+    }
+
+    /// The language of a file, among the languages contributed so far.
+    pub fn detect_language(&self, path: &str, first_line: Option<&str>) -> Option<String> {
+        self.languages
+            .borrow()
+            .detect(path, first_line)
+            .map(str::to_string)
+    }
+
+    fn record(&self, contribution: Contribution) {
+        self.contributions.borrow_mut().push(contribution);
+    }
+}
+
+impl ContributionHost for TestEditor {
+    fn add_language(&self, extension: ContributingExtension<'_>, language: &LanguageContribution) {
+        self.languages
+            .borrow_mut()
+            .register(extension.location, language);
+        self.record(Contribution::Language {
+            extension: extension.id.to_string(),
+            id: language.id.clone(),
+        });
+    }
+
+    fn add_grammar(&self, extension: ContributingExtension<'_>, grammar: &Grammar) {
+        self.record(Contribution::Grammar {
+            extension: extension.id.to_string(),
+            scope_name: grammar.scope_name.clone(),
+            language: grammar.language.clone(),
+        });
+    }
+
+    fn add_snippets(&self, extension: ContributingExtension<'_>, snippets: &SnippetFile) {
+        self.record(Contribution::Snippets {
+            extension: extension.id.to_string(),
+            path: snippets.path.to_string_lossy().replace('\\', "/"),
+            count: snippets.snippets.len(),
+        });
+    }
+
+    fn add_color_theme(
+        &self,
+        extension: ContributingExtension<'_>,
+        theme: &ColorTheme,
+        _editor_theme: &EditorTheme,
+    ) {
+        self.record(Contribution::ColorTheme {
+            extension: extension.id.to_string(),
+            label: theme.label.clone(),
+        });
+    }
+
+    fn add_file_icon_theme(&self, extension: ContributingExtension<'_>, theme: &FileIconTheme) {
+        self.record(Contribution::FileIconTheme {
+            extension: extension.id.to_string(),
+            label: theme.label.clone(),
+        });
+    }
+
+    fn add_product_icon_theme(
+        &self,
+        extension: ContributingExtension<'_>,
+        theme: &ProductIconTheme,
+    ) {
+        self.record(Contribution::ProductIconTheme {
+            extension: extension.id.to_string(),
+            label: theme.label.clone(),
+        });
     }
 }
 
@@ -53,6 +168,10 @@ impl EditorHost for TestEditor {
     }
 
     fn window(&self) -> &dyn WindowHost {
+        self
+    }
+
+    fn contributions(&self) -> &dyn ContributionHost {
         self
     }
 }

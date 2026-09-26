@@ -53,6 +53,7 @@ own license; provenance, checksums and license files are next to it.
 | `fixtures/product-icon-theme/` | Fluent Icons (`miguelsolorio.fluent-icons` 0.0.19) | MIT (`LICENSE.txt`) |
 | `fixtures/vsix/` | Catppuccin for VSCode 3.19.0, as published | MIT (see its `README.md`) |
 | `fixtures/manifests/` | `package.json` of five published extensions | MIT each (see its `README.md`) |
+| `fixtures/language-ini/` | VS Code's Ini language extension, grammar from textmate/ini.tmbundle | MIT (`LICENSE.txt`); TextMate bundle license (`cgmanifest.json`) |
 
 ## JavaScript runtimes
 
@@ -63,7 +64,7 @@ must add its notices (PLAN.md §9).
 ## Rust crates
 
 Dependencies compiled into the host (development-only dependencies
-excluded). Licenses: MIT License (90), Unicode License v3 (20), Apache License 2.0 (5), zlib License (1).
+excluded). Licenses: MIT License (93), Unicode License v3 (20), Apache License 2.0 (5), zlib License (1).
 
 ### Apache License 2.0
 
@@ -889,6 +890,9 @@ Used by:
 - num-bigint 0.4.8 (https://github.com/rust-num/num-bigint)
 - num-integer 0.1.47 (https://github.com/rust-num/num-integer)
 - num-traits 0.2.19 (https://github.com/rust-num/num-traits)
+- regex-automata 0.4.18 (https://github.com/rust-lang/regex)
+- regex-syntax 0.8.11 (https://github.com/rust-lang/regex)
+- regex 1.13.1 (https://github.com/rust-lang/regex)
 
 ```text
 Copyright (c) 2014 The Rust Project Developers

@@ -1,0 +1,13 @@
+{
+	// Comments are allowed.
+	"Print": {
+		"prefix": ["pr", "print"],
+		"body": ["print(${1:value})", "$0"],
+		"description": ["Prints", "a value"]
+	},
+	"Empty body": { "prefix": "empty", "body": "" },
+	"Loops": {
+		"Loop": { "prefix": "loop", "body": "loop {\n\t$0\n}" }
+	},
+	"Template": { "body": "# ${TM_FILENAME}", "isFileTemplate": true, "scope": "ignored" }
+}

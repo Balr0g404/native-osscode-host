@@ -223,23 +223,29 @@ fn invalid(path: &Path, message: impl Into<String>) -> ThemeError {
     }
 }
 
-/// `_loadSyntaxTokens`: a TextMate theme (XML property list).
-fn load_tm_theme(root: &Path, relative: &Path, acc: &mut Accumulator) -> Result<(), ThemeError> {
-    let bytes = read(root, relative)?;
-    if plist_depth(&bytes) > MAX_PLIST_DEPTH {
+/// An XML property list (`what` names it in errors) as JSON, refused if
+/// nested more than [`MAX_PLIST_DEPTH`] deep.
+pub fn parse_xml_plist(bytes: &[u8], relative: &Path, what: &str) -> Result<Value, ThemeError> {
+    if plist_depth(bytes) > MAX_PLIST_DEPTH {
         return Err(invalid(
             relative,
             format!("property list nested more than {MAX_PLIST_DEPTH} deep"),
         ));
     }
-    // VS Code reads TextMate themes as XML only.
     let value = plist::Value::from_reader_xml(std::io::Cursor::new(bytes)).map_err(|error| {
         ThemeError::Syntax {
             path: relative.to_path_buf(),
-            message: format!("not a valid TextMate theme property list: {error}"),
+            message: format!("not a valid {what} property list: {error}"),
         }
     })?;
-    match plist_to_json(value).get("settings") {
+    Ok(plist_to_json(value))
+}
+
+/// `_loadSyntaxTokens`: a TextMate theme (XML property list).
+fn load_tm_theme(root: &Path, relative: &Path, acc: &mut Accumulator) -> Result<(), ThemeError> {
+    // VS Code reads TextMate themes as XML only.
+    let theme = parse_xml_plist(&read(root, relative)?, relative, "TextMate theme")?;
+    match theme.get("settings") {
         Some(Value::Array(settings)) => {
             convert_settings(settings, acc);
             Ok(())

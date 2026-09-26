@@ -7,3 +7,5 @@ publish.workspace = true
 description = "EditorHost API: the editor-agnostic surface an IDE implements to host VS Code extensions (native-osscode-host)."
 
 [dependencies]
+native-osscode-languages = { path = "../native-osscode-languages" }
+native-osscode-theme = { path = "../native-osscode-theme" }
