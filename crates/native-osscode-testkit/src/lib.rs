@@ -126,7 +126,7 @@ impl TestHost {
 
     /// Applies the notifications received so far to the editor.
     pub fn dispatch_ready(&mut self) {
-        self.notifications.dispatch_ready(&self.editor);
+        while self.notifications.dispatch_ready(&self.editor) {}
     }
 
     pub fn activate(&mut self) -> Result<(), HostError> {

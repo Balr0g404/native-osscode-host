@@ -45,12 +45,15 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // "Import \"vscode\" not a dependency".
     vscode_esm_import: Support::Unsupported,
     // Deno denies filesystem/network/env/process/FFI access by default and
-    // grants it back per flag (PLAN.md §25); today's host is launched with
-    // unscoped `--allow-read --allow-run --allow-env --allow-ffi` (matching
-    // Node's current total lack of sandboxing); per-extension permission
-    // scoping is M21.
-    permissions: Support::Supported,
-    sandbox: Support::Supported,
+    // grants it back per flag (PLAN.md §25), but today's host is launched
+    // with unscoped `--allow-read --allow-run --allow-env --allow-ffi` (see
+    // `launch` below). Only writing files and the network are actually
+    // denied, and any subprocess (`--allow-run`) or native code
+    // (`--allow-ffi`) escapes even that: permissions are partial and there
+    // is no sandbox. Per-extension permission scoping is M21; upgrade these
+    // only once the flags granted are the ones enforced.
+    permissions: Support::Partial,
+    sandbox: Support::Unsupported,
     vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],
     // PLAN.md §7: a platform is only declared Tested once automated tests
     // cover it. Linux is verified locally; Windows and macOS are not yet
@@ -214,6 +217,15 @@ mod tests {
         );
         assert!(capabilities.supports_api("commands.registerCommand"));
         assert!(!capabilities.supports_api("window.createWebviewPanel"));
+    }
+
+    #[test]
+    fn declares_only_the_isolation_actually_enforced() {
+        // Launched with unscoped read/run/env/FFI access until M21: that is
+        // neither fine-grained permissions nor a sandbox.
+        let capabilities = DenoRuntime::new("host.js").capabilities().clone();
+        assert_eq!(capabilities.permissions, Support::Partial);
+        assert_eq!(capabilities.sandbox, Support::Unsupported);
     }
 
     #[test]

@@ -21,7 +21,7 @@
 //!   manifest must be the validated one.
 
 pub use native_osscode_manifest::{
-    EngineMismatch, ExtensionType, Manifest, ManifestError, ProductVersion,
+    EngineMismatch, ExtensionType, Manifest, ManifestError, ProductVersion, MAX_MANIFEST_BYTES,
 };
 
 use std::collections::HashSet;
@@ -33,14 +33,30 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-/// Largest `extension/package.json` read (real manifests are well under
-/// 2 MiB); bounds memory before anything is validated.
-pub const MAX_MANIFEST_BYTES: u64 = 16 << 20;
-
 /// Age after which a leftover temporary folder is assumed abandoned.
 const STALE_TEMP_AGE: Duration = Duration::from_secs(24 * 3600);
 
 const TEMP_PREFIX: &str = ".installing-";
+
+/// An install being replaced, moved aside until its successor is in place.
+/// Never swept: one left behind (a crash between the two renames) is the
+/// only copy of that install.
+const BACKUP_PREFIX: &str = ".replacing-";
+
+/// Whether `installed` is the extension and version `packaged` describes.
+fn is_same_extension(installed: &Manifest, packaged: &Manifest) -> bool {
+    installed.id() == packaged.id() && installed.version == packaged.version
+}
+
+/// `fs::rename` for the rename that puts a new install in place, which
+/// tests can make fail.
+fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::FAIL_RENAME_INTO_PLACE.with(std::cell::Cell::get) {
+        return Err(io::Error::other("simulated rename failure"));
+    }
+    fs::rename(from, to)
+}
 
 /// Bounds on what a VSIX may contain, against zip bombs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,10 +401,11 @@ impl Vsix {
 /// What to do when the extension's folder already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IfInstalled {
-    /// Use the existing install, unless its manifest no longer loads.
+    /// Use the existing install, unless its manifest no longer loads or is
+    /// not this extension and version.
     Keep,
     /// Install again. The old folder is only removed once the new one is
-    /// fully extracted and checked (VS Code deletes it first).
+    /// fully extracted, checked and in place (VS Code deletes it first).
     Replace,
 }
 
@@ -457,8 +474,15 @@ impl Installer {
         self.sweep_stale_temp_dirs();
 
         if if_installed == IfInstalled::Keep && location.exists() {
-            if let Ok(manifest) = Manifest::load(&location) {
-                return Ok(InstalledExtension { location, manifest });
+            // The folder name alone proves nothing: it may hold anything
+            // (written by hand, or by another tool).
+            if let Ok(installed) = Manifest::load(&location) {
+                if is_same_extension(&installed, manifest) {
+                    return Ok(InstalledExtension {
+                        location,
+                        manifest: installed,
+                    });
+                }
             }
         }
 
@@ -467,8 +491,7 @@ impl Installer {
             .extract(&temp, &self.limits)
             .and_then(|()| Manifest::load(&temp).map_err(VsixError::Manifest))
             .and_then(|installed| {
-                let same = installed.id() == manifest.id() && installed.version == manifest.version;
-                if same {
+                if is_same_extension(&installed, manifest) {
                     Ok(installed)
                 } else {
                     Err(VsixError::Changed)
@@ -481,18 +504,34 @@ impl Installer {
                 return Err(error);
             }
         };
-        if location.exists() {
-            if let Err(error) = fs::remove_dir_all(&location) {
+        // The old install is moved aside, not deleted, so that it can be
+        // put back if the new one cannot be moved into place.
+        let backup = if location.exists() {
+            let backup = self.unused_path(BACKUP_PREFIX);
+            if let Err(error) = fs::rename(&location, &backup) {
                 let _ = fs::remove_dir_all(&temp);
                 return Err(io_error(&location)(error));
             }
-        }
-        if let Err(error) = fs::rename(&temp, &location) {
+            Some(backup)
+        } else {
+            None
+        };
+        if let Err(error) = rename_into_place(&temp, &location) {
             let _ = fs::remove_dir_all(&temp);
-            // Installed meanwhile by someone else (VS Code's ENOTEMPTY case).
+            // Otherwise installed meanwhile by someone else (VS Code's
+            // ENOTEMPTY case): theirs is kept.
             if !location.exists() {
+                if let Some(backup) = backup {
+                    if let Err(restore) = fs::rename(&backup, &location) {
+                        // The old install survives there.
+                        return Err(io_error(&backup)(restore));
+                    }
+                }
                 return Err(io_error(&location)(error));
             }
+        }
+        if let Some(backup) = backup {
+            let _ = fs::remove_dir_all(backup);
         }
         Ok(InstalledExtension {
             location,
@@ -539,16 +578,32 @@ impl Installer {
         }
     }
 
-    /// A fresh hidden folder next to the final location, so that the
-    /// closing rename stays on one file system.
-    fn create_temp_dir(&self) -> Result<PathBuf, VsixError> {
+    /// A hidden path next to the final location, so that renames stay on
+    /// one file system, unique to this process.
+    fn hidden_path(&self, prefix: &str) -> PathBuf {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
+        self.extensions_dir.join(format!(
+            "{prefix}{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// A [`Installer::hidden_path`] where nothing exists (yet).
+    fn unused_path(&self, prefix: &str) -> PathBuf {
         loop {
-            let temp = self.extensions_dir.join(format!(
-                "{TEMP_PREFIX}{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
+            let path = self.hidden_path(prefix);
+            // Left over by a crashed process that had the same pid.
+            if fs::symlink_metadata(&path).is_err() {
+                return path;
+            }
+        }
+    }
+
+    /// A fresh hidden folder next to the final location.
+    fn create_temp_dir(&self) -> Result<PathBuf, VsixError> {
+        loop {
+            let temp = self.hidden_path(TEMP_PREFIX);
             match fs::create_dir(&temp) {
                 Ok(()) => return Ok(temp),
                 // Left over by a crashed process that had the same pid.
@@ -565,6 +620,12 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use zip::write::SimpleFileOptions;
+
+    thread_local! {
+        /// Makes [`rename_into_place`] fail on this thread.
+        pub(super) static FAIL_RENAME_INTO_PLACE: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
 
     /// Temporary directory, removed on drop.
     struct TempDir(PathBuf);
@@ -1117,6 +1178,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn replace_keeps_the_old_version_if_the_new_one_cannot_be_moved_into_place() {
+        let packages = TempDir::new();
+        let extensions = TempDir::new();
+        let vsix = open(&typical(&packages));
+        let installer = Installer::new(&extensions.0);
+        let first = installer.install(&vsix, IfInstalled::Replace).unwrap();
+        let marker = first.location.join("marker");
+        std::fs::write(&marker, b"from the first install").unwrap();
+        let before = extensions.tree();
+
+        FAIL_RENAME_INTO_PLACE.with(|fail| fail.set(true));
+        let result = installer.install(&vsix, IfInstalled::Replace);
+        FAIL_RENAME_INTO_PLACE.with(|fail| fail.set(false));
+
+        match result {
+            Err(VsixError::Io { path, .. }) => assert_eq!(path, first.location),
+            other => panic!("expected an I/O error, got {other:?}"),
+        }
+        assert!(marker.exists(), "old install lost");
+        assert_eq!(extensions.tree(), before, "nothing left behind");
+    }
+
+    #[test]
+    fn a_successful_replace_leaves_no_backup_behind() {
+        let packages = TempDir::new();
+        let extensions = TempDir::new();
+        let vsix = open(&typical(&packages));
+        let installer = Installer::new(&extensions.0);
+        installer.install(&vsix, IfInstalled::Replace).unwrap();
+        let before = extensions.tree();
+        installer.install(&vsix, IfInstalled::Replace).unwrap();
+        assert_eq!(extensions.tree(), before);
+    }
+
     #[cfg(unix)]
     #[test]
     fn stale_temporary_folders_are_swept() {
@@ -1198,6 +1294,32 @@ mod tests {
             .install(&vsix, IfInstalled::Keep)
             .unwrap();
         assert_eq!(installed.manifest.name, "hello");
+    }
+
+    #[test]
+    fn keep_does_not_trust_a_folder_holding_another_extension() {
+        let packages = TempDir::new();
+        let extensions = TempDir::new();
+        let vsix = open(&typical(&packages));
+        // The right folder name, but another extension (then another
+        // version of this one) inside.
+        let folder = extensions.0.join(vsix.folder_name());
+        std::fs::create_dir_all(&folder).unwrap();
+        for impostor in [
+            manifest("acme", "other", "^1.80.0"),
+            MANIFEST.replace("1.2.3", "9.9.9"),
+        ] {
+            std::fs::write(folder.join("package.json"), impostor).unwrap();
+            let installed = Installer::new(&extensions.0)
+                .install(&vsix, IfInstalled::Keep)
+                .unwrap();
+            assert_eq!(installed.manifest.name, "hello");
+            assert_eq!(installed.manifest.version, "1.2.3");
+            assert!(
+                installed.location.join("out/extension.js").is_file(),
+                "reinstalled from the VSIX"
+            );
+        }
     }
 
     #[test]

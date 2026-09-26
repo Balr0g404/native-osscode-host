@@ -16,8 +16,16 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+/// Largest `package.json` read (real manifests are well under 2 MiB);
+/// bounds memory before anything is parsed.
+pub const MAX_MANIFEST_BYTES: u64 = 16 << 20;
+
+/// Largest `package.nls*.json` message bundle read. A larger one is
+/// ignored, like an unreadable one.
+pub const MAX_MESSAGE_BUNDLE_BYTES: u64 = 16 << 20;
 
 /// Publisher VS Code assigns to a manifest without one (built-in
 /// extensions).
@@ -156,6 +164,11 @@ pub enum ManifestError {
         path: Option<PathBuf>,
         source: serde_json::Error,
     },
+    /// Larger than `limit` bytes; not read past the limit.
+    TooLarge {
+        path: PathBuf,
+        limit: u64,
+    },
     /// Rejected the way VS Code rejects it.
     Invalid {
         field: &'static str,
@@ -176,6 +189,9 @@ impl fmt::Display for ManifestError {
             ManifestError::Json { path: None, source } => {
                 write!(f, "manifest is not valid JSON: {source}")
             }
+            ManifestError::TooLarge { path, limit } => {
+                write!(f, "{} is larger than {limit} bytes", path.display())
+            }
             ManifestError::Invalid { field, reason } => write!(f, "`{field}` {reason}"),
         }
     }
@@ -186,7 +202,7 @@ impl std::error::Error for ManifestError {
         match self {
             ManifestError::Io { source, .. } => Some(source),
             ManifestError::Json { source, .. } => Some(source),
-            ManifestError::Invalid { .. } => None,
+            ManifestError::TooLarge { .. } | ManifestError::Invalid { .. } => None,
         }
     }
 }
@@ -374,11 +390,25 @@ fn localize(value: &mut Value, messages: &Messages, fallback: Option<&Messages>)
     }
 }
 
-fn read(path: &Path) -> Result<String, ManifestError> {
-    std::fs::read_to_string(path).map_err(|source| ManifestError::Io {
+/// Reads `path` as UTF-8 text, refusing a file over `limit` bytes without
+/// reading it all.
+fn read(path: &Path, limit: u64) -> Result<String, ManifestError> {
+    let io_error = |source| ManifestError::Io {
         path: path.to_path_buf(),
         source,
-    })
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(io_error)?;
+    if bytes.len() as u64 > limit {
+        return Err(ManifestError::TooLarge {
+            path: path.to_path_buf(),
+            limit,
+        });
+    }
+    String::from_utf8(bytes)
+        .map_err(|error| io_error(io::Error::new(io::ErrorKind::InvalidData, error)))
 }
 
 /// Blanks out `//` and `/* */` comments and byte order marks and drops
@@ -468,7 +498,7 @@ pub fn parse_jsonc_to<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, s
 
 /// A message bundle's JSON, or `None` if it cannot be read or parsed.
 fn read_bundle(path: &Path) -> Option<Value> {
-    parse_jsonc(&std::fs::read_to_string(path).ok()?).ok()
+    parse_jsonc(&read(path, MAX_MESSAGE_BUNDLE_BYTES).ok()?).ok()
 }
 
 /// A usable bundle's messages; anything else (unreadable, not an object)
@@ -573,9 +603,11 @@ impl Manifest {
     fn load_impl(dir: &Path, locale: Option<&str>) -> Result<Self, ManifestError> {
         let path = dir.join("package.json");
         let mut value: Value =
-            serde_json::from_str(&read(&path)?).map_err(|source| ManifestError::Json {
-                path: Some(path.clone()),
-                source,
+            serde_json::from_str(&read(&path, MAX_MANIFEST_BYTES)?).map_err(|source| {
+                ManifestError::Json {
+                    path: Some(path.clone()),
+                    source,
+                }
             })?;
         if let Some((messages, fallback)) = message_bundles(dir, locale) {
             localize(&mut value, &messages, fallback.as_ref());
@@ -1469,6 +1501,36 @@ mod tests {
             pair("%name%", "Description"),
             "a present but unusable translation keeps the placeholder"
         );
+    }
+
+    /// Makes `name` in `extension` one byte over `limit`, without writing
+    /// it (a sparse file).
+    fn oversize(extension: &TempExtension, name: &str, limit: u64) {
+        std::fs::File::create(extension.0.join(name))
+            .unwrap()
+            .set_len(limit + 1)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_huge_manifest_is_refused_without_reading_it_all() {
+        let extension = TempExtension::new(&[]);
+        oversize(&extension, "package.json", MAX_MANIFEST_BYTES);
+        match Manifest::load(&extension.0) {
+            Err(ManifestError::TooLarge { path, limit }) => {
+                assert!(path.ends_with("package.json"));
+                assert_eq!(limit, MAX_MANIFEST_BYTES);
+            }
+            other => panic!("expected TooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_huge_message_bundle_is_ignored_like_a_broken_one() {
+        let extension = TempExtension::new(&[("package.json", PLACEHOLDER_MANIFEST)]);
+        oversize(&extension, "package.nls.json", MAX_MESSAGE_BUNDLE_BYTES);
+        let manifest = Manifest::load(&extension.0).unwrap();
+        assert_eq!(manifest.display_name.as_deref(), Some("%name%"));
     }
 
     #[test]

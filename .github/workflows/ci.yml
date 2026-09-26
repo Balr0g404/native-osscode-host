@@ -55,3 +55,38 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
+
+  notices:
+    name: third-party notices (cargo-about)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.2
+      # Crates of every target in about.toml, so that generating works
+      # offline.
+      - name: cargo fetch
+        run: cargo fetch
+      - name: THIRD_PARTY_NOTICES.md is up to date
+        run: |
+          cargo about generate --offline --fail -o THIRD_PARTY_NOTICES.md about.hbs
+          git diff --exit-code THIRD_PARTY_NOTICES.md
+
+  scripts-format:
+    name: format (JavaScript, Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      # Configuration in .prettierrc.json; node_modules is ignored.
+      - name: prettier --check (runtimes and fixtures)
+        run: npx --yes prettier@3.8.1 --check "runtimes/**/*.js" "fixtures/**/*.{js,mjs}"
+      # Configuration in ruff.toml.
+      - name: ruff format --check and ruff check
+        run: |
+          pipx run ruff==0.15.8 format --check .
+          pipx run ruff==0.15.8 check .

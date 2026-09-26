@@ -69,6 +69,12 @@ impl RuntimeMessage {
     }
 }
 
+/// Largest JSON line [`jsonl::read_message`] accepts by default (1 MiB):
+/// today's messages are well under a kilobyte. A longer line is skipped
+/// without being stored, so a runtime cannot exhaust the host's memory
+/// with one endless line.
+pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
+
 /// Minimal newline-delimited JSON helpers shared by both ends of the
 /// transport. A real `Transport` trait (Unix socket / Named Pipe) comes
 /// later (see PLAN.md §21); this is the M0 stdin/stdout POC.
@@ -85,24 +91,76 @@ pub mod jsonl {
     }
 
     /// Reads the next non-empty line and deserializes it. Returns `Ok(None)`
-    /// on a clean EOF (the peer closed the stream).
+    /// on a clean EOF (the peer closed the stream). A line longer than
+    /// [`MAX_MESSAGE_BYTES`] fails with [`io::ErrorKind::InvalidData`].
     pub fn read_message<R: BufRead, T: for<'de> Deserialize<'de>>(
         reader: &mut R,
     ) -> io::Result<Option<T>> {
+        read_message_with_limit(reader, MAX_MESSAGE_BYTES)
+    }
+
+    /// Like [`read_message`], with lines limited to `max_bytes` (newline
+    /// excluded). A longer line is consumed up to its newline without being
+    /// stored and reported as [`io::ErrorKind::InvalidData`]: the next call
+    /// reads the line after it.
+    pub fn read_message_with_limit<R: BufRead, T: for<'de> Deserialize<'de>>(
+        reader: &mut R,
+        max_bytes: usize,
+    ) -> io::Result<Option<T>> {
         loop {
-            let mut line = String::new();
-            let bytes_read = reader.read_line(&mut line)?;
-            if bytes_read == 0 {
+            let Some(line) = read_line(reader, max_bytes)? else {
                 return Ok(None);
-            }
-            let trimmed = line.trim();
+            };
+            let trimmed = line.trim_ascii();
             if trimmed.is_empty() {
                 continue;
             }
-            let message = serde_json::from_str(trimmed)
+            let message = serde_json::from_slice(trimmed)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             return Ok(Some(message));
         }
+    }
+
+    /// The next line without its newline, `None` at EOF.
+    fn read_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
+        let mut line = Vec::new();
+        let (mut read_any, mut too_long) = (false, false);
+        loop {
+            let available = match reader.fill_buf() {
+                Ok(available) => available,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if available.is_empty() {
+                if !read_any {
+                    return Ok(None);
+                }
+                break;
+            }
+            read_any = true;
+            let newline = available.iter().position(|&byte| byte == b'\n');
+            let chunk = &available[..newline.unwrap_or(available.len())];
+            if !too_long {
+                if line.len() + chunk.len() > max_bytes {
+                    too_long = true;
+                    line = Vec::new();
+                } else {
+                    line.extend_from_slice(chunk);
+                }
+            }
+            let consumed = newline.map_or(available.len(), |at| at + 1);
+            reader.consume(consumed);
+            if newline.is_some() {
+                break;
+            }
+        }
+        if too_long {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("message longer than {max_bytes} bytes skipped"),
+            ));
+        }
+        Ok(Some(line))
     }
 }
 
@@ -114,7 +172,8 @@ pub mod jsonl {
 /// Shared (`&self`, `Sync`): one thread receives while any number of
 /// callers send. Contract for implementations:
 /// - `send` must never block on the runtime (it runs on the editor's
-///   executor, PLAN.md §3): queue the message and write it elsewhere.
+///   executor, PLAN.md §3): queue the message and write it elsewhere, in a
+///   bounded queue.
 /// - a blocked `recv` must not hold up `send`.
 /// - `close` must make a blocked or later `recv` return `Ok(None)` and
 ///   later `send`s fail, even if the peer is still alive (a remote runtime
@@ -122,7 +181,9 @@ pub mod jsonl {
 pub trait Transport: Send + Sync {
     /// Queues `message`. Fails with [`std::io::ErrorKind::BrokenPipe`] once
     /// the runtime can no longer receive (it exited, or the transport was
-    /// closed). A write failure is only reported by a later `send`.
+    /// closed), and with [`std::io::ErrorKind::WouldBlock`] if its bounded
+    /// queue is full (the runtime stopped reading). A write failure is only
+    /// reported by a later `send`.
     fn send(&self, message: &HostMessage) -> std::io::Result<()>;
 
     /// Blocks until the next message arrives. `Ok(None)` means the channel
@@ -146,56 +207,110 @@ enum Incoming {
     Closed,
 }
 
+/// Bounds on what a [`JsonLinesTransport`] holds in memory, so a runtime
+/// that floods the host (or stops reading) cannot exhaust it: at most
+/// `max_queued_incoming` messages of at most `max_message_bytes` each are
+/// waiting to be received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportLimits {
+    /// Longest line read from the runtime; see
+    /// [`jsonl::read_message_with_limit`].
+    pub max_message_bytes: usize,
+    /// Messages read but not yet received. When full, the reader thread
+    /// stops reading, which in turn blocks the runtime's writes: the
+    /// runtime is slowed down rather than buffered without limit.
+    pub max_queued_incoming: usize,
+    /// Messages sent but not yet written. When full (the runtime stopped
+    /// reading), `send` fails with [`std::io::ErrorKind::WouldBlock`]
+    /// instead of blocking.
+    pub max_queued_outgoing: usize,
+}
+
+impl Default for TransportLimits {
+    fn default() -> Self {
+        Self {
+            max_message_bytes: MAX_MESSAGE_BYTES,
+            max_queued_incoming: 64,
+            max_queued_outgoing: 1024,
+        }
+    }
+}
+
 /// [`Transport`] over any pair of byte streams, one JSON object per line.
 ///
 /// Reading and writing each happen on a dedicated thread connected by a
-/// channel: `std` offers neither a timed read nor a non-blocking write on a
-/// child process's pipes, and this keeps the workspace free of an async
-/// runtime or a polling crate. So `send` never blocks, even on a runtime
-/// that stopped reading its stdin. The writer thread ends (dropping, hence
-/// closing, the stream) when the transport is closed or dropped; the reader
-/// thread at EOF (the runtime exited or was killed).
+/// bounded channel ([`TransportLimits`]): `std` offers neither a timed read
+/// nor a non-blocking write on a child process's pipes, and this keeps the
+/// workspace free of an async runtime or a polling crate. So `send` never
+/// blocks, even on a runtime that stopped reading its stdin. The writer
+/// thread ends (dropping, hence closing, the stream) when the transport is
+/// closed or dropped; the reader thread at EOF (the runtime exited or was
+/// killed) or once the transport is closed.
 pub struct JsonLinesTransport {
-    outgoing: std::sync::Mutex<Option<std::sync::mpsc::Sender<HostMessage>>>,
+    outgoing: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<HostMessage>>>,
     // Separate lock from `outgoing`: a receiver blocked here never holds up
     // a sender.
     incoming: std::sync::Mutex<std::sync::mpsc::Receiver<Incoming>>,
     /// Lets `close` wake a `recv` blocked on a peer that never closes.
-    closer: std::sync::Mutex<Option<std::sync::mpsc::Sender<Incoming>>>,
+    closer: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<Incoming>>>,
+    /// Set by `close`, shared with the reader thread. The queue may be full
+    /// when `close` runs, so its `Closed` marker cannot always be queued:
+    /// then `recv` reports the end of the stream once the queue is empty.
+    closing: std::sync::Arc<std::sync::atomic::AtomicBool>,
     closed: std::sync::atomic::AtomicBool,
 }
 
 impl JsonLinesTransport {
-    pub fn new<R, W>(mut reader: R, mut writer: W) -> Self
+    pub fn new<R, W>(reader: R, writer: W) -> Self
     where
         R: std::io::BufRead + Send + 'static,
         W: std::io::Write + Send + 'static,
     {
-        let (incoming_sender, incoming) = std::sync::mpsc::channel();
+        Self::with_limits(reader, writer, TransportLimits::default())
+    }
+
+    pub fn with_limits<R, W>(mut reader: R, mut writer: W, limits: TransportLimits) -> Self
+    where
+        R: std::io::BufRead + Send + 'static,
+        W: std::io::Write + Send + 'static,
+    {
+        use std::sync::atomic::Ordering;
+        let (incoming_sender, incoming) =
+            std::sync::mpsc::sync_channel(limits.max_queued_incoming.max(1));
         let closer = incoming_sender.clone();
+        let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader_closing = closing.clone();
         // `closer` keeps the channel connected, so the end of the stream
         // is signalled explicitly rather than by the sender disappearing.
         std::thread::spawn(move || loop {
-            let message = match jsonl::read_message(&mut reader) {
-                Ok(Some(message)) => Ok(message),
-                Ok(None) => {
-                    let _ = incoming_sender.send(Incoming::Closed);
-                    return;
-                }
-                // One bad line is reported but does not end the stream.
-                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
-                Err(error) => {
-                    let _ = incoming_sender.send(Incoming::Message(Err(error)));
-                    let _ = incoming_sender.send(Incoming::Closed);
-                    return;
-                }
-            };
+            let message =
+                match jsonl::read_message_with_limit(&mut reader, limits.max_message_bytes) {
+                    Ok(Some(message)) => Ok(message),
+                    Ok(None) => {
+                        let _ = incoming_sender.send(Incoming::Closed);
+                        return;
+                    }
+                    // One bad line is reported but does not end the stream.
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
+                    Err(error) => {
+                        let _ = incoming_sender.send(Incoming::Message(Err(error)));
+                        let _ = incoming_sender.send(Incoming::Closed);
+                        return;
+                    }
+                };
+            // Nobody will receive it: stop reading a peer that may never
+            // stop talking.
+            if reader_closing.load(Ordering::Acquire) {
+                return;
+            }
+            // Blocks while the queue is full: backpressure on the runtime.
             if incoming_sender.send(Incoming::Message(message)).is_err() {
                 return;
             }
         });
 
-        let (outgoing, to_write) = std::sync::mpsc::channel::<HostMessage>();
+        let (outgoing, to_write) =
+            std::sync::mpsc::sync_channel::<HostMessage>(limits.max_queued_outgoing.max(1));
         std::thread::spawn(move || {
             for message in to_write {
                 if jsonl::write_message(&mut writer, &message).is_err() {
@@ -210,6 +325,7 @@ impl JsonLinesTransport {
             outgoing: std::sync::Mutex::new(Some(outgoing)),
             incoming: std::sync::Mutex::new(incoming),
             closer: std::sync::Mutex::new(Some(closer)),
+            closing,
             closed: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -228,6 +344,23 @@ impl JsonLinesTransport {
     fn is_closed(&self) -> bool {
         self.closed.load(std::sync::atomic::Ordering::Acquire)
     }
+
+    /// A message already queued, or `Some(Ok(None))` for the end of the
+    /// stream; `None` when the caller has to wait.
+    fn try_received(
+        &self,
+        incoming: &std::sync::mpsc::Receiver<Incoming>,
+    ) -> Option<std::io::Result<Option<RuntimeMessage>>> {
+        use std::sync::mpsc::TryRecvError;
+        match incoming.try_recv() {
+            Ok(incoming) => Some(self.received(incoming)),
+            Err(TryRecvError::Disconnected) => Some(Ok(None)),
+            Err(TryRecvError::Empty) if self.closing.load(std::sync::atomic::Ordering::Acquire) => {
+                Some(self.received(Incoming::Closed))
+            }
+            Err(TryRecvError::Empty) => None,
+        }
+    }
 }
 
 fn poisoned<T>(_: T) -> std::io::Error {
@@ -243,10 +376,18 @@ fn broken_pipe() -> std::io::Error {
 
 impl Transport for JsonLinesTransport {
     fn send(&self, message: &HostMessage) -> std::io::Result<()> {
+        use std::sync::mpsc::TrySendError;
         let outgoing = self.outgoing.lock().map_err(poisoned)?;
-        match outgoing.as_ref() {
-            Some(sender) => sender.send(message.clone()).map_err(|_| broken_pipe()),
-            None => Err(broken_pipe()),
+        let Some(sender) = outgoing.as_ref() else {
+            return Err(broken_pipe());
+        };
+        match sender.try_send(message.clone()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "the runtime is not reading its messages",
+            )),
+            Err(TrySendError::Disconnected(_)) => Err(broken_pipe()),
         }
     }
 
@@ -254,7 +395,11 @@ impl Transport for JsonLinesTransport {
         if self.is_closed() {
             return Ok(None);
         }
-        match self.incoming.lock().map_err(poisoned)?.recv() {
+        let incoming = self.incoming.lock().map_err(poisoned)?;
+        if let Some(result) = self.try_received(&incoming) {
+            return result;
+        }
+        match incoming.recv() {
             Ok(incoming) => self.received(incoming),
             Err(std::sync::mpsc::RecvError) => Ok(None),
         }
@@ -268,12 +413,11 @@ impl Transport for JsonLinesTransport {
         if self.is_closed() {
             return Ok(None);
         }
-        match self
-            .incoming
-            .lock()
-            .map_err(poisoned)?
-            .recv_timeout(timeout)
-        {
+        let incoming = self.incoming.lock().map_err(poisoned)?;
+        if let Some(result) = self.try_received(&incoming) {
+            return result;
+        }
+        match incoming.recv_timeout(timeout) {
             Ok(incoming) => self.received(incoming),
             Err(RecvTimeoutError::Disconnected) => Ok(None),
             Err(RecvTimeoutError::Timeout) => Err(std::io::Error::new(
@@ -284,13 +428,19 @@ impl Transport for JsonLinesTransport {
     }
 
     fn close(&self) {
+        // Before the marker: a `recv` that finds the queue empty from now
+        // on reports the end of the stream even if the marker is not queued.
+        self.closing
+            .store(true, std::sync::atomic::Ordering::Release);
         if let Ok(mut outgoing) = self.outgoing.lock() {
             // Ends the writer thread, which drops (closes) the stream.
             outgoing.take();
         }
         if let Ok(mut closer) = self.closer.lock() {
             if let Some(closer) = closer.take() {
-                let _ = closer.send(Incoming::Closed);
+                // Wakes a `recv` blocked on an empty queue. A full queue
+                // means no `recv` is blocked; see `closing`.
+                let _ = closer.try_send(Incoming::Closed);
             }
         }
     }
@@ -559,6 +709,119 @@ mod tests {
             transport.recv().unwrap(),
             Some(RuntimeMessage::Activated { id: RequestId(1) })
         );
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_skipped_without_losing_the_next_one() {
+        let input = concat!(
+            r#"{"type":"execute_command","id":1,"command":"far.too.long"}"#,
+            "\n",
+            r#"{"type":"shutdown"}"#,
+            "\n",
+        );
+        // A tiny buffer: the long line arrives in many pieces.
+        let mut reader = BufReader::with_capacity(4, input.as_bytes());
+        let error = jsonl::read_message_with_limit::<_, HostMessage>(&mut reader, 20).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("longer than 20 bytes"),
+            "{error}"
+        );
+        assert_eq!(
+            jsonl::read_message_with_limit(&mut reader, 20).unwrap(),
+            Some(HostMessage::Shutdown)
+        );
+        assert_eq!(
+            jsonl::read_message_with_limit::<_, HostMessage>(&mut reader, 20).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn an_endless_line_is_never_held_in_memory() {
+        /// A runtime writing one line that never ends, then EOF.
+        struct Endless(usize);
+        impl std::io::Read for Endless {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min(self.0);
+                buf[..n].fill(b'x');
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let mut reader = BufReader::new(Endless(64 << 20));
+        let error =
+            jsonl::read_message_with_limit::<_, RuntimeMessage>(&mut reader, 1024).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    /// Endless stream of valid runtime messages; counts the bytes read.
+    struct Chatty(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl std::io::Read for Chatty {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            const LINE: &[u8] = b"{\"type\":\"register_command\",\"command\":\"a\"}\n";
+            let n = buf.len().min(LINE.len());
+            buf[..n].copy_from_slice(&LINE[..n]);
+            self.0.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    fn small_queues() -> TransportLimits {
+        TransportLimits {
+            max_queued_incoming: 2,
+            max_queued_outgoing: 2,
+            ..TransportLimits::default()
+        }
+    }
+
+    #[test]
+    fn a_flooding_runtime_is_held_back_not_buffered() {
+        let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let transport = JsonLinesTransport::with_limits(
+            BufReader::with_capacity(64, Chatty(read.clone())),
+            SharedBuf::default(),
+            small_queues(),
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let bytes = read.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(bytes < 1024, "read {bytes} bytes nobody received");
+        assert_eq!(
+            transport.recv().unwrap(),
+            Some(RuntimeMessage::RegisterCommand {
+                command: "a".into()
+            })
+        );
+    }
+
+    #[test]
+    fn close_ends_the_stream_even_with_a_full_queue() {
+        let transport = JsonLinesTransport::with_limits(
+            BufReader::new(Chatty(Arc::default())),
+            SharedBuf::default(),
+            small_queues(),
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        transport.close();
+        let mut received = 0;
+        while transport.recv().unwrap().is_some() {
+            received += 1;
+            assert!(received < 10, "a closed transport kept receiving");
+        }
+        assert_eq!(transport.recv().unwrap(), None);
+    }
+
+    #[test]
+    fn send_fails_fast_once_the_outgoing_queue_is_full() {
+        let transport =
+            JsonLinesTransport::with_limits(BufReader::new(Silent), Stuck, small_queues());
+        let started = Instant::now();
+        let error = (0..10)
+            .find_map(|_| transport.send(&HostMessage::Shutdown).err())
+            .expect("a stuck runtime's queue never filled up");
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

@@ -17,8 +17,9 @@
 //! editor pulls [`Notifications`] on its own thread.
 
 use futures::channel::{mpsc, oneshot};
+use futures::executor::block_on;
 use futures::future::{self, Either};
-use futures::Stream;
+use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::{EditorHost, MessageSeverity};
 use native_osscode_platform::Platform;
@@ -138,23 +139,43 @@ impl Notification {
     }
 }
 
+/// Notifications the driver may queue before it stops reading the runtime
+/// until the editor catches up (see [`Notifications`]).
+pub const NOTIFICATION_QUEUE_CAPACITY: usize = 256;
+
+/// Most notifications one [`Notifications::dispatch_ready`] call applies.
+pub const DISPATCH_BATCH: usize = 64;
+
 /// Stream of [`Notification`]s from one runtime, in the order it sent them.
 /// Ends when the runtime exits or the host is shut down or dropped. Every
 /// notification the runtime sent before answering a request is available
 /// here by the time that request's future resolves.
 ///
-/// Unbounded: an editor that keeps this stream must keep draining it.
+/// Bounded ([`NOTIFICATION_QUEUE_CAPACITY`]): once it is full the host
+/// stops reading the runtime — whose writes then block — until the editor
+/// drains it. So an editor that keeps this stream must keep draining it:
+/// meanwhile responses are not read either, and requests eventually time
+/// out.
 pub struct Notifications {
-    receiver: mpsc::UnboundedReceiver<Notification>,
+    receiver: mpsc::Receiver<Notification>,
 }
 
 impl Notifications {
-    /// Applies every notification already received to `editor`, without
-    /// waiting for more. Meant to be called on the editor's own thread.
-    pub fn dispatch_ready(&mut self, editor: &dyn EditorHost) {
-        while let Ok(notification) = self.receiver.try_recv() {
+    /// Applies notifications already received to `editor`, without waiting
+    /// for more, and at most [`DISPATCH_BATCH`] of them so that a flooding
+    /// extension cannot hold the editor's thread. Returns `true` when the
+    /// batch was full: more may be ready, and the editor should call again
+    /// on its next turn (not in a loop that starves everything else).
+    /// Meant to be called on the editor's own thread.
+    pub fn dispatch_ready(&mut self, editor: &dyn EditorHost) -> bool {
+        for _ in 0..DISPATCH_BATCH {
+            // Fails when nothing more is ready for now, or the stream ended.
+            let Ok(notification) = self.receiver.try_recv() else {
+                return false;
+            };
             notification.apply(editor);
         }
+        true
     }
 }
 
@@ -247,10 +268,12 @@ impl Drop for CancelOnDrop<'_> {
 
 /// Reads everything the runtime sends until its channel closes: responses
 /// complete their request, everything else becomes a notification.
-fn drive(shared: Arc<Shared>, notifications: mpsc::UnboundedSender<Notification>) {
-    let notify = |notification| {
-        // The editor dropped its `Notifications`; requests still work.
-        let _ = notifications.unbounded_send(notification);
+fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
+    let mut notify = |notification| {
+        // Waits while the queue is full: the runtime is not read meanwhile,
+        // which holds it back instead of buffering without limit. An error
+        // means the editor dropped its `Notifications`; requests still work.
+        let _ = block_on(notifications.send(notification));
     };
     loop {
         let message = match shared.transport.recv() {
@@ -326,7 +349,7 @@ impl ExtensionHost {
             next_id: AtomicU64::new(1),
             request_timeout: Mutex::new(DEFAULT_REQUEST_TIMEOUT),
         });
-        let (sender, receiver) = mpsc::unbounded();
+        let (sender, receiver) = mpsc::channel(NOTIFICATION_QUEUE_CAPACITY);
         let driver = shared.clone();
         // Ends on its own when the runtime's channel closes (exit, crash,
         // or the session killing it on shutdown/drop).
@@ -685,6 +708,59 @@ mod tests {
         let status = block_on(host.shutdown()).unwrap();
         assert_eq!(status, None, "no local process behind a scripted transport");
         assert_eq!(sent.lock().unwrap().last(), Some(&HostMessage::Shutdown));
+    }
+
+    fn flood(count: usize) -> Vec<RuntimeMessage> {
+        (0..count)
+            .map(|i| RuntimeMessage::RegisterCommand {
+                command: format!("c{i}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn dispatch_ready_applies_a_bounded_batch() {
+        let mut replies = flood(DISPATCH_BATCH * 2 + 1);
+        replies.push(RuntimeMessage::Activated { id: RequestId(1) });
+        let (host, mut notifications, _) =
+            host(vec![(HostMessage::Activate { id: RequestId(1) }, replies)]);
+        let editor = Recorder::default();
+        block_on(host.activate()).unwrap();
+
+        assert!(notifications.dispatch_ready(&editor), "more are ready");
+        assert_eq!(editor.commands.borrow().len(), DISPATCH_BATCH);
+        assert!(notifications.dispatch_ready(&editor));
+        assert!(!notifications.dispatch_ready(&editor), "all applied");
+        assert_eq!(editor.commands.borrow().len(), DISPATCH_BATCH * 2 + 1);
+        assert_eq!(
+            *editor.commands.borrow().last().unwrap(),
+            format!("c{}", DISPATCH_BATCH * 2)
+        );
+    }
+
+    #[test]
+    fn a_flood_of_notifications_holds_the_runtime_back() {
+        let count = NOTIFICATION_QUEUE_CAPACITY * 2;
+        let mut replies = flood(count);
+        replies.push(RuntimeMessage::Activated { id: RequestId(1) });
+        let (host, mut notifications, _) =
+            host(vec![(HostMessage::Activate { id: RequestId(1) }, replies)]);
+        host.set_request_timeout(Duration::from_millis(200));
+        // Nobody drains the queue: once it is full the driver stops reading
+        // the runtime, so the response behind the flood is not seen.
+        assert!(matches!(
+            block_on(host.activate()),
+            Err(HostError::Timeout { .. })
+        ));
+        // Nothing was lost meanwhile, and the order is kept.
+        for i in 0..count {
+            assert_eq!(
+                next_within(&mut notifications),
+                Some(Notification::RegisterCommand {
+                    command: format!("c{i}")
+                })
+            );
+        }
     }
 
     #[test]

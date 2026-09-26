@@ -8,6 +8,7 @@ codicon ids) and every `registerIcon('id', default, ...)` call under
 `src/vs` (tests excluded). It stops on any call it cannot read, so a change
 of form upstream is noticed rather than silently dropped.
 """
+
 import collections
 import glob
 import os
@@ -25,22 +26,26 @@ for name in ['codiconsLibrary.ts', 'codicons.ts']:
         codicon_ids[prop] = icon_id
 codicons = set(codicon_ids.values())
 
-calls = []          # (id, default expression, file)
-variables = {}      # `const x = registerIcon('id', ...)` -> id
+calls = []  # (id, default expression, file)
+variables = {}  # `const x = registerIcon('id', ...)` -> id
 for path in glob.glob(os.path.join(vs, '**', '*.ts'), recursive=True):
     if f'{os.sep}test{os.sep}' in path:
         continue
     text = open(path).read()
     for match in re.finditer(r"\bregisterIcon\(", text):
-        rest = text[match.end():]
+        rest = text[match.end() :]
         call = re.match(r"\s*'([^']+)'\s*,\s*([^,]+?)\s*,", rest, re.S)
         if not call:
             # The registry's own definitions and extension-contributed icons.
-            if re.match(r"\s*(id|icon)\b", rest) or 'iconRegistry.ts' in path or 'iconExtensionPoint.ts' in path:
+            if (
+                re.match(r"\s*(id|icon)\b", rest)
+                or 'iconRegistry.ts' in path
+                or 'iconExtensionPoint.ts' in path
+            ):
                 continue
             sys.exit(f'{path}: unreadable registerIcon call: {rest[:80]!r}')
         calls.append((call.group(1), call.group(2).strip(), path))
-        assignment = re.search(r"(\w+)\s*=\s*$", text[:match.start()])
+        assignment = re.search(r"(\w+)\s*=\s*$", text[: match.start()])
         if assignment:
             variables[assignment.group(1)] = call.group(1)
 
