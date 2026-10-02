@@ -33,7 +33,10 @@ function send(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
 }
 
+const workspaceApi = require('../shared/workspace.cjs')(send);
+
 const vscodeShim = {
+  ...workspaceApi.api,
   commands: {
     registerCommand(command, callback) {
       commands.set(command, callback);
@@ -153,6 +156,9 @@ const REQUEST_TYPES = new Set(['activate', 'execute_command']);
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
+  }
+  if (workspaceApi.handle(message)) {
+    return;
   }
   switch (message.type) {
     case 'activate': {

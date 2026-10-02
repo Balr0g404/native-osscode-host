@@ -1,0 +1,14 @@
+{
+  "name": "workspace-docs",
+  "displayName": "Workspace documents",
+  "description": "M10 fixture: reports vscode.workspace documents and events back through showInformationMessage.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:workspaceDocs.report"
+  ]
+}

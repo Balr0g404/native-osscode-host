@@ -11,18 +11,23 @@
 //! [`EditorHost::contributions`] for what extensions declare without code
 //! (themes, languages, grammars, snippets — PLAN.md §18, M9), whose types
 //! come from the editor-agnostic `native-osscode-theme` and
-//! `native-osscode-languages` crates. `workspace()`, `documents()` and
-//! `languages()` arrive with M10 (Workspace/Documents) and M11
+//! `native-osscode-languages` crates, and [`EditorHost::workspace`] for
+//! what extensions ask of the workspace (M10; its data types come from
+//! `native-osscode-workspace`). What the editor tells extensions — documents
+//! opened, changed, saved, closed — goes the other way, through
+//! `ExtensionHost`. `documents()` and `languages()` arrive with M11
 //! (Languages/Diagnostics).
 
 pub use native_osscode_languages as languages;
 pub use native_osscode_theme as theme;
+pub use native_osscode_workspace as workspace;
 
 use native_osscode_languages::{Grammar, LanguageContribution, SnippetFile};
 use native_osscode_theme::color_theme::ColorTheme;
 use native_osscode_theme::editor_theme::EditorTheme;
 use native_osscode_theme::file_icon_theme::FileIconTheme;
 use native_osscode_theme::product_icon_theme::ProductIconTheme;
+use native_osscode_workspace::{DocumentEvent, WorkspaceEdit};
 use std::path::Path;
 
 /// `vscode.commands`.
@@ -44,6 +49,45 @@ pub enum MessageSeverity {
 pub trait WindowHost {
     /// `showInformationMessage` / `showWarningMessage` / `showErrorMessage`.
     fn show_message(&self, severity: MessageSeverity, message: &str);
+}
+
+/// `vscode.workspace`, as far as extensions act on it. (Reading it — folders,
+/// open documents — is `native_osscode_workspace::DocumentStore`, which the
+/// editor feeds and `ExtensionHost` mirrors into the runtime.)
+pub trait WorkspaceHost {
+    /// `workspace.applyEdit`: apply `edit` — the text edits to documents
+    /// (open or not) and the file operations — and say whether it all
+    /// went through. An edit is applied entirely or not at all.
+    fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome;
+}
+
+/// The result of [`WorkspaceHost::apply_edit`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EditOutcome {
+    pub applied: bool,
+    /// The changes the edit made to open documents. Handing them back here
+    /// has the host tell the extension *before* it learns the outcome, so
+    /// that once `applyEdit` resolves the extension's documents are up to
+    /// date. An editor that applies edits asynchronously returns none and
+    /// reports the changes itself later; `applyEdit` then resolves first.
+    pub events: Vec<DocumentEvent>,
+}
+
+impl EditOutcome {
+    pub fn refused() -> Self {
+        Self::default()
+    }
+}
+
+/// A [`WorkspaceHost`] that refuses every edit: the default for an editor
+/// that does not let extensions change documents.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoWorkspace;
+
+impl WorkspaceHost for NoWorkspace {
+    fn apply_edit(&self, _: &WorkspaceEdit) -> EditOutcome {
+        EditOutcome::refused()
+    }
 }
 
 /// The extension a declarative contribution comes from.
@@ -109,6 +153,10 @@ impl ContributionHost for NoContributions {
 pub trait EditorHost {
     fn commands(&self) -> &dyn CommandHost;
     fn window(&self) -> &dyn WindowHost;
+    /// What extensions ask of the workspace; refused unless overridden.
+    fn workspace(&self) -> &dyn WorkspaceHost {
+        &NoWorkspace
+    }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {
         &NoContributions

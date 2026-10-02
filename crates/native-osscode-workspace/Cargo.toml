@@ -1,0 +1,9 @@
+[package]
+name = "native-osscode-workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Editor-agnostic workspace and document model (Uri, Position, Range, TextDocument, WorkspaceEdit) for native-osscode-host."
+
+[dependencies]

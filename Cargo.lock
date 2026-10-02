@@ -350,6 +350,7 @@ version = "0.0.1"
 dependencies = [
  "native-osscode-languages",
  "native-osscode-theme",
+ "native-osscode-workspace",
 ]
 
 [[package]]
@@ -438,6 +439,7 @@ name = "native-osscode-testkit"
 version = "0.0.1"
 dependencies = [
  "futures",
+ "futures-timer",
  "native-osscode-api",
  "native-osscode-core",
  "native-osscode-manifest",
@@ -445,6 +447,7 @@ dependencies = [
  "native-osscode-protocol",
  "native-osscode-runtime",
  "native-osscode-vsix",
+ "serde_json",
  "zip",
 ]
 
@@ -467,6 +470,10 @@ dependencies = [
  "serde_json",
  "zip",
 ]
+
+[[package]]
+name = "native-osscode-workspace"
+version = "0.0.1"
 
 [[package]]
 name = "nonmax"

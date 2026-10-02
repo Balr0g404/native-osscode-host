@@ -17,6 +17,7 @@
 //! editor pulls [`Notifications`] on its own thread.
 
 pub mod declarative;
+pub mod workspace;
 
 pub use declarative::{ContributionError, DeclarativeExtension};
 
@@ -25,6 +26,8 @@ use futures::executor::block_on;
 use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
+use native_osscode_api::workspace::store::WorkspaceFolder;
+use native_osscode_api::workspace::{DocumentEvent, WorkspaceEdit};
 use native_osscode_api::{EditorHost, MessageSeverity};
 use native_osscode_platform::Platform;
 use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport};
@@ -121,12 +124,27 @@ pub enum Notification {
     /// parse one of the runtime's, or the connection broke. Errors the
     /// runtime *can* attribute fail their request instead.
     RuntimeError(String),
+    /// `vscode.workspace.applyEdit`. The runtime waits for the outcome:
+    /// [`Notification::apply`] returns the [`EditReply`] to send back
+    /// ([`Notifications::dispatch_ready`] does it).
+    ApplyEdit { edit_id: u64, edit: WorkspaceEdit },
+}
+
+/// The outcome of a [`Notification::ApplyEdit`], to hand to
+/// [`ExtensionHost::reply_to_edit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditReply {
+    pub edit_id: u64,
+    pub applied: bool,
+    /// Document changes the edit made, sent to the runtime first.
+    pub events: Vec<DocumentEvent>,
 }
 
 impl Notification {
     /// Forwards to the matching [`EditorHost`] method. A
-    /// [`Notification::RuntimeError`] is shown as an error message.
-    pub fn apply(&self, editor: &dyn EditorHost) {
+    /// [`Notification::RuntimeError`] is shown as an error message. Returns
+    /// the reply the runtime is waiting for, if any.
+    pub fn apply(&self, editor: &dyn EditorHost) -> Option<EditReply> {
         match self {
             Notification::RegisterCommand { command } => {
                 editor.commands().register_command(command);
@@ -139,7 +157,16 @@ impl Notification {
                     .window()
                     .show_message(MessageSeverity::Error, message);
             }
+            Notification::ApplyEdit { edit_id, edit } => {
+                let outcome = editor.workspace().apply_edit(edit);
+                return Some(EditReply {
+                    edit_id: *edit_id,
+                    applied: outcome.applied,
+                    events: outcome.events,
+                });
+            }
         }
+        None
     }
 }
 
@@ -162,6 +189,7 @@ pub const DISPATCH_BATCH: usize = 64;
 /// out.
 pub struct Notifications {
     receiver: mpsc::Receiver<Notification>,
+    shared: Arc<Shared>,
 }
 
 impl Notifications {
@@ -177,7 +205,9 @@ impl Notifications {
             let Ok(notification) = self.receiver.try_recv() else {
                 return false;
             };
-            notification.apply(editor);
+            if let Some(reply) = notification.apply(editor) {
+                self.shared.reply_to_edit(reply);
+            }
         }
         true
     }
@@ -237,6 +267,19 @@ impl Shared {
             let _ = self.transport.send(&HostMessage::Cancel { id });
         }
         was_pending
+    }
+
+    /// Best effort: a runtime that is gone has no edit to wait for.
+    fn reply_to_edit(&self, reply: EditReply) {
+        for event in &reply.events {
+            let _ = self
+                .transport
+                .send(&workspace::document_event_message(event));
+        }
+        let _ = self.transport.send(&HostMessage::EditResult {
+            edit_id: reply.edit_id,
+            applied: reply.applied,
+        });
     }
 
     fn close(&self) {
@@ -306,6 +349,21 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     message,
                 });
             }
+            RuntimeMessage::ApplyEdit { edit_id, edit } => match workspace::workspace_edit(&edit) {
+                Ok(edit) => notify(Notification::ApplyEdit { edit_id, edit }),
+                Err(error) => {
+                    // The edit can never apply: answer now, without
+                    // troubling the editor.
+                    shared.reply_to_edit(EditReply {
+                        edit_id,
+                        applied: false,
+                        events: Vec::new(),
+                    });
+                    notify(Notification::RuntimeError(format!(
+                        "invalid workspace edit from the runtime: {error}"
+                    )));
+                }
+            },
             RuntimeMessage::Error { id: None, message } => {
                 notify(Notification::RuntimeError(message));
             }
@@ -363,7 +421,11 @@ impl ExtensionHost {
             kind: session.kind(),
             session: Mutex::new(Some(session)),
         };
-        (host, Notifications { receiver })
+        let notifications = Notifications {
+            receiver,
+            shared: host.shared.clone(),
+        };
+        (host, notifications)
     }
 
     pub fn kind(&self) -> RuntimeKind {
@@ -413,6 +475,37 @@ impl ExtensionHost {
         let command = command.to_string();
         self.request("command completion", move |id| {
             HostMessage::ExecuteCommand { id, command }
+        })
+    }
+
+    /// Tells the runtime about a change in the editor's documents.
+    /// Delivered in order with the other messages; never waits for the
+    /// runtime. Fails only when the runtime is gone.
+    pub fn notify_document(&self, event: &DocumentEvent) -> Result<(), HostError> {
+        self.send_notification(&workspace::document_event_message(event))
+    }
+
+    /// Tells the runtime the workspace folders (at start, and when they
+    /// change).
+    pub fn set_workspace_folders(&self, folders: &[WorkspaceFolder]) -> Result<(), HostError> {
+        self.send_notification(&workspace::folders_message(folders))
+    }
+
+    /// Answers a [`Notification::ApplyEdit`] handled outside
+    /// [`Notification::apply`].
+    pub fn reply_to_edit(&self, reply: EditReply) {
+        self.shared.reply_to_edit(reply);
+    }
+
+    fn send_notification(&self, message: &HostMessage) -> Result<(), HostError> {
+        self.shared.transport.send(message).map_err(|error| {
+            if error.kind() == io::ErrorKind::BrokenPipe {
+                HostError::RuntimeExited {
+                    waiting_for: "a notification",
+                }
+            } else {
+                error.into()
+            }
         })
     }
 

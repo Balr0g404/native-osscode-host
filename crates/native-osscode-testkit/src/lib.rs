@@ -5,13 +5,17 @@
 
 use futures::executor::block_on;
 use futures::StreamExt;
+use futures_timer::Delay;
 use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
 use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
+use native_osscode_api::workspace::store::ContentChange;
+use native_osscode_api::workspace::{DocumentEvent, DocumentStore, StoreError, Uri, WorkspaceEdit};
 use native_osscode_api::{
-    CommandHost, ContributingExtension, ContributionHost, EditorHost, MessageSeverity, WindowHost,
+    CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost, MessageSeverity,
+    WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_platform::NativePlatform;
@@ -59,9 +63,34 @@ pub struct TestEditor {
     messages: RefCell<Vec<(MessageSeverity, String)>>,
     contributions: RefCell<Vec<Contribution>>,
     languages: RefCell<LanguageRegistry>,
+    documents: RefCell<DocumentStore>,
+    edits: RefCell<Vec<WorkspaceEdit>>,
+    refuse_edits: std::cell::Cell<bool>,
+    /// Changes the editor made itself (applying an extension's edit) that
+    /// the extension has not been told about yet.
+    unreported: RefCell<Vec<DocumentEvent>>,
 }
 
 impl TestEditor {
+    /// Workspace edits extensions asked for, accepted or not, in order.
+    pub fn edits(&self) -> Vec<WorkspaceEdit> {
+        self.edits.borrow().clone()
+    }
+
+    /// Makes every later `applyEdit` fail, as an editor that refuses
+    /// (read-only workspace, say) would.
+    pub fn set_refuse_edits(&self, refuse: bool) {
+        self.refuse_edits.set(refuse);
+    }
+
+    /// Text of an open document.
+    pub fn document_text(&self, uri: &Uri) -> Option<String> {
+        self.documents
+            .borrow()
+            .get(uri)
+            .map(|document| document.text().to_owned())
+    }
+
     /// Commands registered so far, in registration order.
     pub fn commands(&self) -> Vec<String> {
         self.commands.borrow().clone()
@@ -162,7 +191,27 @@ impl WindowHost for TestEditor {
     }
 }
 
+impl WorkspaceHost for TestEditor {
+    fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+        self.edits.borrow_mut().push(edit.clone());
+        if self.refuse_edits.get() {
+            return EditOutcome::refused();
+        }
+        match self.documents.borrow_mut().apply_edit(edit) {
+            Ok(applied) => EditOutcome {
+                applied: true,
+                events: applied.events,
+            },
+            Err(_) => EditOutcome::refused(),
+        }
+    }
+}
+
 impl EditorHost for TestEditor {
+    fn workspace(&self) -> &dyn WorkspaceHost {
+        self
+    }
+
     fn commands(&self) -> &dyn CommandHost {
         self
     }
@@ -243,21 +292,65 @@ impl TestHost {
         self.host.set_request_timeout(timeout);
     }
 
+    /// The editor opened a document: the extension hears about it.
+    pub fn open_document(
+        &mut self,
+        uri: &Uri,
+        language_id: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let event =
+            self.editor
+                .documents
+                .borrow_mut()
+                .open(uri.clone(), language_id, text.to_owned());
+        self.forward(event)
+    }
+
+    pub fn change_document(&mut self, uri: &Uri, changes: &[ContentChange]) -> Result<(), String> {
+        let event = self.editor.documents.borrow_mut().change(uri, changes);
+        self.forward(event)
+    }
+
+    pub fn save_document(&mut self, uri: &Uri) -> Result<(), String> {
+        let event = self.editor.documents.borrow_mut().save(uri);
+        self.forward(event)
+    }
+
+    pub fn close_document(&mut self, uri: &Uri) -> Result<(), String> {
+        let event = self.editor.documents.borrow_mut().close(uri);
+        self.forward(event)
+    }
+
+    /// Sets the workspace folders, and tells the extension.
+    pub fn set_workspace_folders(&mut self, folders: Vec<(Uri, String)>) -> Result<(), String> {
+        let mut store = self.editor.documents.borrow_mut();
+        store.set_folders(folders);
+        self.host
+            .set_workspace_folders(store.folders())
+            .map_err(|error| error.to_string())
+    }
+
+    fn forward(&self, event: Result<DocumentEvent, StoreError>) -> Result<(), String> {
+        let event = event.map_err(|error| error.to_string())?;
+        self.host
+            .notify_document(&event)
+            .map_err(|error| error.to_string())
+    }
+
     /// Applies the notifications received so far to the editor.
     pub fn dispatch_ready(&mut self) {
-        while self.notifications.dispatch_ready(&self.editor) {}
+        pump(&self.host, &mut self.notifications, &self.editor);
     }
 
     pub fn activate(&mut self) -> Result<(), HostError> {
-        let result = block_on(self.host.activate());
-        self.dispatch_ready();
-        result
+        let request = self.host.activate();
+        serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 
     pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
-        let result = block_on(self.host.execute_command(command));
-        self.dispatch_ready();
-        result
+        let request = self.host.execute_command(command);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 
     /// Stops the runtime and hands back the editor with everything it
@@ -270,6 +363,40 @@ impl TestHost {
         }
         Ok((status, self.editor))
     }
+}
+
+/// Applies the notifications received so far to `editor`, then tells the
+/// runtime about the document changes the editor made on its own.
+fn pump(host: &ExtensionHost, notifications: &mut Notifications, editor: &TestEditor) {
+    while notifications.dispatch_ready(editor) {}
+    let unreported: Vec<_> = editor.unreported.borrow_mut().drain(..).collect();
+    for event in unreported {
+        let _ = host.notify_document(&event);
+    }
+}
+
+/// Runs `request` to completion while serving the runtime's notifications,
+/// as an IDE's UI thread would: a command that awaits `applyEdit` only
+/// finishes once the editor has answered it.
+fn serve<T>(
+    request: impl std::future::Future<Output = T>,
+    host: &ExtensionHost,
+    notifications: &mut Notifications,
+    editor: &TestEditor,
+) -> T {
+    use futures::future::{select, Either};
+    let mut request = Box::pin(request);
+    let result = loop {
+        match block_on(select(request, Delay::new(Duration::from_millis(5)))) {
+            Either::Left((result, _)) => break result,
+            Either::Right(((), pending)) => {
+                request = pending;
+                pump(host, notifications, editor);
+            }
+        }
+    };
+    pump(host, notifications, editor);
+    result
 }
 
 /// Launches `fixtures/<name>` under `runtime` with a fresh [`TestEditor`].

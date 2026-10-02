@@ -8,12 +8,14 @@ description = "Minimal fake editor host used to validate extension runtimes end-
 
 [dependencies]
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+futures-timer = "3"
 native-osscode-api = { path = "../native-osscode-api" }
 native-osscode-core = { path = "../native-osscode-core" }
 native-osscode-platform = { path = "../native-osscode-platform" }
 native-osscode-runtime = { path = "../native-osscode-runtime" }
 
 [dev-dependencies]
+serde_json = "1"
 native-osscode-protocol = { path = "../native-osscode-protocol" }
 native-osscode-vsix = { path = "../native-osscode-vsix" }
 native-osscode-manifest = { path = "../native-osscode-manifest" }

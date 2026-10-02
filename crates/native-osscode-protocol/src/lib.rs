@@ -5,7 +5,10 @@
 //! [`RequestId`] that the runtime echoes in its *response* (or in an
 //! [`RuntimeMessage::Error`]); everything else is a *notification* with no
 //! id and no reply (`Shutdown`, `Cancel`, `RegisterCommand`,
-//! `ShowInformationMessage`).
+//! `ShowInformationMessage`, and since M10 the workspace and document
+//! messages: the host tells the runtime what happens in the editor, and an
+//! extension's `applyEdit` goes out as `ApplyEdit`, answered later by
+//! `EditResult` carrying the same `edit_id`).
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +34,110 @@ pub enum HostMessage {
     Cancel { id: RequestId },
     /// Notification: ask the runtime to exit cleanly.
     Shutdown,
+    /// Notification: the workspace folders are these (sent at start and
+    /// whenever they change).
+    WorkspaceFolders { folders: Vec<WireFolder> },
+    /// Notification: a document was opened in the editor.
+    DocumentOpened {
+        uri: String,
+        language_id: String,
+        version: i32,
+        text: String,
+    },
+    /// Notification: a document's text changed.
+    DocumentChanged {
+        uri: String,
+        version: i32,
+        changes: Vec<WireChange>,
+    },
+    /// Notification: a document was saved.
+    DocumentSaved { uri: String },
+    /// Notification: a document was closed.
+    DocumentClosed { uri: String },
+    /// Notification: the outcome of the runtime's `ApplyEdit` `edit_id`.
+    EditResult { edit_id: u64, applied: bool },
+}
+
+/// A workspace folder on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFolder {
+    pub uri: String,
+    pub name: String,
+    pub index: usize,
+}
+
+/// `Position` on the wire: zero-based line, UTF-16 column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePosition {
+    pub line: u32,
+    pub character: u32,
+}
+
+/// `Range` on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRange {
+    pub start: WirePosition,
+    pub end: WirePosition,
+}
+
+/// One applied change of a document, as in `TextDocumentContentChangeEvent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireChange {
+    pub range: WireRange,
+    pub range_offset: u32,
+    pub range_length: u32,
+    pub text: String,
+}
+
+/// `TextEdit` on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTextEdit {
+    pub range: WireRange,
+    pub new_text: String,
+}
+
+/// The edits of one document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDocumentEdits {
+    pub uri: String,
+    pub edits: Vec<WireTextEdit>,
+}
+
+/// A file operation of a `WorkspaceEdit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireFileOperation {
+    Create {
+        uri: String,
+        #[serde(default)]
+        overwrite: bool,
+        #[serde(default)]
+        ignore_if_exists: bool,
+    },
+    Delete {
+        uri: String,
+        #[serde(default)]
+        recursive: bool,
+        #[serde(default)]
+        ignore_if_not_exists: bool,
+    },
+    Rename {
+        old_uri: String,
+        new_uri: String,
+        #[serde(default)]
+        overwrite: bool,
+        #[serde(default)]
+        ignore_if_exists: bool,
+    },
+}
+
+/// `WorkspaceEdit` on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWorkspaceEdit {
+    #[serde(default)]
+    pub text_edits: Vec<WireDocumentEdits>,
+    #[serde(default)]
+    pub file_operations: Vec<WireFileOperation>,
 }
 
 /// Messages sent from the extension runtime to the editor host.
@@ -55,6 +162,14 @@ pub enum RuntimeMessage {
     /// Notification: the extension called
     /// `vscode.window.showInformationMessage`.
     ShowInformationMessage { message: String },
+    /// Notification: the extension called `vscode.workspace.applyEdit`. The
+    /// host answers with [`HostMessage::EditResult`] for the same
+    /// `edit_id` — a notification, not a response, since the extension
+    /// keeps running meanwhile.
+    ApplyEdit {
+        edit_id: u64,
+        edit: WireWorkspaceEdit,
+    },
 }
 
 impl RuntimeMessage {
@@ -64,7 +179,8 @@ impl RuntimeMessage {
             RuntimeMessage::Activated { id } | RuntimeMessage::CommandExecuted { id } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
-            | RuntimeMessage::ShowInformationMessage { .. } => None,
+            | RuntimeMessage::ShowInformationMessage { .. }
+            | RuntimeMessage::ApplyEdit { .. } => None,
         }
     }
 }
