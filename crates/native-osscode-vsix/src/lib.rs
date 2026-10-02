@@ -1134,12 +1134,29 @@ mod tests {
         assert_eq!(mode, 0o777 & !umask());
     }
 
+    /// Whether a file with mode 000 can still be read here (running as root).
+    #[cfg(unix)]
+    fn mode_000_is_readable(dir: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let probe = dir.join("mode-000-probe");
+        std::fs::write(&probe, b"x").unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::File::open(&probe).is_ok();
+        std::fs::remove_file(&probe).unwrap();
+        readable
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_failed_install_leaves_nothing_behind() {
         // An unreadable package.json once extracted: the manifest is checked
         // in the temporary folder, before the rename.
         let packages = TempDir::new();
+        if mode_000_is_readable(&packages.0) {
+            // Root reads anything, so there is no failure to provoke.
+            eprintln!("skipped: running with permissions that ignore file modes");
+            return;
+        }
         let extensions = TempDir::new();
         let path = build(
             &packages,
