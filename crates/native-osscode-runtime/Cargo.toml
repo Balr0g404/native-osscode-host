@@ -7,5 +7,6 @@ publish.workspace = true
 description = "ExtensionRuntime abstraction and runtime implementations (Node, ...) for native-osscode-host."
 
 [dependencies]
+serde_json = "1"
 native-osscode-platform = { path = "../native-osscode-platform" }
 native-osscode-protocol = { path = "../native-osscode-protocol" }

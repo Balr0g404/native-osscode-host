@@ -45,12 +45,14 @@ function send(message) {
 const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
+const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(extensionDir);
 const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(send, workspaceApi.api.workspace);
 
 const vscodeShim = {
   ...workspaceApi.api,
   ...languagesApi.api,
   ...windowApi.api,
+  ...environmentApi.api,
   commands: {
     // Commands this extension registered; the editor's own are not
     // reachable from here yet.
@@ -77,6 +79,12 @@ const vscodeShim = {
   },
 };
 
+// Calls that start an extension but are not routed to the editor yet.
+createRequire(import.meta.url)('../shared/accepted.cjs')(vscodeShim);
+
+// Data classes and enums the shim has no hand-written version of.
+createRequire(import.meta.url)('../shared/types.cjs').install(vscodeShim);
+
 // Extensions do `require('vscode')`; there is no real `vscode` package
 // outside a real VS Code process, so intercept module resolution the same
 // way Node's own extension host test harness (and `runtimes/node/host.js`)
@@ -92,7 +100,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 const require = createRequire(import.meta.url);
 
 let extensionModule = null;
-const extensionContext = { subscriptions: [] };
+const extensionContext = environmentApi.createContext();
 
 // An extension without a (truthy) `main` has no code for a desktop runtime;
 // activating it does nothing, as in VS Code. One with a `browser` entry
@@ -205,7 +213,7 @@ async function handleMessage(message) {
         respond(message.id, { type: 'error', message: `unknown command: ${message.command}` });
         break;
       }
-      await callback();
+      await callback(...(message.arguments || []));
       respond(message.id, { type: 'command_executed' });
       break;
     }
@@ -247,6 +255,9 @@ rl.on('line', (line) => {
     return;
   }
   handleMessage(message).catch((error) => {
+    // The wire carries the message; the stack goes to stderr, for whoever
+    // runs the extension to read.
+    process.stderr.write(`${message.type} failed: ${error && error.stack ? error.stack : error}\n`);
     respond(message.id, {
       type: 'error',
       message: error && error.message ? error.message : String(error),

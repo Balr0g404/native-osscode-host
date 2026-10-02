@@ -158,8 +158,9 @@ class Uri {
     return new Uri('file', authority, path, '', '');
   }
 
+  // Like VS Code's: segments are joined with `/`, then `.` and `..` resolve.
   static joinPath(base, ...segments) {
-    const joined = [base.path.replace(/\/+$/, ''), ...segments].join('/').replace(/\/{2,}/g, '/');
+    const joined = nodePath.posix.normalize([base.path || '/', ...segments].join('/'));
     return base.with({ path: joined });
   }
 
@@ -386,7 +387,9 @@ class WorkspaceEdit {
   set(uri, edits) {
     const target = this._editsFor(uri);
     target.length = 0;
-    target.push(...(edits || []));
+    // Entries may be `[TextEdit, metadata]` pairs; the metadata (annotations
+    // asking for confirmation) is not used.
+    target.push(...(edits || []).map((entry) => (Array.isArray(entry) ? entry[0] : entry)));
   }
 
   get(uri) {
@@ -607,7 +610,9 @@ function createWorkspace(send, options) {
   };
 
   // The value of a setting, or of a section: an object of the settings
-  // below it. The editor's settings win over the declared defaults.
+  // below it, nested by their dotted names (`yaml.format.enable` under
+  // `yaml` is `{ format: { enable } }`), as VS Code's is. The editor's
+  // settings win over the declared defaults.
   function valueAt(path) {
     if (path in settings) {
       return settings[path];
@@ -619,10 +624,19 @@ function createWorkspace(send, options) {
     const nested = {};
     let found = false;
     for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings)])) {
-      if (key.startsWith(prefix)) {
-        nested[key.slice(prefix.length)] = valueAt(key);
-        found = true;
+      if (!key.startsWith(prefix)) {
+        continue;
       }
+      found = true;
+      const parts = key.slice(prefix.length).split('.');
+      let target = nested;
+      for (const part of parts.slice(0, -1)) {
+        if (typeof target[part] !== 'object' || target[part] === null) {
+          target[part] = {};
+        }
+        target = target[part];
+      }
+      target[parts[parts.length - 1]] = valueAt(key);
     }
     return found ? nested : undefined;
   }

@@ -48,6 +48,9 @@ runtimes/
 ├── deno/host.js                Deno mini-host: same shim and wire protocol, under Deno
 ├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events, configuration, fs) both hosts load
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
+├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
+├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
+├── shared/types.cjs            Data classes and enums generated from vscode.d.ts (`gen-types.py` → `vscode-types.json`)
 └── shared/languages.cjs        `vscode.languages` shim (diagnostics, completion, hover, definition, formatting)
 
 fixtures/
@@ -61,6 +64,7 @@ fixtures/
 ├── slow-command/                Commands answering fast, late, or never (timeouts/cancellation)
 ├── declarative-theme/           A color theme with no code at all
 ├── declarative-language/        A language, grammars and snippets, with VS Code's edge cases
+├── eslint-project/              A workspace with ESLint installed, for the real ESLint extension (`npm ci` first)
 ├── workspace-docs/              Reports vscode.workspace documents, events and applyEdit (M10)
 ├── language-features/           Diagnostics and completion/hover/definition/formatting providers (M11)
 ├── language-ini/                VS Code's Ini language extension (see its README)
@@ -69,7 +73,7 @@ fixtures/
 ├── browser-only/                A web extension (`browser`, no `main`)
 ├── localized/                   Manifest strings from package.nls*.json
 ├── manifests/                   Unmodified manifests of 5 published extensions (see its README)
-└── vsix/                        Two unmodified published VSIX: Catppuccin and Prettier (see its README)
+└── vsix/                        Unmodified published VSIX: Catppuccin, Prettier, YAML, ESLint (see its README)
 ```
 
 ## Running the demo

@@ -131,7 +131,51 @@ pub const SHIM_APIS: &[&str] = &[
     "languages.createLanguageStatusItem",
     "languages.registerCodeActionsProvider",
     "languages.registerDocumentRangeFormattingEditProvider",
+    // M12, language clients: values the shim reports about itself and
+    // helpers that do what VS Code's do. (The classes and enums that are
+    // plain data are counted too, from `vscode-types.json`; see
+    // `RuntimeCapabilities::supports_api`.)
+    "version",
+    "env.appName",
+    "env.appRoot",
+    "env.appHost",
+    "env.uriScheme",
+    "env.language",
+    "env.machineId",
+    "env.sessionId",
+    "env.isNewAppInstall",
+    "env.isTelemetryEnabled",
+    "env.onDidChangeTelemetryEnabled",
+    "env.shell",
+    "env.uiKind",
+    "env.remoteName",
+    "env.asExternalUri",
+    "extensions.all",
+    "extensions.getExtension",
+    "extensions.onDidChange",
+    "window.withProgress",
+    "CancellationTokenSource",
+    "CancellationError",
+    "Selection",
 ];
+
+/// Classes and enums of `vscode.d.ts` that are plain data (constructor
+/// arguments stored by name, enum members): the shim builds them from this
+/// file, `runtimes/shared/vscode-types.json`.
+fn shim_types() -> &'static std::collections::HashSet<String> {
+    static TYPES: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    TYPES.get_or_init(|| {
+        let json: serde_json::Value =
+            serde_json::from_str(include_str!("../../../runtimes/shared/vscode-types.json"))
+                .expect("vscode-types.json is valid JSON");
+        ["classes", "enums"]
+            .iter()
+            .flat_map(|group| json[group].as_object().into_iter().flatten())
+            .map(|(name, _)| name.clone())
+            .collect()
+    })
+}
 
 /// What a runtime can do, declared statically so the compatibility analyzer
 /// and runtime selection (PLAN.md §12, M22) can reason about it without
@@ -171,7 +215,7 @@ impl RuntimeCapabilities {
     }
 
     pub fn supports_api(&self, api: &str) -> bool {
-        self.vscode_apis.contains(&api)
+        self.vscode_apis.contains(&api) || shim_types().contains(api)
     }
 }
 

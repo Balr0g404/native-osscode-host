@@ -36,12 +36,14 @@ function send(message) {
 const workspaceApi = require('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = require('../shared/languages.cjs')(send, workspaceApi.api.workspace);
+const environmentApi = require('../shared/environment.cjs')(extensionDir);
 const windowApi = require('../shared/window.cjs')(send, workspaceApi.api.workspace);
 
 const vscodeShim = {
   ...workspaceApi.api,
   ...languagesApi.api,
   ...windowApi.api,
+  ...environmentApi.api,
   commands: {
     // Commands this extension registered; the editor's own are not
     // reachable from here yet.
@@ -67,6 +69,12 @@ const vscodeShim = {
     },
   },
 };
+
+// Calls that start an extension but are not routed to the editor yet.
+require('../shared/accepted.cjs')(vscodeShim);
+
+// Data classes and enums the shim has no hand-written version of.
+require('../shared/types.cjs').install(vscodeShim);
 
 // An ES module extension can `import { commands } from 'vscode'` too (a
 // bundler's output, e.g. Prettier's): Node's synchronous module hooks serve
@@ -110,7 +118,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 };
 
 let extensionModule = null;
-const extensionContext = { subscriptions: [] };
+const extensionContext = environmentApi.createContext();
 
 // An extension without a (truthy) `main` has no code for a desktop runtime;
 // activating it does nothing, as in VS Code. One with a `browser` entry
@@ -223,7 +231,7 @@ async function handleMessage(message) {
         respond(message.id, { type: 'error', message: `unknown command: ${message.command}` });
         break;
       }
-      await callback();
+      await callback(...(message.arguments || []));
       respond(message.id, { type: 'command_executed' });
       break;
     }
@@ -265,6 +273,9 @@ rl.on('line', (line) => {
     return;
   }
   handleMessage(message).catch((error) => {
+    // The wire carries the message; the stack goes to stderr, for whoever
+    // runs the extension to read.
+    process.stderr.write(`${message.type} failed: ${error && error.stack ? error.stack : error}\n`);
     respond(message.id, {
       type: 'error',
       message: error && error.message ? error.message : String(error),

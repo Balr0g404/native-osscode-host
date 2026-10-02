@@ -35,6 +35,10 @@ jobs:
         working-directory: fixtures/native-addon
         run: npx --yes node-gyp rebuild
 
+      - name: Install ESLint for the ESLint extension test
+        working-directory: fixtures/eslint-project
+        run: npm ci
+
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 

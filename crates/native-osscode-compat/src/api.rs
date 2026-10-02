@@ -406,6 +406,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_accepted_but_unrouted_api_is_in_vscode_d_ts() {
+        // runtimes/shared/accepted.cjs lists calls that do nothing; their
+        // names must be real, and none may also be declared as supported.
+        let surface = ApiSurface::parse(&generate(D_TS).unwrap());
+        let source = include_str!("../../../runtimes/shared/accepted.cjs");
+        let quoted: Vec<&str> = source
+            .split('\'')
+            .filter(|word| {
+                word.starts_with("register")
+                    || word.starts_with("onDid")
+                    || word.starts_with("onWill")
+            })
+            .filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
+            .collect();
+        assert!(quoted.len() > 30, "found {} names", quoted.len());
+        for name in quoted {
+            let found = ["languages", "workspace", "window", "tasks"]
+                .iter()
+                .map(|namespace| format!("{namespace}.{name}"))
+                .find(|path| surface.get(path).is_some())
+                .unwrap_or_else(|| panic!("{name} is not in vscode.d.ts"));
+            assert!(
+                !native_osscode_runtime::SHIM_APIS.contains(&found.as_str()),
+                "{found} does nothing, so it must not be declared as supported"
+            );
+        }
+    }
+
     const D_TS: &str = include_str!("../vscode-api/vscode.d.ts");
 
     #[test]

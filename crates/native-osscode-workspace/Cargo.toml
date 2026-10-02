@@ -7,3 +7,4 @@ publish.workspace = true
 description = "Editor-agnostic workspace and document model (Uri, Position, Range, TextDocument, WorkspaceEdit) for native-osscode-host."
 
 [dependencies]
+serde_json = "1"

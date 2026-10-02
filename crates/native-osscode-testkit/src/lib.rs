@@ -12,7 +12,7 @@ use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
 use native_osscode_api::workspace::language::{
-    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
+    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
 };
 use native_osscode_api::workspace::store::ContentChange;
 use native_osscode_api::workspace::{
@@ -352,6 +352,17 @@ impl TestHost {
         language_id: &str,
         text: &str,
     ) -> Result<(), String> {
+        // A document of this language opening may be what activates the
+        // extension; it must be up before it hears about the document.
+        let activating = ActivationEvent::OnLanguage(language_id.to_owned());
+        let activation = self.host.activate_on(&activating);
+        serve(
+            activation,
+            &self.host,
+            &mut self.notifications,
+            &self.editor,
+        )
+        .map_err(|error| error.to_string())?;
         let event =
             self.editor
                 .documents
@@ -385,6 +396,42 @@ impl TestHost {
             &mut self.notifications,
             &self.editor,
         )
+    }
+
+    /// Serves the runtime's notifications until `done` holds for the editor
+    /// or `timeout` passes; returns whether it held. For what an extension
+    /// does on its own time, such as a language server answering.
+    pub fn wait_until(&mut self, timeout: Duration, done: impl Fn(&TestEditor) -> bool) -> bool {
+        let start = std::time::Instant::now();
+        loop {
+            self.dispatch_ready();
+            if done(&self.editor) {
+                return true;
+            }
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Serves notifications until the extension has registered a provider
+    /// of `kind` for the open document `uri`, or `timeout` passes.
+    pub fn wait_for_provider(&mut self, timeout: Duration, kind: ProviderKind, uri: &Uri) -> bool {
+        let Ok(document) = self.document(uri) else {
+            return false;
+        };
+        let start = std::time::Instant::now();
+        loop {
+            pump(&self.host, &mut self.notifications, &self.editor);
+            if self.host.has_provider(kind, &document) {
+                return true;
+            }
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Sets the editor's settings (dotted keys: `{"prettier.semi": false}`).
@@ -501,6 +548,26 @@ impl TestHost {
 
     pub fn activate(&mut self) -> Result<(), HostError> {
         let request = self.host.activate();
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    /// Runs a command with arguments, as an editor does for a code action's
+    /// command. (Activates the extension first, if the command's
+    /// `onCommand` event does.)
+    pub fn execute_command_with(
+        &mut self,
+        command: &str,
+        arguments: Vec<serde_json::Value>,
+    ) -> Result<(), HostError> {
+        let event = ActivationEvent::OnCommand(command.to_owned());
+        let activation = self.host.activate_on(&event);
+        serve(
+            activation,
+            &self.host,
+            &mut self.notifications,
+            &self.editor,
+        )?;
+        let request = self.host.execute_command_with(command, arguments);
         serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 

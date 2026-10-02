@@ -78,9 +78,11 @@ module.exports = function createWindowApi(send, workspace) {
     showWarningMessage: message('show_warning_message'),
     showErrorMessage: message('show_error_message'),
 
-    createOutputChannel(name) {
+    // With `{ log: true }` it is a `LogOutputChannel`: leveled lines, each
+    // written as `[level] message`.
+    createOutputChannel(name, options) {
       const append = (text) => send({ type: 'append_output', channel: name, text: String(text) });
-      return {
+      const channel = {
         name,
         append,
         appendLine: (line) => append(line + '\n'),
@@ -90,6 +92,20 @@ module.exports = function createWindowApi(send, workspace) {
         hide() {},
         dispose() {},
       };
+      if (options && typeof options === 'object' && options.log) {
+        const format = (value) => (value instanceof Error ? value.stack || value.message : typeof value === 'string' ? value : JSON.stringify(value));
+        const level = (tag) => (message, ...args) => channel.appendLine(`[${tag}] ${[message, ...args].map(format).join(' ')}`);
+        Object.assign(channel, {
+          logLevel: 2, // LogLevel.Info
+          onDidChangeLogLevel: new EventEmitter().event,
+          trace: level('trace'),
+          debug: level('debug'),
+          info: level('info'),
+          warn: level('warning'),
+          error: level('error'),
+        });
+      }
+      return channel;
     },
 
     // Both overloads: (alignment?, priority?) and (id, alignment?, priority?).

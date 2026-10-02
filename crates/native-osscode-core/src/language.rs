@@ -202,6 +202,7 @@ pub(crate) fn code_action(wire: &WireCodeAction) -> Option<CodeAction> {
         command: wire.command.as_ref().map(|command| Command {
             command: command.command.clone(),
             title: command.title.clone(),
+            arguments: command.arguments.clone(),
         }),
         is_preferred: wire.is_preferred,
     })

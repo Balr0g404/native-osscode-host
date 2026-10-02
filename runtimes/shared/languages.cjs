@@ -431,7 +431,10 @@ module.exports = function createLanguagesApi(send, workspace) {
           const document = documentFor(message.uri);
           const range = new Range(message.range.start.line, message.range.start.character, message.range.end.line, message.range.end.character);
           const only = (message.only || []).map((kind) => new CodeActionKind(kind));
-          const context = { diagnostics: [], only: only[0], triggerKind: 1 };
+          // Language clients answer from the diagnostics of the range: the
+          // ones the extension itself reported there.
+          const diagnostics = languages.getDiagnostics(document.uri).filter((d) => d.range.intersection(range));
+          const context = { diagnostics, only: only[0], triggerKind: 1 };
           const result = await provider.provideCodeActions(document, range, context, NEVER_CANCELLED);
           const actions = (result || [])
             // A bare `Command` is allowed too: it has no kind or edit.
@@ -443,7 +446,13 @@ module.exports = function createLanguagesApi(send, workspace) {
               const wire = { title: action.title, is_preferred: !!action.isPreferred };
               if (action.kind) wire.kind = action.kind.value;
               if (action.edit) wire.edit = action.edit.toWire();
-              if (action.command) wire.command = { command: action.command.command, title: action.command.title || action.title };
+              if (action.command) {
+                // Arguments cross the wire as JSON, as the extension gave them.
+                wire.command = { command: action.command.command, title: action.command.title || action.title };
+                if (action.command.arguments && action.command.arguments.length) {
+                  wire.command.arguments = JSON.parse(JSON.stringify(action.command.arguments));
+                }
+              }
               return wire;
             }),
           };

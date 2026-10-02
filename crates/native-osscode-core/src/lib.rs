@@ -658,9 +658,23 @@ impl ExtensionHost {
         &'a self,
         command: &str,
     ) -> impl Future<Output = Result<(), HostError>> + Send + 'a {
+        self.execute_command_with(command, Vec::new())
+    }
+
+    /// Runs a registered command with arguments (JSON) to completion: what
+    /// an editor does with a code action's [`Command`](native_osscode_api::workspace::language::Command).
+    pub fn execute_command_with<'a>(
+        &'a self,
+        command: &str,
+        arguments: Vec<serde_json::Value>,
+    ) -> impl Future<Output = Result<(), HostError>> + Send + 'a {
         let command = command.to_string();
         self.request("command completion", move |id| {
-            HostMessage::ExecuteCommand { id, command }
+            HostMessage::ExecuteCommand {
+                id,
+                command,
+                arguments,
+            }
         })
     }
 
@@ -708,6 +722,14 @@ impl ExtensionHost {
                 error.into()
             }
         })
+    }
+
+    /// Whether the extension has registered a provider of `kind` that
+    /// selects `document` (yet: language clients register some of them
+    /// only once their server has said what it can do). An editor can use
+    /// it to offer a feature only where it will be answered.
+    pub fn has_provider(&self, kind: ProviderKind, document: &TextDocument) -> bool {
+        !self.shared.providers.matching(kind, document).is_empty()
     }
 
     /// Characters that should trigger completion in `document`, from the
@@ -1196,6 +1218,7 @@ mod tests {
         HostMessage::ExecuteCommand {
             id: RequestId(id),
             command: command.into(),
+            arguments: Vec::new(),
         }
     }
 

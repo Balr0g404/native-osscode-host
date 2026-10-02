@@ -63,6 +63,7 @@ fn cancelled_request_never_gets_a_response(runtime: &dyn ExtensionRuntime) {
         .send(&HostMessage::ExecuteCommand {
             id: RequestId(2),
             command: "slowCommand.wait".into(),
+            arguments: Vec::new(),
         })
         .unwrap();
     session
@@ -72,6 +73,7 @@ fn cancelled_request_never_gets_a_response(runtime: &dyn ExtensionRuntime) {
         .send(&HostMessage::ExecuteCommand {
             id: RequestId(3),
             command: "slowCommand.fast".into(),
+            arguments: Vec::new(),
         })
         .unwrap();
 

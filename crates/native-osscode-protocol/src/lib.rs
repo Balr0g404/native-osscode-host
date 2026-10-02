@@ -31,7 +31,14 @@ pub enum HostMessage {
     Activate { id: RequestId },
     /// Request: invoke a previously registered command. Answered by
     /// [`RuntimeMessage::CommandExecuted`].
-    ExecuteCommand { id: RequestId, command: String },
+    ExecuteCommand {
+        id: RequestId,
+        command: String,
+        /// The command's arguments, JSON as the extension gave them (a code
+        /// action's `command.arguments`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        arguments: Vec<serde_json::Value>,
+    },
     /// Notification: the host no longer waits for request `id`; the runtime
     /// must not send its response. Running JS cannot be preempted, so this
     /// is "stop caring", not "interrupt".
@@ -222,6 +229,8 @@ pub struct WireCodeAction {
 pub struct WireCommand {
     pub command: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<serde_json::Value>,
 }
 
 /// A `Location` on the wire.
@@ -825,6 +834,7 @@ mod tests {
             &HostMessage::ExecuteCommand {
                 id: RequestId(7),
                 command: "helloWorld.sayHello".to_string(),
+                arguments: vec![serde_json::json!({ "uri": "file:///a" })],
             },
         )
         .unwrap();
@@ -835,7 +845,8 @@ mod tests {
             decoded,
             HostMessage::ExecuteCommand {
                 id: RequestId(7),
-                command: "helloWorld.sayHello".to_string()
+                command: "helloWorld.sayHello".to_string(),
+                arguments: vec![serde_json::json!({ "uri": "file:///a" })],
             }
         );
     }

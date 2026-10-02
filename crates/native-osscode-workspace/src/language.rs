@@ -137,6 +137,9 @@ pub enum ProviderKind {
 pub struct Command {
     pub command: String,
     pub title: String,
+    /// JSON, as the extension gave them; pass them back to
+    /// `ExtensionHost::execute_command_with`.
+    pub arguments: Vec<serde_json::Value>,
 }
 
 /// `vscode.CodeAction`.

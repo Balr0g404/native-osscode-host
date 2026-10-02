@@ -432,6 +432,7 @@ version = "0.0.1"
 dependencies = [
  "native-osscode-platform",
  "native-osscode-protocol",
+ "serde_json",
 ]
 
 [[package]]
@@ -475,6 +476,9 @@ dependencies = [
 [[package]]
 name = "native-osscode-workspace"
 version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "nonmax"
