@@ -23,13 +23,13 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     child_process: Support::Supported,
     worker_threads: Support::Supported,
     module_hooks: Support::Supported,
-    // `import ... from 'vscode'` in an ES module: nothing resolves the bare
-    // `vscode` specifier for `import` (only `require` is intercepted).
-    // Verified: fails with "Cannot find package 'vscode'".
-    vscode_esm_import: Support::Unsupported,
+    // `import ... from 'vscode'` in an ES module: the host serves `vscode`
+    // as a virtual module through `module.registerHooks` (Node 22.15+; see
+    // runtimes/node/host.js), verified against Prettier's real VSIX.
+    vscode_esm_import: Support::Supported,
     permissions: Support::Unsupported,
     sandbox: Support::Unsupported,
-    vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],
+    vscode_apis: crate::SHIM_APIS,
     // All three run the Hello World end-to-end test in CI.
     platforms: &[
         (Os::Linux, PlatformSupport::Tested),

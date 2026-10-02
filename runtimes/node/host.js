@@ -33,14 +33,29 @@ function send(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
 }
 
-const workspaceApi = require('../shared/workspace.cjs')(send);
+const workspaceApi = require('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = require('../shared/languages.cjs')(send, workspaceApi.api.workspace);
+const windowApi = require('../shared/window.cjs')(send, workspaceApi.api.workspace);
 
 const vscodeShim = {
   ...workspaceApi.api,
   ...languagesApi.api,
+  ...windowApi.api,
   commands: {
+    // Commands this extension registered; the editor's own are not
+    // reachable from here yet.
+    executeCommand(command, ...args) {
+      const callback = commands.get(command);
+      if (!callback) {
+        return Promise.reject(new Error(`command '${command}' not found`));
+      }
+      try {
+        return Promise.resolve(callback(...args));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    },
     registerCommand(command, callback) {
       commands.set(command, callback);
       send({ type: 'register_command', command });
@@ -51,13 +66,37 @@ const vscodeShim = {
       };
     },
   },
-  window: {
-    showInformationMessage(message) {
-      send({ type: 'show_information_message', message });
-      return Promise.resolve(undefined);
-    },
-  },
 };
+
+// An ES module extension can `import { commands } from 'vscode'` too (a
+// bundler's output, e.g. Prettier's): Node's synchronous module hooks serve
+// `vscode` as a virtual module re-exporting the shim, named exports included.
+// Needs Node 22.15+; older versions still reach the shim through
+// `createRequire(import.meta.url)('vscode')`.
+const VSCODE_URL = 'native-osscode:vscode';
+if (typeof Module.registerHooks === 'function') {
+  globalThis.__nativeOsscodeVscode = vscodeShim;
+  const names = Object.keys(vscodeShim).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default');
+  const source = [
+    'const shim = globalThis.__nativeOsscodeVscode;',
+    'export default shim;',
+    ...names.map((name) => `export const ${name} = shim.${name};`),
+  ].join('\n');
+  Module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === 'vscode') {
+        return { url: VSCODE_URL, format: 'module', shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === VSCODE_URL) {
+        return { format: 'module', source, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
 
 // Extensions do `require('vscode')`; there is no real `vscode` package
 // outside a real VS Code process, so intercept module resolution the same
@@ -160,7 +199,7 @@ async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
-  if (workspaceApi.handle(message)) {
+  if (workspaceApi.handle(message) || windowApi.handle(message)) {
     return;
   }
   // Language feature requests: the shim answers with the response message.

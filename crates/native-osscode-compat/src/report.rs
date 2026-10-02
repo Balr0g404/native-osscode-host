@@ -49,8 +49,10 @@ const CRITICAL_CREATES: &[&str] = &[
     "createTaskProvider",
 ];
 
-/// Activation event kinds a host that only runs commands can fire.
-const HOST_ACTIVATION: &[&str] = &["*", "onStartupFinished", "onCommand"];
+/// Activation event kinds the host can fire: those the editor reports to
+/// `ExtensionHost::activate_on` (startup, a command invoked, a document of a
+/// language opened).
+const HOST_ACTIVATION: &[&str] = &["*", "onStartupFinished", "onCommand", "onLanguage"];
 
 /// (OS, CPU) targets of PLAN.md §31, and the CPU CI runs each OS on.
 const TARGETS: &[(Os, &str)] = &[
@@ -1547,7 +1549,7 @@ mod tests {
     #[test]
     fn an_extension_the_host_can_never_activate_is_blocked() {
         let report = Extension::with(
-            serde_json::json!({ "activationEvents": ["onWebviewPanel:foo", "onLanguage:python"] }),
+            serde_json::json!({ "activationEvents": ["onWebviewPanel:foo", "onDebug"] }),
             SUPPORTED_CODE,
         )
         .report();
@@ -1580,13 +1582,10 @@ mod tests {
                 "v.window.createWebviewPanel('p', 't', 1, {})",
                 Capability::WebView,
             ),
+            ("v.window.createTerminal({})", Capability::Terminal),
             (
-                "v.languages.registerDocumentFormattingEditProvider('x', {})",
-                Capability::Languages,
-            ),
-            (
-                "v.languages.createDiagnosticCollection('x')",
-                Capability::Diagnostics,
+                "v.debug.registerDebugConfigurationProvider('x', {})",
+                Capability::Debug,
             ),
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
@@ -1597,11 +1596,25 @@ mod tests {
     }
 
     #[test]
+    fn formatters_and_diagnostics_are_hosted_since_m11() {
+        for api in [
+            "v.languages.registerDocumentFormattingEditProvider('x', {})",
+            "v.languages.createDiagnosticCollection('x')",
+            "v.languages.registerHoverProvider('x', {})",
+            "v.workspace.applyEdit(new v.WorkspaceEdit())",
+        ] {
+            let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
+            assert_eq!(report.status, Status::Compatible, "{api}");
+            assert!(!report.blocked, "{api}");
+        }
+    }
+
+    #[test]
     fn missing_everyday_apis_are_partial_but_not_blocked() {
         for api in [
-            "v.window.showWarningMessage('x')",
-            "v.window.createOutputChannel('log')",
-            "v.window.createStatusBarItem()",
+            "v.window.showQuickPick(['a'])",
+            "v.window.showInputBox()",
+            "v.window.createTextEditorDecorationType({})",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Partial, "{api}");
@@ -1665,8 +1678,8 @@ mod tests {
     }
 
     #[test]
-    fn es_module_imports_of_vscode_are_unsupported_today() {
-        // Prettier's case: no host resolves `vscode` for `import` yet.
+    fn es_module_imports_of_vscode_need_node() {
+        // Prettier's case: only the Node host serves `vscode` to `import`.
         let extension = Extension::new(
             serde_json::json!({ "main": "./main.mjs", "activationEvents": ["onStartupFinished"] }),
             &[(
@@ -1675,12 +1688,17 @@ mod tests {
             )],
         );
         let report = extension.report();
-        assert_eq!(report.status, Status::Unsupported);
+        assert_ne!(report.status, Status::Unsupported, "{}", report.to_text());
         assert!(report.requirements.contains(&Requirement::VscodeEsmImport));
-        assert!(report
-            .runtimes
-            .iter()
-            .all(|fit| fit.unmet == vec![Requirement::VscodeEsmImport]));
+        let fit = |name: &str| {
+            report
+                .runtimes
+                .iter()
+                .find(|fit| fit.runtime.eq_ignore_ascii_case(name))
+                .unwrap()
+        };
+        assert_eq!(fit("node").support, Level::Supported);
+        assert_eq!(fit("deno").unmet, vec![Requirement::VscodeEsmImport]);
     }
 
     #[test]
@@ -1829,7 +1847,7 @@ mod tests {
         );
         assert_eq!(
             (report.api_coverage.supported, report.api_coverage.total),
-            (1, 13)
+            (8, 13)
         );
         assert_eq!(report.status, Status::Partial);
         assert!(!report.blocked, "{:?}", report.blockers);

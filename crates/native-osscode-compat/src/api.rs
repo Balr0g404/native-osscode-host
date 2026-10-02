@@ -398,6 +398,14 @@ pub fn capability_of(path: &str) -> Capability {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_api_the_shim_declares_is_in_vscode_d_ts() {
+        let surface = ApiSurface::parse(&generate(D_TS).unwrap());
+        for api in native_osscode_runtime::SHIM_APIS {
+            assert!(surface.get(api).is_some(), "{api} is not in vscode.d.ts");
+        }
+    }
+
     const D_TS: &str = include_str!("../vscode-api/vscode.d.ts");
 
     #[test]

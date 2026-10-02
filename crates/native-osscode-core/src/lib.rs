@@ -28,13 +28,14 @@ use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::workspace::language::{
-    CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
+    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
 };
 use native_osscode_api::workspace::store::WorkspaceFolder;
 use native_osscode_api::workspace::{
-    DocumentEvent, Position, TextDocument, TextEdit, Uri, WorkspaceEdit,
+    DocumentEvent, Position, Range, TextDocument, TextEdit, Uri, WorkspaceEdit,
 };
 use native_osscode_api::{EditorHost, MessageSeverity};
+use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::Platform;
 use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport};
 use native_osscode_runtime::{
@@ -47,7 +48,7 @@ use std::io;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::thread;
@@ -134,6 +135,8 @@ pub enum Notification {
     /// [`Notification::apply`] returns the [`EditReply`] to send back
     /// ([`Notifications::dispatch_ready`] does it).
     ApplyEdit { edit_id: u64, edit: WorkspaceEdit },
+    /// `OutputChannel` text.
+    AppendOutput { channel: String, text: String },
     /// `DiagnosticCollection.set` (M11).
     SetDiagnostics {
         collection: String,
@@ -181,6 +184,9 @@ impl Notification {
                     applied: outcome.applied,
                     events: outcome.events,
                 });
+            }
+            Notification::AppendOutput { channel, text } => {
+                editor.window().append_output(channel, text);
             }
             Notification::SetDiagnostics {
                 collection,
@@ -418,6 +424,21 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     message,
                 });
             }
+            RuntimeMessage::AppendOutput { channel, text } => {
+                notify(Notification::AppendOutput { channel, text });
+            }
+            RuntimeMessage::ShowWarningMessage { message } => {
+                notify(Notification::ShowMessage {
+                    severity: MessageSeverity::Warning,
+                    message,
+                });
+            }
+            RuntimeMessage::ShowErrorMessage { message } => {
+                notify(Notification::ShowMessage {
+                    severity: MessageSeverity::Error,
+                    message,
+                });
+            }
             RuntimeMessage::ApplyEdit { edit_id, edit } => match workspace::workspace_edit(&edit) {
                 Ok(edit) => notify(Notification::ApplyEdit { edit_id, edit }),
                 Err(error) => {
@@ -482,6 +503,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             | RuntimeMessage::Completions { .. }
             | RuntimeMessage::HoverResult { .. }
             | RuntimeMessage::Definitions { .. }
+            | RuntimeMessage::CodeActions { .. }
             | RuntimeMessage::FormattingEdits { .. }) => {
                 if let Some(id) = response.response_to() {
                     shared.complete(id, Ok(response));
@@ -501,19 +523,31 @@ pub struct ExtensionHost {
     kind: RuntimeKind,
     /// `None` once shut down.
     session: Mutex<Option<RuntimeSession>>,
+    /// What the extension asked to be activated by (`activationEvents`,
+    /// plus the events VS Code derives from its contributions).
+    activation_events: Mutex<Vec<ActivationEvent>>,
+    activated: AtomicBool,
 }
 
 impl ExtensionHost {
     /// Launches `extension_dir` in `runtime`. The extension is not activated
-    /// yet; call [`ExtensionHost::activate`]. What the extension does is
-    /// delivered through the returned [`Notifications`].
+    /// yet: call [`ExtensionHost::activate`], or let the editor's events do
+    /// it with [`ExtensionHost::activate_on`] (the events come from the
+    /// extension's `package.json`, when it can be read). What the extension
+    /// does is delivered through the returned [`Notifications`].
     pub fn launch(
         runtime: &dyn ExtensionRuntime,
         platform: &dyn Platform,
         extension_dir: &Path,
     ) -> Result<(Self, Notifications), HostError> {
         let session = runtime.launch(platform, extension_dir)?;
-        Ok(Self::with_session(session))
+        let (host, notifications) = Self::with_session(session);
+        // An unreadable manifest only means no event will activate the
+        // extension: `activate` still works.
+        if let Ok(manifest) = Manifest::load(extension_dir) {
+            host.set_activation_events(manifest.effective_activation_events());
+        }
+        Ok((host, notifications))
     }
 
     /// Starts driving an already running session.
@@ -534,6 +568,8 @@ impl ExtensionHost {
             shared,
             kind: session.kind(),
             session: Mutex::new(Some(session)),
+            activation_events: Mutex::new(Vec::new()),
+            activated: AtomicBool::new(false),
         };
         let notifications = Notifications {
             receiver,
@@ -577,8 +613,44 @@ impl ExtensionHost {
     }
 
     /// Runs the extension's `activate()`.
-    pub fn activate(&self) -> impl Future<Output = Result<(), HostError>> + Send + '_ {
+    pub async fn activate(&self) -> Result<(), HostError> {
         self.request("activation", |id| HostMessage::Activate { id })
+            .await?;
+        self.activated.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Replaces the events that activate the extension.
+    pub fn set_activation_events(&self, events: Vec<ActivationEvent>) {
+        *self
+            .activation_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = events;
+    }
+
+    /// Whether the extension is activated (it ran `activate()` successfully).
+    pub fn is_activated(&self) -> bool {
+        self.activated.load(Ordering::SeqCst)
+    }
+
+    /// The editor saw `event` (a document of a language opened, a command
+    /// invoked, startup...): activates the extension if it declared that
+    /// event and is not activated yet. Returns whether this call activated
+    /// it. Call it *before* telling the extension about what happened — a
+    /// document that opens, say — so that its listeners and providers
+    /// exist. Meant to be called from one place (the editor's thread): two
+    /// concurrent calls could activate twice.
+    pub async fn activate_on(&self, event: &ActivationEvent) -> Result<bool, HostError> {
+        let declared = self
+            .activation_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(event);
+        if !declared || self.is_activated() {
+            return Ok(false);
+        }
+        self.activate().await?;
+        Ok(true)
     }
 
     /// Runs a registered command to completion.
@@ -603,6 +675,21 @@ impl ExtensionHost {
     /// change).
     pub fn set_workspace_folders(&self, folders: &[WorkspaceFolder]) -> Result<(), HostError> {
         self.send_notification(&workspace::folders_message(folders))
+    }
+
+    /// Tells the runtime the editor's settings, flattened to dotted keys
+    /// (`{"prettier.semi": false}`). They replace the previous ones; what an
+    /// extension reads is these over its own declared defaults.
+    pub fn set_configuration(&self, values: serde_json::Value) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::Configuration { values })
+    }
+
+    /// Tells the runtime which document the active text editor shows
+    /// (`None`: no editor is active).
+    pub fn set_active_document(&self, uri: Option<&Uri>) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::ActiveEditor {
+            uri: uri.map(Uri::to_string),
+        })
     }
 
     /// Answers a [`Notification::ApplyEdit`] handled outside
@@ -772,6 +859,77 @@ impl ExtensionHost {
             }
             _ => Ok(Some(Vec::new())),
         }
+    }
+
+    /// `DocumentRangeFormattingEditProvider`: like
+    /// [`ExtensionHost::provide_formatting`], for `range` only.
+    pub async fn provide_range_formatting(
+        &self,
+        document: &TextDocument,
+        range: Range,
+        options: FormattingOptions,
+    ) -> Result<Option<Vec<TextEdit>>, HostError> {
+        let uri = document.uri().to_string();
+        let Some(&provider_id) = self
+            .shared
+            .providers
+            .matching(ProviderKind::RangeFormatting, document)
+            .first()
+        else {
+            return Ok(None);
+        };
+        let reply = self
+            .request_message("range formatting", |id| {
+                HostMessage::ProvideRangeFormatting {
+                    id,
+                    provider_id,
+                    uri,
+                    range: language::wire_range(range),
+                    tab_size: options.tab_size,
+                    insert_spaces: options.insert_spaces,
+                }
+            })
+            .await?;
+        match reply {
+            RuntimeMessage::FormattingEdits { edits, .. } => {
+                Ok(Some(edits.iter().map(language::text_edit).collect()))
+            }
+            _ => Ok(Some(Vec::new())),
+        }
+    }
+
+    /// `CodeActionProvider`s: every provider's actions. `only` limits them
+    /// to those kinds (`["source.fixAll"]`); empty means all.
+    pub async fn provide_code_actions(
+        &self,
+        document: &TextDocument,
+        range: Range,
+        only: &[&str],
+    ) -> Result<Vec<CodeAction>, HostError> {
+        let uri = document.uri().to_string();
+        let mut actions = Vec::new();
+        let mut outcome = ProviderAnswers::new();
+        for provider_id in self
+            .shared
+            .providers
+            .matching(ProviderKind::CodeActions, document)
+        {
+            let reply = self
+                .request_message("code actions", |id| HostMessage::ProvideCodeActions {
+                    id,
+                    provider_id,
+                    uri: uri.clone(),
+                    range: language::wire_range(range),
+                    only: only.iter().map(|kind| kind.to_string()).collect(),
+                })
+                .await;
+            outcome.record(reply, |reply| {
+                if let RuntimeMessage::CodeActions { actions: found, .. } = reply {
+                    actions.extend(found.iter().filter_map(language::code_action));
+                }
+            });
+        }
+        outcome.finish(actions)
     }
 
     /// Sends the request built by `make` and waits for its response, the

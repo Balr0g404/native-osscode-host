@@ -12,17 +12,19 @@ use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
 use native_osscode_api::workspace::language::{
-    CompletionList, Diagnostic, FormattingOptions, Hover, Location,
+    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
 };
 use native_osscode_api::workspace::store::ContentChange;
 use native_osscode_api::workspace::{
-    DocumentEvent, DocumentStore, Position, StoreError, TextDocument, TextEdit, Uri, WorkspaceEdit,
+    DocumentEvent, DocumentStore, Position, Range, StoreError, TextDocument, TextEdit, Uri,
+    WorkspaceEdit,
 };
 use native_osscode_api::{
     CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost, LanguageHost,
     MessageSeverity, WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
+use native_osscode_manifest::ActivationEvent;
 use native_osscode_platform::NativePlatform;
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind};
 use std::cell::RefCell;
@@ -74,6 +76,7 @@ pub struct TestEditor {
     /// Changes the editor made itself (applying an extension's edit) that
     /// the extension has not been told about yet.
     unreported: RefCell<Vec<DocumentEvent>>,
+    outputs: RefCell<Vec<(String, String)>>,
     /// What each diagnostic collection reports per document.
     diagnostics: RefCell<Vec<(String, Uri, Vec<Diagnostic>)>>,
 }
@@ -88,6 +91,11 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// Text written to output channels, as `(channel, text)` in order.
+    pub fn outputs(&self) -> Vec<(String, String)> {
+        self.outputs.borrow().clone()
     }
 
     /// Diagnostics reported so far as `(collection, document, diagnostics)`,
@@ -203,6 +211,12 @@ impl CommandHost for TestEditor {
 }
 
 impl WindowHost for TestEditor {
+    fn append_output(&self, channel: &str, text: &str) {
+        self.outputs
+            .borrow_mut()
+            .push((channel.to_owned(), text.to_owned()));
+    }
+
     fn show_message(&self, severity: MessageSeverity, message: &str) {
         self.messages
             .borrow_mut()
@@ -361,6 +375,32 @@ impl TestHost {
         self.forward(event)
     }
 
+    /// The editor fired an activation event (startup finished, say):
+    /// activates the extension if it declared it. Returns whether it did.
+    pub fn fire_activation(&mut self, event: &ActivationEvent) -> Result<bool, HostError> {
+        let activation = self.host.activate_on(event);
+        serve(
+            activation,
+            &self.host,
+            &mut self.notifications,
+            &self.editor,
+        )
+    }
+
+    /// Sets the editor's settings (dotted keys: `{"prettier.semi": false}`).
+    pub fn set_configuration(&mut self, values: serde_json::Value) -> Result<(), String> {
+        self.host
+            .set_configuration(values)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The document of the active text editor, or none.
+    pub fn set_active_document(&mut self, uri: Option<&Uri>) -> Result<(), String> {
+        self.host
+            .set_active_document(uri)
+            .map_err(|error| error.to_string())
+    }
+
     /// Sets the workspace folders, and tells the extension.
     pub fn set_workspace_folders(&mut self, folders: Vec<(Uri, String)>) -> Result<(), String> {
         let mut store = self.editor.documents.borrow_mut();
@@ -423,6 +463,30 @@ impl TestHost {
         serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 
+    pub fn provide_range_formatting(
+        &mut self,
+        uri: &Uri,
+        range: Range,
+        options: FormattingOptions,
+    ) -> Result<Option<Vec<TextEdit>>, HostError> {
+        let document = self.document(uri)?;
+        let request = self
+            .host
+            .provide_range_formatting(&document, range, options);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    pub fn provide_code_actions(
+        &mut self,
+        uri: &Uri,
+        range: Range,
+        only: &[&str],
+    ) -> Result<Vec<CodeAction>, HostError> {
+        let document = self.document(uri)?;
+        let request = self.host.provide_code_actions(&document, range, only);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
     fn forward(&self, event: Result<DocumentEvent, StoreError>) -> Result<(), String> {
         let event = event.map_err(|error| error.to_string())?;
         self.host
@@ -441,6 +505,14 @@ impl TestHost {
     }
 
     pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
+        let event = ActivationEvent::OnCommand(command.to_owned());
+        let activation = self.host.activate_on(&event);
+        serve(
+            activation,
+            &self.host,
+            &mut self.notifications,
+            &self.editor,
+        )?;
         let request = self.host.execute_command(command);
         serve(request, &self.host, &mut self.notifications, &self.editor)
     }

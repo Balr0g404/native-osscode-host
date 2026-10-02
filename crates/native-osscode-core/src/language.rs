@@ -4,13 +4,13 @@
 
 use native_osscode_api::languages::DocumentFilter;
 use native_osscode_api::workspace::language::{
-    CompletionItem, Diagnostic, DiagnosticSeverity, DiagnosticTag, Hover, Location, MarkupContent,
-    ProviderKind,
+    CodeAction, Command, CompletionItem, Diagnostic, DiagnosticSeverity, DiagnosticTag, Hover,
+    Location, MarkupContent, ProviderKind,
 };
 use native_osscode_api::workspace::{Position, Range, TextDocument, TextEdit, Uri};
 use native_osscode_protocol::{
-    WireCompletionItem, WireDiagnostic, WireHover, WireLocation, WireMarkup, WirePosition,
-    WireProviderKind, WireRange, WireSelector, WireTextEdit,
+    WireCodeAction, WireCompletionItem, WireDiagnostic, WireHover, WireLocation, WireMarkup,
+    WirePosition, WireProviderKind, WireRange, WireSelector, WireTextEdit,
 };
 use std::sync::{Mutex, MutexGuard};
 
@@ -44,6 +44,8 @@ impl Providers {
             WireProviderKind::Hover => ProviderKind::Hover,
             WireProviderKind::Definition => ProviderKind::Definition,
             WireProviderKind::Formatting => ProviderKind::Formatting,
+            WireProviderKind::RangeFormatting => ProviderKind::RangeFormatting,
+            WireProviderKind::CodeActions => ProviderKind::CodeActions,
         };
         let selector = selector
             .iter()
@@ -116,6 +118,13 @@ pub(crate) fn wire_position(position: Position) -> WirePosition {
     }
 }
 
+pub(crate) fn wire_range(range: Range) -> WireRange {
+    WireRange {
+        start: wire_position(range.start),
+        end: wire_position(range.end),
+    }
+}
+
 fn range(wire: WireRange) -> Range {
     Range::new(
         Position::new(wire.start.line, wire.start.character),
@@ -177,5 +186,23 @@ pub(crate) fn location(wire: &WireLocation) -> Option<Location> {
     Some(Location {
         uri: Uri::parse(&wire.uri).ok()?,
         range: range(wire.range),
+    })
+}
+
+/// A code action whose edit names a URI VS Code would reject is dropped.
+pub(crate) fn code_action(wire: &WireCodeAction) -> Option<CodeAction> {
+    let edit = match &wire.edit {
+        Some(edit) => Some(crate::workspace::workspace_edit(edit).ok()?),
+        None => None,
+    };
+    Some(CodeAction {
+        title: wire.title.clone(),
+        kind: wire.kind.clone(),
+        edit,
+        command: wire.command.as_ref().map(|command| Command {
+            command: command.command.clone(),
+            title: command.title.clone(),
+        }),
+        is_preferred: wire.is_preferred,
     })
 }

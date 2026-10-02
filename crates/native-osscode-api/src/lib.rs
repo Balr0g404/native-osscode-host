@@ -52,6 +52,9 @@ pub enum MessageSeverity {
 pub trait WindowHost {
     /// `showInformationMessage` / `showWarningMessage` / `showErrorMessage`.
     fn show_message(&self, severity: MessageSeverity, message: &str);
+    /// `OutputChannel.append` / `appendLine`: text an extension logs to
+    /// its named output channel. Ignored unless overridden.
+    fn append_output(&self, _channel: &str, _text: &str) {}
 }
 
 /// `vscode.workspace`, as far as extensions act on it. (Reading it — folders,

@@ -21,6 +21,44 @@ const CompletionItemKind = Object.freeze(
 );
 const CompletionTriggerKind = Object.freeze({ Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 });
 
+const LanguageStatusSeverity = Object.freeze({ Information: 0, Warning: 1, Error: 2 });
+
+// `CodeActionKind` values are dotted paths; one contains another when it is
+// a prefix of it at a dot boundary.
+class CodeActionKind {
+  constructor(value) {
+    this.value = value;
+  }
+
+  append(parts) {
+    return new CodeActionKind(this.value ? `${this.value}.${parts}` : parts);
+  }
+
+  intersects(other) {
+    return this.contains(other) || other.contains(this);
+  }
+
+  contains(other) {
+    return this.value === other.value || other.value.startsWith(this.value + '.');
+  }
+}
+CodeActionKind.Empty = new CodeActionKind('');
+CodeActionKind.QuickFix = new CodeActionKind('quickfix');
+CodeActionKind.Refactor = new CodeActionKind('refactor');
+CodeActionKind.RefactorExtract = CodeActionKind.Refactor.append('extract');
+CodeActionKind.RefactorInline = CodeActionKind.Refactor.append('inline');
+CodeActionKind.RefactorRewrite = CodeActionKind.Refactor.append('rewrite');
+CodeActionKind.Source = new CodeActionKind('source');
+CodeActionKind.SourceOrganizeImports = CodeActionKind.Source.append('organizeImports');
+CodeActionKind.SourceFixAll = CodeActionKind.Source.append('fixAll');
+
+class CodeAction {
+  constructor(title, kind) {
+    this.title = title;
+    this.kind = kind;
+  }
+}
+
 class Diagnostic {
   constructor(range, message, severity = DiagnosticSeverity.Error) {
     this.range = range;
@@ -188,6 +226,58 @@ function selectorToWire(selector) {
   });
 }
 
+// `*` and `?` within a segment, `**` across them, `{a,b}` alternatives.
+function globToRegExp(pattern) {
+  let source = '';
+  let depth = 0;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        i += pattern[i + 2] === '/' ? 2 : 1;
+        source += pattern[i] === '/' ? '(?:.*/)?' : '.*';
+      } else {
+        source += '[^/]*';
+      }
+    } else if (c === '?') {
+      source += '[^/]';
+    } else if (c === '{') {
+      depth += 1;
+      source += '(?:';
+    } else if (c === '}' && depth > 0) {
+      depth -= 1;
+      source += ')';
+    } else if (c === ',' && depth > 0) {
+      source += '|';
+    } else {
+      source += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`, 'i');
+}
+
+// VS Code's `languages.match`: 0 when nothing selects the document, higher
+// when the selection is more specific (an exact language beats `*`).
+function matchSelector(selector, document) {
+  let best = 0;
+  for (const filter of Array.isArray(selector) ? selector : [selector]) {
+    const wire = typeof filter === 'string' ? { language: filter } : filter;
+    let score = 10;
+    if (wire.language !== undefined) {
+      score = wire.language === document.languageId ? Math.min(score, 10) : wire.language === '*' ? Math.min(score, 5) : 0;
+    }
+    if (score && wire.scheme !== undefined) {
+      score = wire.scheme === document.uri.scheme ? score : wire.scheme === '*' ? Math.min(score, 5) : 0;
+    }
+    if (score && wire.pattern !== undefined) {
+      const pattern = typeof wire.pattern === 'string' ? wire.pattern : wire.pattern.pattern;
+      score = globToRegExp(pattern).test(document.uri.path) ? score : 0;
+    }
+    best = Math.max(best, score);
+  }
+  return best;
+}
+
 const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) });
 
 module.exports = function createLanguagesApi(send, workspace) {
@@ -251,12 +341,28 @@ module.exports = function createLanguagesApi(send, workspace) {
     registerHoverProvider: (selector, provider) => register('hover', selector, provider),
     registerDefinitionProvider: (selector, provider) => register('definition', selector, provider),
     registerDocumentFormattingEditProvider: (selector, provider) => register('formatting', selector, provider),
+    match: matchSelector,
+    registerDocumentRangeFormattingEditProvider: (selector, provider) => register('range_formatting', selector, provider),
+    registerCodeActionsProvider: (selector, provider) => register('code_actions', selector, provider),
+    createLanguageStatusItem(id, selector) {
+      return {
+        id,
+        selector,
+        name: undefined,
+        text: '',
+        detail: undefined,
+        severity: LanguageStatusSeverity.Information,
+        command: undefined,
+        busy: false,
+        dispose() {},
+      };
+    },
     // The languages the editor knows are its business; extensions get the
     // ids of the documents they were told about.
     getLanguages: () => Promise.resolve([...new Set(workspace.textDocuments.map((d) => d.languageId))]),
   };
 
-  const requestTypes = ['provide_completion', 'provide_hover', 'provide_definition', 'provide_formatting'];
+  const requestTypes = ['provide_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
 
   // Answers a `provide_*` request with the response message (without its
   // id), or returns undefined for any other message.
@@ -310,6 +416,38 @@ module.exports = function createLanguagesApi(send, workspace) {
           const edits = (result || []).map((edit) => ({ range: rangeToWire(edit.range), new_text: edit.newText }));
           return { type: 'formatting_edits', edits };
         })();
+      case 'provide_range_formatting':
+        return (async () => {
+          const provider = providerFor(message.provider_id, 'range_formatting');
+          const document = documentFor(message.uri);
+          const range = new Range(message.range.start.line, message.range.start.character, message.range.end.line, message.range.end.character);
+          const options = { tabSize: message.tab_size, insertSpaces: message.insert_spaces };
+          const result = await provider.provideDocumentRangeFormattingEdits(document, range, options, NEVER_CANCELLED);
+          return { type: 'formatting_edits', edits: (result || []).map((edit) => ({ range: rangeToWire(edit.range), new_text: edit.newText })) };
+        })();
+      case 'provide_code_actions':
+        return (async () => {
+          const provider = providerFor(message.provider_id, 'code_actions');
+          const document = documentFor(message.uri);
+          const range = new Range(message.range.start.line, message.range.start.character, message.range.end.line, message.range.end.character);
+          const only = (message.only || []).map((kind) => new CodeActionKind(kind));
+          const context = { diagnostics: [], only: only[0], triggerKind: 1 };
+          const result = await provider.provideCodeActions(document, range, context, NEVER_CANCELLED);
+          const actions = (result || [])
+            // A bare `Command` is allowed too: it has no kind or edit.
+            .map((action) => (typeof action.command === 'string' ? { title: action.title, command: action } : action))
+            .filter((action) => only.length === 0 || (action.kind && only.some((wanted) => wanted.contains(action.kind))));
+          return {
+            type: 'code_actions',
+            actions: actions.map((action) => {
+              const wire = { title: action.title, is_preferred: !!action.isPreferred };
+              if (action.kind) wire.kind = action.kind.value;
+              if (action.edit) wire.edit = action.edit.toWire();
+              if (action.command) wire.command = { command: action.command.command, title: action.command.title || action.title };
+              return wire;
+            }),
+          };
+        })();
       default:
         return undefined;
     }
@@ -327,6 +465,9 @@ module.exports = function createLanguagesApi(send, workspace) {
       CompletionItemKind,
       CompletionList,
       CompletionTriggerKind,
+      CodeAction,
+      CodeActionKind,
+      LanguageStatusSeverity,
       Hover,
       Location,
       MarkdownString,

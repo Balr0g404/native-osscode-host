@@ -126,6 +126,30 @@ pub enum ProviderKind {
     Definition,
     /// `registerDocumentFormattingEditProvider`.
     Formatting,
+    /// `registerDocumentRangeFormattingEditProvider`.
+    RangeFormatting,
+    /// `registerCodeActionsProvider`.
+    CodeActions,
+}
+
+/// A command an editor runs, as `vscode.Command`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    pub command: String,
+    pub title: String,
+}
+
+/// `vscode.CodeAction`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeAction {
+    pub title: String,
+    /// A dotted `CodeActionKind` value: `quickfix`, `source.fixAll`...
+    pub kind: Option<String>,
+    /// Applied first, when set.
+    pub edit: Option<crate::WorkspaceEdit>,
+    /// Run after the edit, when set.
+    pub command: Option<Command>,
+    pub is_preferred: bool,
 }
 
 /// Formatting options the editor passes to a formatter.

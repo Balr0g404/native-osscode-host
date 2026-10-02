@@ -42,14 +42,29 @@ function send(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
 }
 
-const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send);
+const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
+const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(send, workspaceApi.api.workspace);
 
 const vscodeShim = {
   ...workspaceApi.api,
   ...languagesApi.api,
+  ...windowApi.api,
   commands: {
+    // Commands this extension registered; the editor's own are not
+    // reachable from here yet.
+    executeCommand(command, ...args) {
+      const callback = commands.get(command);
+      if (!callback) {
+        return Promise.reject(new Error(`command '${command}' not found`));
+      }
+      try {
+        return Promise.resolve(callback(...args));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    },
     registerCommand(command, callback) {
       commands.set(command, callback);
       send({ type: 'register_command', command });
@@ -58,12 +73,6 @@ const vscodeShim = {
           commands.delete(command);
         },
       };
-    },
-  },
-  window: {
-    showInformationMessage(message) {
-      send({ type: 'show_information_message', message });
-      return Promise.resolve(undefined);
     },
   },
 };
@@ -172,7 +181,7 @@ async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
-  if (workspaceApi.handle(message)) {
+  if (workspaceApi.handle(message) || windowApi.handle(message)) {
     return;
   }
   // Language feature requests: the shim answers with the response message.

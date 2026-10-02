@@ -441,6 +441,7 @@ dependencies = [
  "futures",
  "futures-timer",
  "native-osscode-api",
+ "native-osscode-compat",
  "native-osscode-core",
  "native-osscode-manifest",
  "native-osscode-platform",

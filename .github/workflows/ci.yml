@@ -24,7 +24,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Install Deno
         uses: denoland/setup-deno@v2
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       # Configuration in .prettierrc.json; node_modules is ignored.
       - name: prettier --check (runtimes and fixtures)
         run: npx --yes prettier@3.8.1 --check "runtimes/**/*.js" "fixtures/**/*.{js,mjs}"

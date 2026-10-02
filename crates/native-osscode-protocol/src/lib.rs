@@ -60,6 +60,16 @@ pub enum HostMessage {
     DocumentClosed { uri: String },
     /// Notification: the outcome of the runtime's `ApplyEdit` `edit_id`.
     EditResult { edit_id: u64, applied: bool },
+    /// Notification: the editor's settings, flattened (`"prettier.semi":
+    /// false`). Replaces the previous ones; the runtime layers them over the
+    /// defaults of the extension's `contributes.configuration`.
+    Configuration { values: serde_json::Value },
+    /// Notification: the document of the editor's active text editor, or
+    /// none.
+    ActiveEditor {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+    },
     /// Request: completions from provider `provider_id`. Answered by
     /// [`RuntimeMessage::Completions`].
     ProvideCompletion {
@@ -86,6 +96,27 @@ pub enum HostMessage {
         uri: String,
         position: WirePosition,
     },
+    /// Request: edits formatting a range of a document, from provider
+    /// `provider_id`. Answered by [`RuntimeMessage::FormattingEdits`].
+    ProvideRangeFormatting {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        range: WireRange,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
+    /// Request: code actions for a range, from provider `provider_id`.
+    /// `only` limits them to these kinds (`source.fixAll`...). Answered by
+    /// [`RuntimeMessage::CodeActions`].
+    ProvideCodeActions {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        range: WireRange,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        only: Vec<String>,
+    },
     /// Request: formatting edits for a whole document from provider
     /// `provider_id`. Answered by [`RuntimeMessage::FormattingEdits`].
     ProvideFormatting {
@@ -105,6 +136,8 @@ pub enum WireProviderKind {
     Hover,
     Definition,
     Formatting,
+    RangeFormatting,
+    CodeActions,
 }
 
 /// A `DocumentFilter` on the wire.
@@ -167,6 +200,28 @@ pub struct WireHover {
     pub contents: Vec<WireMarkup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<WireRange>,
+}
+
+/// A `CodeAction` on the wire. `edit` is a full workspace edit; `command`
+/// is run by the editor after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCodeAction {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<WireWorkspaceEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<WireCommand>,
+    #[serde(default)]
+    pub is_preferred: bool,
+}
+
+/// A `Command` reference on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCommand {
+    pub command: String,
+    pub title: String,
 }
 
 /// A `Location` on the wire.
@@ -280,6 +335,13 @@ pub enum RuntimeMessage {
     /// Notification: the extension called
     /// `vscode.window.showInformationMessage`.
     ShowInformationMessage { message: String },
+    /// Notification: the extension wrote to an output channel
+    /// (`window.createOutputChannel`).
+    AppendOutput { channel: String, text: String },
+    /// Notification: the extension called `vscode.window.showWarningMessage`.
+    ShowWarningMessage { message: String },
+    /// Notification: the extension called `vscode.window.showErrorMessage`.
+    ShowErrorMessage { message: String },
     /// Notification: the extension called `vscode.workspace.applyEdit`. The
     /// host answers with [`HostMessage::EditResult`] for the same
     /// `edit_id` — a notification, not a response, since the extension
@@ -332,7 +394,13 @@ pub enum RuntimeMessage {
         id: RequestId,
         locations: Vec<WireLocation>,
     },
-    /// Response to [`HostMessage::ProvideFormatting`].
+    /// Response to [`HostMessage::ProvideCodeActions`].
+    CodeActions {
+        id: RequestId,
+        actions: Vec<WireCodeAction>,
+    },
+    /// Response to [`HostMessage::ProvideFormatting`] and
+    /// [`HostMessage::ProvideRangeFormatting`].
     FormattingEdits {
         id: RequestId,
         edits: Vec<WireTextEdit>,
@@ -348,10 +416,14 @@ impl RuntimeMessage {
             | RuntimeMessage::Completions { id, .. }
             | RuntimeMessage::HoverResult { id, .. }
             | RuntimeMessage::Definitions { id, .. }
+            | RuntimeMessage::CodeActions { id, .. }
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
             | RuntimeMessage::ShowInformationMessage { .. }
+            | RuntimeMessage::AppendOutput { .. }
+            | RuntimeMessage::ShowWarningMessage { .. }
+            | RuntimeMessage::ShowErrorMessage { .. }
             | RuntimeMessage::ApplyEdit { .. }
             | RuntimeMessage::SetDiagnostics { .. }
             | RuntimeMessage::ClearDiagnostics { .. }

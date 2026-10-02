@@ -54,6 +54,85 @@ pub enum PlatformSupport {
     Unsupported,
 }
 
+/// The `vscode` API members the mini-hosts' shim implements
+/// (`runtimes/*/host.js` with `runtimes/shared/*.cjs`): commands and
+/// messages, `workspace` documents and events (M10), `languages` diagnostics
+/// and providers (M11), configuration, output channels and the active editor
+/// (M12). Both runtimes load the same shim, so they share the list; the
+/// compatibility analyzer checks each name against `vscode.d.ts`. A name is
+/// listed only when it does what VS Code's does, as far as an extension can
+/// tell: watchers and status bar items, which are accepted but never fire or
+/// show, are the stated exceptions (see their shims).
+pub const SHIM_APIS: &[&str] = &[
+    "commands.registerCommand",
+    "window.showInformationMessage",
+    "window.showWarningMessage",
+    "window.showErrorMessage",
+    // M10
+    "Disposable",
+    "EventEmitter",
+    "Uri",
+    "Position",
+    "Range",
+    "TextEdit",
+    "WorkspaceEdit",
+    "EndOfLine",
+    "workspace.textDocuments",
+    "workspace.workspaceFolders",
+    "workspace.name",
+    "workspace.onDidOpenTextDocument",
+    "workspace.onDidChangeTextDocument",
+    "workspace.onDidSaveTextDocument",
+    "workspace.onDidCloseTextDocument",
+    "workspace.onDidChangeWorkspaceFolders",
+    "workspace.getWorkspaceFolder",
+    "workspace.asRelativePath",
+    "workspace.openTextDocument",
+    "workspace.applyEdit",
+    // M11
+    "Diagnostic",
+    "DiagnosticSeverity",
+    "DiagnosticTag",
+    "CompletionItem",
+    "CompletionItemKind",
+    "CompletionList",
+    "CompletionTriggerKind",
+    "Hover",
+    "Location",
+    "MarkdownString",
+    "SnippetString",
+    "languages.createDiagnosticCollection",
+    "languages.getDiagnostics",
+    "languages.getLanguages",
+    "languages.registerCompletionItemProvider",
+    "languages.registerHoverProvider",
+    "languages.registerDefinitionProvider",
+    "languages.registerDocumentFormattingEditProvider",
+    // M12 (what Prettier's real VSIX uses)
+    "commands.executeCommand",
+    "window.createOutputChannel",
+    "window.createStatusBarItem",
+    "window.activeTextEditor",
+    "window.visibleTextEditors",
+    "window.onDidChangeActiveTextEditor",
+    "StatusBarAlignment",
+    "ThemeColor",
+    "ThemeIcon",
+    "FileType",
+    "workspace.getConfiguration",
+    "workspace.onDidChangeConfiguration",
+    "workspace.isTrusted",
+    "workspace.fs",
+    "workspace.createFileSystemWatcher",
+    "CodeAction",
+    "CodeActionKind",
+    "LanguageStatusSeverity",
+    "languages.match",
+    "languages.createLanguageStatusItem",
+    "languages.registerCodeActionsProvider",
+    "languages.registerDocumentRangeFormattingEditProvider",
+];
+
 /// What a runtime can do, declared statically so the compatibility analyzer
 /// and runtime selection (PLAN.md §12, M22) can reason about it without
 /// starting the runtime.

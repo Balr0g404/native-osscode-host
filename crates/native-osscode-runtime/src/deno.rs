@@ -54,7 +54,7 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // only once the flags granted are the ones enforced.
     permissions: Support::Partial,
     sandbox: Support::Unsupported,
-    vscode_apis: &["commands.registerCommand", "window.showInformationMessage"],
+    vscode_apis: crate::SHIM_APIS,
     // PLAN.md §7: a platform is only declared Tested once automated tests
     // cover it. Linux is verified locally; Windows and macOS are not yet
     // covered by any CI run of this runtime — upgrade once CI is green

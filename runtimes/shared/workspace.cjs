@@ -10,9 +10,18 @@
 // extension's view of it. Columns are UTF-16 code units, as in JavaScript
 // strings, so offsets from the host index `text` directly.
 //
+// Also here (M12): `workspace.getConfiguration` (the extension's declared
+// defaults under the editor's settings), `workspace.fs` over the local
+// filesystem, and file system watchers.
+//
 // Not supported, and said so rather than faked: opening a document the
 // editor has not opened (`openTextDocument` rejects), saving from the
-// extension (`save()` resolves `false`), and text editors (M11+).
+// extension (`save()` resolves `false`), file system watchers that fire
+// (they are created and disposed but never see a change), and updating
+// settings (`update()` rejects).
+
+const nodeFs = require('fs');
+const nodePath = require('path');
 
 const isWindows = process.platform === 'win32';
 
@@ -547,7 +556,32 @@ class TextDocument {
 
 // ----------------------------------------------------------- workspace
 
-function createWorkspace(send) {
+const FileType = Object.freeze({ Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 });
+
+// `contributes.configuration` is one object or an array of them; each has
+// `properties` keyed by the full setting name.
+function declaredDefaults(extensionDir) {
+  const defaults = {};
+  try {
+    const manifest = JSON.parse(nodeFs.readFileSync(nodePath.join(extensionDir, 'package.json'), 'utf8'));
+    const configuration = manifest.contributes && manifest.contributes.configuration;
+    for (const section of [].concat(configuration || [])) {
+      for (const [key, schema] of Object.entries(section.properties || {})) {
+        if (schema && schema.default !== undefined) {
+          defaults[key] = schema.default;
+        }
+      }
+    }
+  } catch {
+    // No readable manifest: no declared defaults.
+  }
+  return defaults;
+}
+
+function createWorkspace(send, options) {
+  const defaults = options.extensionDir ? declaredDefaults(options.extensionDir) : {};
+  let settings = {};
+  const configurationChanged = new EventEmitter();
   const documents = new Map(); // uri string -> TextDocument
   let folders = [];
   const pendingEdits = new Map();
@@ -572,7 +606,123 @@ function createWorkspace(send) {
     return best;
   };
 
+  // The value of a setting, or of a section: an object of the settings
+  // below it. The editor's settings win over the declared defaults.
+  function valueAt(path) {
+    if (path in settings) {
+      return settings[path];
+    }
+    if (path in defaults) {
+      return defaults[path];
+    }
+    const prefix = path + '.';
+    const nested = {};
+    let found = false;
+    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings)])) {
+      if (key.startsWith(prefix)) {
+        nested[key.slice(prefix.length)] = valueAt(key);
+        found = true;
+      }
+    }
+    return found ? nested : undefined;
+  }
+
+  function getConfiguration(section) {
+    const prefix = section ? section + '.' : '';
+    const full = (key) => prefix + key;
+    const configuration = {};
+    // Own properties, like VS Code's: `{ ...configuration }` copies the
+    // values (an extension does this to override a few of them).
+    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings)])) {
+      if (key.startsWith(prefix)) {
+        const [head] = key.slice(prefix.length).split('.');
+        configuration[head] = valueAt(full(head));
+      }
+    }
+    Object.assign(configuration, {
+      get: (key, defaultValue) => {
+        const value = valueAt(full(key));
+        return value === undefined ? defaultValue : value;
+      },
+      has: (key) => valueAt(full(key)) !== undefined,
+      inspect: (key) => {
+        const name = full(key);
+        return {
+          key: name,
+          defaultValue: defaults[name],
+          globalValue: name in settings ? settings[name] : undefined,
+        };
+      },
+      update: () => Promise.reject(new Error('updating settings is not supported')),
+    });
+    return configuration;
+  }
+
+  const fsPath = (uri) => {
+    if (uri.scheme !== 'file') {
+      throw new Error(`workspace.fs only supports file: URIs, not ${uri.scheme}:`);
+    }
+    return uri.fsPath;
+  };
+  const typeOf = (stats) =>
+    (stats.isSymbolicLink() ? FileType.SymbolicLink : 0) | (stats.isDirectory() ? FileType.Directory : stats.isFile() ? FileType.File : 0) || FileType.Unknown;
+  const fs = {
+    async readFile(uri) {
+      return new Uint8Array(await nodeFs.promises.readFile(fsPath(uri)));
+    },
+    async writeFile(uri, content) {
+      await nodeFs.promises.writeFile(fsPath(uri), content);
+    },
+    async stat(uri) {
+      const stats = await nodeFs.promises.stat(fsPath(uri));
+      return { type: typeOf(stats), ctime: stats.ctimeMs, mtime: stats.mtimeMs, size: stats.size };
+    },
+    async readDirectory(uri) {
+      const entries = await nodeFs.promises.readdir(fsPath(uri), { withFileTypes: true });
+      return entries.map((entry) => [entry.name, typeOf(entry)]);
+    },
+    async createDirectory(uri) {
+      await nodeFs.promises.mkdir(fsPath(uri), { recursive: true });
+    },
+    async delete(uri, delOptions) {
+      await nodeFs.promises.rm(fsPath(uri), { recursive: !!(delOptions && delOptions.recursive), force: false });
+    },
+    async rename(source, target, renameOptions) {
+      if (!(renameOptions && renameOptions.overwrite) && nodeFs.existsSync(fsPath(target))) {
+        throw new Error(`${target.toString()} already exists`);
+      }
+      await nodeFs.promises.rename(fsPath(source), fsPath(target));
+    },
+    async copy(source, target, copyOptions) {
+      await nodeFs.promises.cp(fsPath(source), fsPath(target), { recursive: true, force: !!(copyOptions && copyOptions.overwrite) });
+    },
+  };
+
   const workspace = {
+    isTrusted: true,
+    fs,
+    getConfiguration,
+    onDidChangeConfiguration: configurationChanged.event,
+    // Created and disposed, never fired: nothing reports file changes to
+    // the runtime yet.
+    createFileSystemWatcher() {
+      const created = new EventEmitter();
+      const changed = new EventEmitter();
+      const deleted = new EventEmitter();
+      return {
+        ignoreCreateEvents: false,
+        ignoreChangeEvents: false,
+        ignoreDeleteEvents: false,
+        onDidCreate: created.event,
+        onDidChange: changed.event,
+        onDidDelete: deleted.event,
+        dispose() {
+          created.dispose();
+          changed.dispose();
+          deleted.dispose();
+        },
+      };
+    },
     get textDocuments() {
       return [...documents.values()];
     },
@@ -616,6 +766,23 @@ function createWorkspace(send) {
   // What the host tells us. Returns whether it handled the message.
   function handle(message) {
     switch (message.type) {
+      case 'configuration': {
+        const before = settings;
+        settings = message.values || {};
+        const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(settings)])].filter(
+          (key) => JSON.stringify(before[key]) !== JSON.stringify(settings[key]),
+        );
+        if (changedKeys.length) {
+          // `affectsConfiguration('prettier')` is true for any 'prettier.*'
+          // key that changed, and `('prettier.semi')` for that key or any
+          // below it.
+          configurationChanged.fire({
+            affectsConfiguration: (section) =>
+              changedKeys.some((key) => key === section || key.startsWith(section + '.') || section.startsWith(key + '.')),
+          });
+        }
+        return true;
+      }
       case 'workspace_folders': {
         const before = folders;
         folders = message.folders.map((f) => ({ uri: Uri.parse(f.uri), name: f.name, index: f.index }));
@@ -689,11 +856,11 @@ function createWorkspace(send) {
 // The classes, for `languages.cjs` to build on.
 const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit };
 
-module.exports = function createWorkspaceApi(send) {
-  const { workspace, handle } = createWorkspace(send);
+module.exports = function createWorkspaceApi(send, options = {}) {
+  const { workspace, handle } = createWorkspace(send, options);
   return {
     handle,
-    api: { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, EndOfLine, workspace },
+    api: { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, EndOfLine, FileType, workspace },
   };
 };
 

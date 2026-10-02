@@ -46,7 +46,8 @@ benchmarks/                   Node vs Deno startup/RAM comparison (M4)
 runtimes/
 ├── node/host.js                Node mini-host: shims `vscode`, speaks JSON Lines
 ├── deno/host.js                Deno mini-host: same shim and wire protocol, under Deno
-├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events) both hosts load
+├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events, configuration, fs) both hosts load
+├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 └── shared/languages.cjs        `vscode.languages` shim (diagnostics, completion, hover, definition, formatting)
 
 fixtures/
@@ -68,7 +69,7 @@ fixtures/
 ├── browser-only/                A web extension (`browser`, no `main`)
 ├── localized/                   Manifest strings from package.nls*.json
 ├── manifests/                   Unmodified manifests of 5 published extensions (see its README)
-└── vsix/                        One unmodified published VSIX, Catppuccin (see its README)
+└── vsix/                        Two unmodified published VSIX: Catppuccin and Prettier (see its README)
 ```
 
 ## Running the demo
