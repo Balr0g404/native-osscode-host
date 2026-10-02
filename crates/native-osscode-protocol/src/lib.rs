@@ -8,7 +8,11 @@
 //! `ShowInformationMessage`, and since M10 the workspace and document
 //! messages: the host tells the runtime what happens in the editor, and an
 //! extension's `applyEdit` goes out as `ApplyEdit`, answered later by
-//! `EditResult` carrying the same `edit_id`).
+//! `EditResult` carrying the same `edit_id`). M11 adds `vscode.languages`:
+//! diagnostics and provider registrations go out as notifications, and the
+//! host asks a registered provider for completions, hover, definitions or
+//! formatting edits with `Provide*` requests, each answered by its own
+//! response message.
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +60,120 @@ pub enum HostMessage {
     DocumentClosed { uri: String },
     /// Notification: the outcome of the runtime's `ApplyEdit` `edit_id`.
     EditResult { edit_id: u64, applied: bool },
+    /// Request: completions from provider `provider_id`. Answered by
+    /// [`RuntimeMessage::Completions`].
+    ProvideCompletion {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        position: WirePosition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_character: Option<String>,
+    },
+    /// Request: hover from provider `provider_id`. Answered by
+    /// [`RuntimeMessage::HoverResult`].
+    ProvideHover {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        position: WirePosition,
+    },
+    /// Request: definitions from provider `provider_id`. Answered by
+    /// [`RuntimeMessage::Definitions`].
+    ProvideDefinition {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        position: WirePosition,
+    },
+    /// Request: formatting edits for a whole document from provider
+    /// `provider_id`. Answered by [`RuntimeMessage::FormattingEdits`].
+    ProvideFormatting {
+        id: RequestId,
+        provider_id: u64,
+        uri: String,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
+}
+
+/// Which language feature a provider offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireProviderKind {
+    Completion,
+    Hover,
+    Definition,
+    Formatting,
+}
+
+/// A `DocumentFilter` on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSelector {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+}
+
+/// A `Diagnostic` on the wire. `severity` and `tags` use VS Code's numbers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDiagnostic {
+    pub range: WireRange,
+    pub message: String,
+    #[serde(default)]
+    pub severity: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u8>,
+}
+
+/// Plain or Markdown text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireMarkup {
+    pub value: String,
+    #[serde(default)]
+    pub markdown: bool,
+}
+
+/// A `CompletionItem` on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCompletionItem {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<WireMarkup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_edit: Option<WireTextEdit>,
+}
+
+/// A `Hover` on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireHover {
+    pub contents: Vec<WireMarkup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<WireRange>,
+}
+
+/// A `Location` on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireLocation {
+    pub uri: String,
+    pub range: WireRange,
 }
 
 /// A workspace folder on the wire.
@@ -170,17 +288,75 @@ pub enum RuntimeMessage {
         edit_id: u64,
         edit: WireWorkspaceEdit,
     },
+    /// Notification: `DiagnosticCollection.set(uri, diagnostics)` (an
+    /// empty list clears that document).
+    SetDiagnostics {
+        collection: String,
+        uri: String,
+        diagnostics: Vec<WireDiagnostic>,
+    },
+    /// Notification: `DiagnosticCollection.delete(uri)`, or `clear()` and
+    /// `dispose()` when `uri` is absent.
+    ClearDiagnostics {
+        collection: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+    },
+    /// Notification: the extension registered a provider. `trigger_characters`
+    /// are for completion providers.
+    RegisterProvider {
+        provider_id: u64,
+        kind: WireProviderKind,
+        selector: Vec<WireSelector>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trigger_characters: Vec<String>,
+    },
+    /// Notification: the extension disposed a provider.
+    UnregisterProvider { provider_id: u64 },
+    /// Response to [`HostMessage::ProvideCompletion`].
+    Completions {
+        id: RequestId,
+        items: Vec<WireCompletionItem>,
+        #[serde(default)]
+        is_incomplete: bool,
+    },
+    /// Response to [`HostMessage::ProvideHover`]: `None` is "nothing to
+    /// show".
+    HoverResult {
+        id: RequestId,
+        #[serde(default)]
+        hover: Option<WireHover>,
+    },
+    /// Response to [`HostMessage::ProvideDefinition`].
+    Definitions {
+        id: RequestId,
+        locations: Vec<WireLocation>,
+    },
+    /// Response to [`HostMessage::ProvideFormatting`].
+    FormattingEdits {
+        id: RequestId,
+        edits: Vec<WireTextEdit>,
+    },
 }
 
 impl RuntimeMessage {
     /// The request this message answers, if it is a response.
     pub fn response_to(&self) -> Option<RequestId> {
         match self {
-            RuntimeMessage::Activated { id } | RuntimeMessage::CommandExecuted { id } => Some(*id),
+            RuntimeMessage::Activated { id }
+            | RuntimeMessage::CommandExecuted { id }
+            | RuntimeMessage::Completions { id, .. }
+            | RuntimeMessage::HoverResult { id, .. }
+            | RuntimeMessage::Definitions { id, .. }
+            | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
             | RuntimeMessage::ShowInformationMessage { .. }
-            | RuntimeMessage::ApplyEdit { .. } => None,
+            | RuntimeMessage::ApplyEdit { .. }
+            | RuntimeMessage::SetDiagnostics { .. }
+            | RuntimeMessage::ClearDiagnostics { .. }
+            | RuntimeMessage::RegisterProvider { .. }
+            | RuntimeMessage::UnregisterProvider { .. } => None,
         }
     }
 }

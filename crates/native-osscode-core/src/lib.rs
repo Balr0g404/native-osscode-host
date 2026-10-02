@@ -17,6 +17,7 @@
 //! editor pulls [`Notifications`] on its own thread.
 
 pub mod declarative;
+mod language;
 pub mod workspace;
 
 pub use declarative::{ContributionError, DeclarativeExtension};
@@ -26,8 +27,13 @@ use futures::executor::block_on;
 use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
+use native_osscode_api::workspace::language::{
+    CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
+};
 use native_osscode_api::workspace::store::WorkspaceFolder;
-use native_osscode_api::workspace::{DocumentEvent, WorkspaceEdit};
+use native_osscode_api::workspace::{
+    DocumentEvent, Position, TextDocument, TextEdit, Uri, WorkspaceEdit,
+};
 use native_osscode_api::{EditorHost, MessageSeverity};
 use native_osscode_platform::Platform;
 use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport};
@@ -128,6 +134,17 @@ pub enum Notification {
     /// [`Notification::apply`] returns the [`EditReply`] to send back
     /// ([`Notifications::dispatch_ready`] does it).
     ApplyEdit { edit_id: u64, edit: WorkspaceEdit },
+    /// `DiagnosticCollection.set` (M11).
+    SetDiagnostics {
+        collection: String,
+        uri: Uri,
+        diagnostics: Vec<Diagnostic>,
+    },
+    /// `DiagnosticCollection.delete` / `clear` / `dispose` (M11).
+    ClearDiagnostics {
+        collection: String,
+        uri: Option<Uri>,
+    },
 }
 
 /// The outcome of a [`Notification::ApplyEdit`], to hand to
@@ -164,6 +181,18 @@ impl Notification {
                     applied: outcome.applied,
                     events: outcome.events,
                 });
+            }
+            Notification::SetDiagnostics {
+                collection,
+                uri,
+                diagnostics,
+            } => editor
+                .languages()
+                .set_diagnostics(collection, uri, diagnostics),
+            Notification::ClearDiagnostics { collection, uri } => {
+                editor
+                    .languages()
+                    .clear_diagnostics(collection, uri.as_ref());
             }
         }
         None
@@ -221,9 +250,48 @@ impl Stream for Notifications {
     }
 }
 
+/// Collects the answers of several providers: one failing does not hide the
+/// others, so an error surfaces only when no provider answered.
+struct ProviderAnswers {
+    first_error: Option<HostError>,
+    answered: bool,
+}
+
+impl ProviderAnswers {
+    fn new() -> Self {
+        Self {
+            first_error: None,
+            answered: false,
+        }
+    }
+
+    fn record(
+        &mut self,
+        reply: Result<RuntimeMessage, HostError>,
+        on_answer: impl FnOnce(RuntimeMessage),
+    ) {
+        match reply {
+            Ok(reply) => {
+                self.answered = true;
+                on_answer(reply);
+            }
+            Err(error) => {
+                self.first_error.get_or_insert(error);
+            }
+        }
+    }
+
+    fn finish<T>(self, value: T) -> Result<T, HostError> {
+        match self.first_error {
+            Some(error) if !self.answered => Err(error),
+            _ => Ok(value),
+        }
+    }
+}
+
 /// Outcome the driver hands to a waiting request: `Err` carries the
 /// runtime's error message.
-type Reply = Result<(), String>;
+type Reply = Result<RuntimeMessage, String>;
 
 #[derive(Default)]
 struct Requests {
@@ -238,6 +306,7 @@ struct Shared {
     requests: Mutex<Requests>,
     next_id: AtomicU64,
     request_timeout: Mutex<Duration>,
+    providers: language::Providers,
 }
 
 impl Shared {
@@ -371,8 +440,52 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                 id: Some(id),
                 message,
             } => shared.complete(id, Err(message)),
-            RuntimeMessage::Activated { id } | RuntimeMessage::CommandExecuted { id } => {
-                shared.complete(id, Ok(()));
+            RuntimeMessage::SetDiagnostics {
+                collection,
+                uri,
+                diagnostics,
+            } => match Uri::parse(&uri) {
+                Ok(uri) => notify(Notification::SetDiagnostics {
+                    collection,
+                    uri,
+                    diagnostics: diagnostics.iter().map(language::diagnostic).collect(),
+                }),
+                Err(error) => notify(Notification::RuntimeError(format!(
+                    "diagnostics for an invalid URI {uri:?}: {error}"
+                ))),
+            },
+            RuntimeMessage::ClearDiagnostics { collection, uri } => {
+                let uri = match uri.as_deref().map(Uri::parse).transpose() {
+                    Ok(uri) => uri,
+                    Err(error) => {
+                        notify(Notification::RuntimeError(format!(
+                            "diagnostics cleared for an invalid URI: {error}"
+                        )));
+                        continue;
+                    }
+                };
+                notify(Notification::ClearDiagnostics { collection, uri });
+            }
+            RuntimeMessage::RegisterProvider {
+                provider_id,
+                kind,
+                selector,
+                trigger_characters,
+            } => shared
+                .providers
+                .register(provider_id, kind, &selector, trigger_characters),
+            RuntimeMessage::UnregisterProvider { provider_id } => {
+                shared.providers.unregister(provider_id);
+            }
+            response @ (RuntimeMessage::Activated { .. }
+            | RuntimeMessage::CommandExecuted { .. }
+            | RuntimeMessage::Completions { .. }
+            | RuntimeMessage::HoverResult { .. }
+            | RuntimeMessage::Definitions { .. }
+            | RuntimeMessage::FormattingEdits { .. }) => {
+                if let Some(id) = response.response_to() {
+                    shared.complete(id, Ok(response));
+                }
             }
         }
     }
@@ -410,6 +523,7 @@ impl ExtensionHost {
             requests: Mutex::default(),
             next_id: AtomicU64::new(1),
             request_timeout: Mutex::new(DEFAULT_REQUEST_TIMEOUT),
+            providers: language::Providers::default(),
         });
         let (sender, receiver) = mpsc::channel(NOTIFICATION_QUEUE_CAPACITY);
         let driver = shared.clone();
@@ -509,6 +623,157 @@ impl ExtensionHost {
         })
     }
 
+    /// Characters that should trigger completion in `document`, from the
+    /// completion providers registered for it.
+    pub fn completion_trigger_characters(&self, document: &TextDocument) -> Vec<String> {
+        self.shared.providers.trigger_characters(document)
+    }
+
+    /// `CompletionItemProvider`s: asks every registered provider selecting
+    /// `document` and merges their items. A provider that fails is skipped;
+    /// the call fails only when every provider did.
+    pub async fn provide_completion(
+        &self,
+        document: &TextDocument,
+        position: Position,
+        trigger_character: Option<&str>,
+    ) -> Result<CompletionList, HostError> {
+        let uri = document.uri().to_string();
+        let mut list = CompletionList::default();
+        let mut outcome = ProviderAnswers::new();
+        for provider_id in self
+            .shared
+            .providers
+            .matching(ProviderKind::Completion, document)
+        {
+            let reply = self
+                .request_message("completions", |id| HostMessage::ProvideCompletion {
+                    id,
+                    provider_id,
+                    uri: uri.clone(),
+                    position: language::wire_position(position),
+                    trigger_character: trigger_character.map(str::to_owned),
+                })
+                .await;
+            outcome.record(reply, |reply| {
+                if let RuntimeMessage::Completions {
+                    items,
+                    is_incomplete,
+                    ..
+                } = reply
+                {
+                    list.items
+                        .extend(items.iter().map(language::completion_item));
+                    list.is_incomplete |= is_incomplete;
+                }
+            });
+        }
+        outcome.finish(list)
+    }
+
+    /// `HoverProvider`s: every provider's answer, in registration order.
+    pub async fn provide_hover(
+        &self,
+        document: &TextDocument,
+        position: Position,
+    ) -> Result<Vec<Hover>, HostError> {
+        let uri = document.uri().to_string();
+        let mut hovers = Vec::new();
+        let mut outcome = ProviderAnswers::new();
+        for provider_id in self
+            .shared
+            .providers
+            .matching(ProviderKind::Hover, document)
+        {
+            let reply = self
+                .request_message("hover", |id| HostMessage::ProvideHover {
+                    id,
+                    provider_id,
+                    uri: uri.clone(),
+                    position: language::wire_position(position),
+                })
+                .await;
+            outcome.record(reply, |reply| {
+                if let RuntimeMessage::HoverResult {
+                    hover: Some(hover), ..
+                } = reply
+                {
+                    hovers.push(language::hover(&hover));
+                }
+            });
+        }
+        outcome.finish(hovers)
+    }
+
+    /// `DefinitionProvider`s: every provider's locations.
+    pub async fn provide_definition(
+        &self,
+        document: &TextDocument,
+        position: Position,
+    ) -> Result<Vec<Location>, HostError> {
+        let uri = document.uri().to_string();
+        let mut locations = Vec::new();
+        let mut outcome = ProviderAnswers::new();
+        for provider_id in self
+            .shared
+            .providers
+            .matching(ProviderKind::Definition, document)
+        {
+            let reply = self
+                .request_message("definition", |id| HostMessage::ProvideDefinition {
+                    id,
+                    provider_id,
+                    uri: uri.clone(),
+                    position: language::wire_position(position),
+                })
+                .await;
+            outcome.record(reply, |reply| {
+                if let RuntimeMessage::Definitions {
+                    locations: found, ..
+                } = reply
+                {
+                    locations.extend(found.iter().filter_map(language::location));
+                }
+            });
+        }
+        outcome.finish(locations)
+    }
+
+    /// `DocumentFormattingEditProvider`: the first provider registered for
+    /// `document` formats it, as in VS Code (formatters do not combine).
+    /// `None` when none is registered; the edits are against `document`'s
+    /// current text.
+    pub async fn provide_formatting(
+        &self,
+        document: &TextDocument,
+        options: FormattingOptions,
+    ) -> Result<Option<Vec<TextEdit>>, HostError> {
+        let uri = document.uri().to_string();
+        let Some(&provider_id) = self
+            .shared
+            .providers
+            .matching(ProviderKind::Formatting, document)
+            .first()
+        else {
+            return Ok(None);
+        };
+        let reply = self
+            .request_message("formatting", |id| HostMessage::ProvideFormatting {
+                id,
+                provider_id,
+                uri,
+                tab_size: options.tab_size,
+                insert_spaces: options.insert_spaces,
+            })
+            .await?;
+        match reply {
+            RuntimeMessage::FormattingEdits { edits, .. } => {
+                Ok(Some(edits.iter().map(language::text_edit).collect()))
+            }
+            _ => Ok(Some(Vec::new())),
+        }
+    }
+
     /// Sends the request built by `make` and waits for its response, the
     /// request timeout, or the runtime exiting — whichever comes first.
     /// Nothing is sent until the future is first polled.
@@ -517,6 +782,15 @@ impl ExtensionHost {
         waiting_for: &'static str,
         make: impl FnOnce(RequestId) -> HostMessage,
     ) -> Result<(), HostError> {
+        self.request_message(waiting_for, make).await.map(|_| ())
+    }
+
+    /// Like [`ExtensionHost::request`], keeping the response message.
+    async fn request_message(
+        &self,
+        waiting_for: &'static str,
+        make: impl FnOnce(RequestId) -> HostMessage,
+    ) -> Result<RuntimeMessage, HostError> {
         let id = RequestId(self.shared.next_id.fetch_add(1, Ordering::Relaxed));
         let (reply, response) = oneshot::channel();
         {
@@ -557,7 +831,7 @@ impl ExtensionHost {
         };
         guard.disarm();
         match reply {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(response)) => Ok(response),
             Ok(Err(message)) => Err(HostError::Runtime(message)),
             Err(oneshot::Canceled) => Err(HostError::RuntimeExited { waiting_for }),
         }

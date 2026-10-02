@@ -44,8 +44,11 @@ function send(message) {
 
 const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send);
 
+const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
+
 const vscodeShim = {
   ...workspaceApi.api,
+  ...languagesApi.api,
   commands: {
     registerCommand(command, callback) {
       commands.set(command, callback);
@@ -163,13 +166,19 @@ function respond(id, message) {
   send({ ...message, id });
 }
 
-const REQUEST_TYPES = new Set(['activate', 'execute_command']);
+const REQUEST_TYPES = new Set(['activate', 'execute_command', ...languagesApi.requestTypes]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
   if (workspaceApi.handle(message)) {
+    return;
+  }
+  // Language feature requests: the shim answers with the response message.
+  const pending = languagesApi.handle(message);
+  if (pending) {
+    respond(message.id, await pending);
     return;
   }
   switch (message.type) {

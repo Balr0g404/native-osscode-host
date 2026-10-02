@@ -1,0 +1,106 @@
+'use strict';
+
+const vscode = require('vscode');
+
+function activate(context) {
+  const { languages, commands, workspace } = vscode;
+  const diagnostics = languages.createDiagnosticCollection('todo');
+  context.subscriptions.push(diagnostics);
+
+  const hover = languages.registerHoverProvider(
+    { pattern: '**/*.txt' },
+    {
+      provideHover(document, position) {
+        const range = document.getWordRangeAtPosition
+          ? document.getWordRangeAtPosition(position)
+          : new vscode.Range(position, position.translate(0, 1));
+        const md = new vscode.MarkdownString().appendCodeblock('word', 'text');
+        return new vscode.Hover([md, 'plain **markdown**'], range);
+      },
+    },
+  );
+
+  context.subscriptions.push(
+    hover,
+
+    languages.registerCompletionItemProvider(
+      'plaintext',
+      {
+        provideCompletionItems(document, position, token, context) {
+          const item = new vscode.CompletionItem('alpha', vscode.CompletionItemKind.Keyword);
+          item.detail = `kind ${context.triggerKind}:${context.triggerCharacter || ''}`;
+          item.documentation = new vscode.MarkdownString('*first*');
+          item.insertText = new vscode.SnippetString('alpha($1)');
+          item.range = new vscode.Range(position.translate(0, -1), position);
+          return [item, { label: { label: 'beta', detail: ' (label detail)' }, sortText: 'b' }];
+        },
+      },
+      '.',
+      ':',
+    ),
+
+    // A second provider for the same documents: results are merged.
+    languages.registerCompletionItemProvider('*', {
+      provideCompletionItems() {
+        return new vscode.CompletionList([new vscode.CompletionItem('gamma')], true);
+      },
+    }),
+
+    // A provider that always throws: skipped, the others still answer.
+    languages.registerCompletionItemProvider('plaintext', {
+      provideCompletionItems() {
+        throw new Error('broken provider');
+      },
+    }),
+
+    languages.registerDefinitionProvider('plaintext', {
+      provideDefinition(document) {
+        return [
+          new vscode.Location(document.uri, new vscode.Position(0, 0)),
+          {
+            targetUri: vscode.Uri.file('/elsewhere/other.txt'),
+            targetRange: new vscode.Range(2, 0, 3, 0),
+            targetSelectionRange: new vscode.Range(2, 1, 2, 4),
+          },
+        ];
+      },
+    }),
+
+    languages.registerDocumentFormattingEditProvider('plaintext', {
+      provideDocumentFormattingEdits(document, options) {
+        const whole = new vscode.Range(0, 0, document.lineCount, 0);
+        const indent = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
+        return [vscode.TextEdit.replace(whole, indent + document.getText().toUpperCase())];
+      },
+    }),
+
+    commands.registerCommand('languageFeatures.lint', () => {
+      for (const document of workspace.textDocuments) {
+        const found = [];
+        document.getText().split(/\r\n|\r|\n/).forEach((line, index) => {
+          for (let at = line.indexOf('TODO'); at !== -1; at = line.indexOf('TODO', at + 4)) {
+            const diagnostic = new vscode.Diagnostic(
+              new vscode.Range(index, at, index, at + 4),
+              'TODO left in the text',
+              vscode.DiagnosticSeverity.Warning,
+            );
+            diagnostic.source = 'todo-lint';
+            diagnostic.code = 42;
+            diagnostic.tags = [vscode.DiagnosticTag.Unnecessary];
+            found.push(diagnostic);
+          }
+        });
+        diagnostics.set(document.uri, found);
+      }
+    }),
+    commands.registerCommand('languageFeatures.deleteFirst', () => {
+      diagnostics.delete(workspace.textDocuments[0].uri);
+    }),
+    commands.registerCommand('languageFeatures.clear', () => diagnostics.clear()),
+    commands.registerCommand('languageFeatures.disposeHover', () => hover.dispose()),
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

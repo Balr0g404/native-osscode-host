@@ -1,0 +1,14 @@
+{
+  "name": "language-features",
+  "displayName": "Language features",
+  "description": "M11 fixture: diagnostics, completion, hover, definition and formatting providers.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:languageFeatures.lint"
+  ]
+}

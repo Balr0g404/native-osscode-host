@@ -11,11 +11,16 @@ use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
+use native_osscode_api::workspace::language::{
+    CompletionList, Diagnostic, FormattingOptions, Hover, Location,
+};
 use native_osscode_api::workspace::store::ContentChange;
-use native_osscode_api::workspace::{DocumentEvent, DocumentStore, StoreError, Uri, WorkspaceEdit};
+use native_osscode_api::workspace::{
+    DocumentEvent, DocumentStore, Position, StoreError, TextDocument, TextEdit, Uri, WorkspaceEdit,
+};
 use native_osscode_api::{
-    CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost, MessageSeverity,
-    WindowHost, WorkspaceHost,
+    CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost, LanguageHost,
+    MessageSeverity, WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_platform::NativePlatform;
@@ -69,6 +74,8 @@ pub struct TestEditor {
     /// Changes the editor made itself (applying an extension's edit) that
     /// the extension has not been told about yet.
     unreported: RefCell<Vec<DocumentEvent>>,
+    /// What each diagnostic collection reports per document.
+    diagnostics: RefCell<Vec<(String, Uri, Vec<Diagnostic>)>>,
 }
 
 impl TestEditor {
@@ -81,6 +88,18 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// Diagnostics reported so far as `(collection, document, diagnostics)`,
+    /// in the order each pair first appeared; documents a collection left
+    /// empty are not listed.
+    pub fn diagnostics(&self) -> Vec<(String, Uri, Vec<Diagnostic>)> {
+        self.diagnostics.borrow().clone()
+    }
+
+    /// A copy of an open document.
+    pub fn document(&self, uri: &Uri) -> Option<TextDocument> {
+        self.documents.borrow().get(uri).cloned()
     }
 
     /// Text of an open document.
@@ -207,7 +226,27 @@ impl WorkspaceHost for TestEditor {
     }
 }
 
+impl LanguageHost for TestEditor {
+    fn set_diagnostics(&self, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]) {
+        let mut all = self.diagnostics.borrow_mut();
+        all.retain(|(c, u, _)| !(c == collection && u == uri));
+        if !diagnostics.is_empty() {
+            all.push((collection.to_owned(), uri.clone(), diagnostics.to_vec()));
+        }
+    }
+
+    fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {
+        self.diagnostics
+            .borrow_mut()
+            .retain(|(c, u, _)| !(c == collection && uri.is_none_or(|uri| uri == u)));
+    }
+}
+
 impl EditorHost for TestEditor {
+    fn languages(&self) -> &dyn LanguageHost {
+        self
+    }
+
     fn workspace(&self) -> &dyn WorkspaceHost {
         self
     }
@@ -329,6 +368,59 @@ impl TestHost {
         self.host
             .set_workspace_folders(store.folders())
             .map_err(|error| error.to_string())
+    }
+
+    fn document(&self, uri: &Uri) -> Result<TextDocument, HostError> {
+        self.editor
+            .documents
+            .borrow()
+            .get(uri)
+            .cloned()
+            .ok_or_else(|| HostError::Runtime(format!("document is not open: {uri}")))
+    }
+
+    /// Completions for the open document `uri`.
+    pub fn provide_completion(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+        trigger_character: Option<&str>,
+    ) -> Result<CompletionList, HostError> {
+        let document = self.document(uri)?;
+        let request = self
+            .host
+            .provide_completion(&document, position, trigger_character);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    pub fn provide_hover(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+    ) -> Result<Vec<Hover>, HostError> {
+        let document = self.document(uri)?;
+        let request = self.host.provide_hover(&document, position);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    pub fn provide_definition(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+    ) -> Result<Vec<Location>, HostError> {
+        let document = self.document(uri)?;
+        let request = self.host.provide_definition(&document, position);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    pub fn provide_formatting(
+        &mut self,
+        uri: &Uri,
+        options: FormattingOptions,
+    ) -> Result<Option<Vec<TextEdit>>, HostError> {
+        let document = self.document(uri)?;
+        let request = self.host.provide_formatting(&document, options);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 
     fn forward(&self, event: Result<DocumentEvent, StoreError>) -> Result<(), String> {

@@ -29,10 +29,12 @@ pub mod grammar;
 mod js;
 pub mod language;
 pub mod registry;
+pub mod selector;
 pub mod snippets;
 
 pub use grammar::{Grammar, TokenType};
 pub use language::{LanguageConfiguration, LanguageContribution};
 pub use native_osscode_theme::ThemeError as LoadError;
 pub use registry::LanguageRegistry;
+pub use selector::{selector_matches, DocumentFilter};
 pub use snippets::{Snippet, SnippetFile};

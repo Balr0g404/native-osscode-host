@@ -13,10 +13,12 @@
 //! come from the editor-agnostic `native-osscode-theme` and
 //! `native-osscode-languages` crates, and [`EditorHost::workspace`] for
 //! what extensions ask of the workspace (M10; its data types come from
-//! `native-osscode-workspace`). What the editor tells extensions — documents
+//! `native-osscode-workspace`) and [`EditorHost::languages`] for the
+//! diagnostics extensions report (M11). What the editor tells extensions — documents
 //! opened, changed, saved, closed — goes the other way, through
-//! `ExtensionHost`. `documents()` and `languages()` arrive with M11
-//! (Languages/Diagnostics).
+//! `ExtensionHost`. Asking extensions for completions, hover,
+//! definitions and formatting is the other direction too:
+//! `ExtensionHost::provide_*`. `documents()` is still to come.
 
 pub use native_osscode_languages as languages;
 pub use native_osscode_theme as theme;
@@ -27,7 +29,8 @@ use native_osscode_theme::color_theme::ColorTheme;
 use native_osscode_theme::editor_theme::EditorTheme;
 use native_osscode_theme::file_icon_theme::FileIconTheme;
 use native_osscode_theme::product_icon_theme::ProductIconTheme;
-use native_osscode_workspace::{DocumentEvent, WorkspaceEdit};
+use native_osscode_workspace::language::Diagnostic;
+use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use std::path::Path;
 
 /// `vscode.commands`.
@@ -88,6 +91,28 @@ impl WorkspaceHost for NoWorkspace {
     fn apply_edit(&self, _: &WorkspaceEdit) -> EditOutcome {
         EditOutcome::refused()
     }
+}
+
+/// `vscode.languages`, as far as extensions push to the editor. (The
+/// providers — completion, hover, definition, formatting — are the other
+/// way around: the editor asks `ExtensionHost`.)
+pub trait LanguageHost {
+    /// `DiagnosticCollection.set(uri, diagnostics)`: from now on, what
+    /// `collection` reports for `uri` is exactly `diagnostics` (possibly
+    /// none). The editor merges collections; each replaces only its own.
+    fn set_diagnostics(&self, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]);
+    /// `delete(uri)` when `uri` is given; otherwise `clear()` or
+    /// `dispose()`: `collection` reports nothing at all.
+    fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>);
+}
+
+/// A [`LanguageHost`] that ignores every diagnostic.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoLanguages;
+
+impl LanguageHost for NoLanguages {
+    fn set_diagnostics(&self, _: &str, _: &Uri, _: &[Diagnostic]) {}
+    fn clear_diagnostics(&self, _: &str, _: Option<&Uri>) {}
 }
 
 /// The extension a declarative contribution comes from.
@@ -156,6 +181,10 @@ pub trait EditorHost {
     /// What extensions ask of the workspace; refused unless overridden.
     fn workspace(&self) -> &dyn WorkspaceHost {
         &NoWorkspace
+    }
+    /// Where diagnostics go; ignored unless overridden.
+    fn languages(&self) -> &dyn LanguageHost {
+        &NoLanguages
     }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {

@@ -9,12 +9,13 @@
 
 pub mod document;
 pub mod edit;
+pub mod language;
 pub mod position;
 pub mod store;
 pub mod uri;
 
 pub use document::{EndOfLine, TextDocument};
-pub use edit::{EditError, FileOperation, TextEdit, WorkspaceEdit};
+pub use edit::{apply_edits, EditError, FileOperation, TextEdit, WorkspaceEdit};
 pub use position::{Position, Range};
 pub use store::{DocumentEvent, DocumentStore, PathPolicy, StoreError};
 pub use uri::{Uri, UriError};

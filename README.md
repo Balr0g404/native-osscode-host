@@ -28,7 +28,7 @@ JS runtime, and reaches the editor through `EditorHost`.
 
 ```text
 crates/
-├── native-osscode-api        EditorHost API an IDE implements (commands, window, workspace, declarative contributions)
+├── native-osscode-api        EditorHost API an IDE implements (commands, window, workspace, languages, declarative contributions)
 ├── native-osscode-compat     Compatibility analyzer: static JS analysis (Oxc), report, `compat` CLI
 ├── native-osscode-core       ExtensionHost (async requests + Notifications) and DeclarativeExtension loader
 ├── native-osscode-languages  Language declarations and configurations, detection, grammars, snippets
@@ -39,14 +39,15 @@ crates/
 ├── native-osscode-theme      Color, file icon and product icon themes → editor-agnostic data, `theme-preview` CLI
 ├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
 ├── native-osscode-vsix       VSIX: validate, safely extract, install, classify
-└── native-osscode-workspace  Uri, Position, Range, TextDocument, WorkspaceEdit, DocumentStore + document events (M10)
+└── native-osscode-workspace  Uri, Position, Range, TextDocument, WorkspaceEdit, DocumentStore, diagnostics and provider data (M10–M11)
 
 benchmarks/                   Node vs Deno startup/RAM comparison (M4)
 
 runtimes/
 ├── node/host.js                Node mini-host: shims `vscode`, speaks JSON Lines
 ├── deno/host.js                Deno mini-host: same shim and wire protocol, under Deno
-└── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events) both hosts load
+├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events) both hosts load
+└── shared/languages.cjs        `vscode.languages` shim (diagnostics, completion, hover, definition, formatting)
 
 fixtures/
 ├── hello-world/                 A real (if minimal) VS Code extension
@@ -60,6 +61,7 @@ fixtures/
 ├── declarative-theme/           A color theme with no code at all
 ├── declarative-language/        A language, grammars and snippets, with VS Code's edge cases
 ├── workspace-docs/              Reports vscode.workspace documents, events and applyEdit (M10)
+├── language-features/           Diagnostics and completion/hover/definition/formatting providers (M11)
 ├── language-ini/                VS Code's Ini language extension (see its README)
 ├── file-icon-theme/             VS Code's Seti file icon theme (see its README)
 ├── product-icon-theme/          The Fluent Icons product icon theme (see its README)

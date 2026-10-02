@@ -686,6 +686,9 @@ function createWorkspace(send) {
   return { workspace, handle };
 }
 
+// The classes, for `languages.cjs` to build on.
+const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit };
+
 module.exports = function createWorkspaceApi(send) {
   const { workspace, handle } = createWorkspace(send);
   return {
@@ -693,3 +696,5 @@ module.exports = function createWorkspaceApi(send) {
     api: { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, EndOfLine, workspace },
   };
 };
+
+module.exports.classes = classes;
