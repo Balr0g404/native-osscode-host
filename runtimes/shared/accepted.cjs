@@ -29,14 +29,13 @@ const PROVIDERS = [
 
 const EVENTS = {
   workspace: [
-    'onWillSaveTextDocument', 'onDidCreateFiles', 'onDidDeleteFiles', 'onDidRenameFiles',
-    'onWillCreateFiles', 'onWillDeleteFiles', 'onWillRenameFiles', 'onDidOpenNotebookDocument',
+    'onDidOpenNotebookDocument',
     'onDidCloseNotebookDocument', 'onDidChangeNotebookDocument', 'onDidSaveNotebookDocument',
     'onDidGrantWorkspaceTrust',
   ],
   languages: ['onDidChangeDiagnostics'],
   window: [
-    'onDidChangeVisibleTextEditors', 'onDidChangeTextEditorSelection',
+    'onDidChangeTextEditorSelection',
     'onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState', 'onDidOpenTerminal',
     'onDidCloseTerminal',
   ],
@@ -104,12 +103,6 @@ module.exports = function addAccepted(api) {
   define('workspace', 'registerTextDocumentContentProvider', () => new Disposable(() => {}));
   define('workspace', 'registerFileSystemProvider', () => new Disposable(() => {}));
   define('workspace', 'notebookDocuments', []);
-  define('window', 'tabGroups', {
-    all: [],
-    activeTabGroup: { tabs: [], isActive: true, viewColumn: 1 },
-    onDidChangeTabs: new EventEmitter().event,
-    onDidChangeTabGroups: new EventEmitter().event,
-  });
   api.tasks = api.tasks || {};
   define('tasks', 'registerTaskProvider', () => new Disposable(() => {}));
 

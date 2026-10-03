@@ -20,8 +20,9 @@ use native_osscode_api::workspace::{
     WorkspaceEdit,
 };
 use native_osscode_api::{
-    CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost, LanguageHost,
-    MessageSeverity, WindowHost, WorkspaceHost,
+    Answer, Ask, CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost,
+    FileChange, FileOperationKind, LanguageHost, MessageSeverity, PromptHost, SaveReason,
+    TabGroup, WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
@@ -79,9 +80,39 @@ pub struct TestEditor {
     outputs: RefCell<Vec<(String, String)>>,
     /// What each diagnostic collection reports per document.
     diagnostics: RefCell<Vec<(String, Uri, Vec<Diagnostic>)>>,
+    /// Questions extensions asked, in order.
+    asks: RefCell<Vec<Ask>>,
+    /// The answers to give to the next questions, in order; a question
+    /// beyond them is dismissed.
+    answers: RefCell<std::collections::VecDeque<Answer>>,
+    /// Questions the editor leaves open, to be answered by hand.
+    defer_asks: std::cell::Cell<bool>,
+    /// `(ask_id, question)` of the deferred questions.
+    deferred: RefCell<Vec<(u64, Ask)>>,
 }
 
 impl TestEditor {
+    /// Questions extensions asked (quick picks, dialogs, links), in order.
+    pub fn asks(&self) -> Vec<Ask> {
+        self.asks.borrow().clone()
+    }
+
+    /// Answers the next question with `answer`; later ones queue behind it.
+    pub fn queue_answer(&self, answer: Answer) {
+        self.answers.borrow_mut().push_back(answer);
+    }
+
+    /// Leaves later questions open instead of answering them: see
+    /// [`TestEditor::deferred_asks`] and [`TestHost::answer`].
+    pub fn set_defer_asks(&self, defer: bool) {
+        self.defer_asks.set(defer);
+    }
+
+    /// The open questions, as `(ask_id, question)`.
+    pub fn deferred_asks(&self) -> Vec<(u64, Ask)> {
+        self.deferred.borrow().clone()
+    }
+
     /// Workspace edits extensions asked for, accepted or not, in order.
     pub fn edits(&self) -> Vec<WorkspaceEdit> {
         self.edits.borrow().clone()
@@ -256,7 +287,27 @@ impl LanguageHost for TestEditor {
     }
 }
 
+impl PromptHost for TestEditor {
+    fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer> {
+        self.asks.borrow_mut().push(ask.clone());
+        if self.defer_asks.get() {
+            self.deferred.borrow_mut().push((ask_id, ask.clone()));
+            return None;
+        }
+        Some(
+            self.answers
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| ask.dismissed()),
+        )
+    }
+}
+
 impl EditorHost for TestEditor {
+    fn prompts(&self) -> &dyn PromptHost {
+        self
+    }
+
     fn languages(&self) -> &dyn LanguageHost {
         self
     }
@@ -446,6 +497,59 @@ impl TestHost {
         self.host
             .set_active_document(uri)
             .map_err(|error| error.to_string())
+    }
+
+    /// The visible text editors show these documents.
+    pub fn set_visible_documents(&mut self, uris: &[Uri]) -> Result<(), String> {
+        self.host
+            .set_visible_documents(uris)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The editor's tab groups.
+    pub fn set_tab_groups(&mut self, groups: &[TabGroup]) -> Result<(), String> {
+        self.host
+            .set_tab_groups(groups)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Files were created, deleted or renamed.
+    pub fn notify_files_changed(
+        &mut self,
+        operation: FileOperationKind,
+        files: &[FileChange],
+    ) -> Result<(), String> {
+        self.host
+            .notify_files_changed(operation, files)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Files are about to be created, deleted or renamed: the edit the
+    /// extension's listeners asked for.
+    pub fn will_change_files(
+        &mut self,
+        operation: FileOperationKind,
+        files: &[FileChange],
+    ) -> Result<Option<WorkspaceEdit>, HostError> {
+        let request = self.host.will_change_files(operation, files);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    /// The open document `uri` is about to be saved: the edits the
+    /// extension's listeners asked for.
+    pub fn will_save(&mut self, uri: &Uri, reason: SaveReason) -> Result<Vec<TextEdit>, HostError> {
+        let document = self.document(uri)?;
+        let request = self.host.will_save(&document, reason);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    /// Answers a question the editor left open, then serves the runtime.
+    pub fn answer(&mut self, ask_id: u64, answer: Answer) {
+        self.editor
+            .deferred
+            .borrow_mut()
+            .retain(|(id, _)| *id != ask_id);
+        self.host.answer(ask_id, answer);
     }
 
     /// Sets the workspace folders, and tells the extension.

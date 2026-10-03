@@ -9,7 +9,98 @@
 // text, command and colors — but not shown yet: there is no wire message
 // for them. `TextEditor` is minimal: its document and `edit()`.
 
-const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit } = require('./workspace.cjs').classes;
+const createAsker = require('./ask.cjs');
+const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit, Uri } = require('./workspace.cjs').classes;
+
+const QuickPickItemKind = Object.freeze({ Separator: -1, Default: 0, [-1]: 'Separator', 0: 'Default' });
+
+class TabInputText {
+  constructor(uri) {
+    this.uri = uri;
+  }
+}
+
+// `showQuickPick` takes strings and objects; what is shown is the label.
+function quickPickItemToWire(item) {
+  if (typeof item === 'string') {
+    return { label: item };
+  }
+  const wire = { label: String(item.label), picked: !!item.picked, separator: item.kind === QuickPickItemKind.Separator };
+  if (item.description !== undefined) wire.description = String(item.description);
+  if (item.detail !== undefined) wire.detail = String(item.detail);
+  return wire;
+}
+
+function filtersToWire(filters) {
+  return Object.entries(filters || {}).map(([name, extensions]) => ({ name, extensions: [...extensions] }));
+}
+
+// A QuickPick object (`createQuickPick`): its state is plain properties; the
+// editor shows it on `show()` and answers once, so it accepts or hides.
+class QuickPick {
+  constructor(asker) {
+    this._asker = asker;
+    this._events = {};
+    for (const name of ['DidChangeValue', 'DidAccept', 'DidHide', 'DidChangeSelection', 'DidChangeActive', 'DidTriggerButton', 'DidTriggerItemButton']) {
+      this._events[name] = new EventEmitter();
+      this['on' + name] = this._events[name].event;
+    }
+    Object.assign(this, {
+      title: undefined, step: undefined, totalSteps: undefined, value: '', placeholder: undefined,
+      buttons: [], items: [], canSelectMany: false, matchOnDescription: false, matchOnDetail: false,
+      keepScrollPosition: false, activeItems: [], selectedItems: [], enabled: true, busy: false,
+      ignoreFocusOut: false, sortByLabel: true,
+    });
+    this._shown = false;
+    this._session = 0;
+  }
+
+  show() {
+    if (this._shown) {
+      return;
+    }
+    this._shown = true;
+    // An answer belongs to the `show()` that asked: after hide() and
+    // another show() the first one's answer is stale.
+    const session = ++this._session;
+    const items = [...this.items];
+    this._asker
+      .ask({
+        kind: 'quick_pick',
+        items: items.map(quickPickItemToWire),
+        can_pick_many: this.canSelectMany,
+        title: this.title,
+        placeholder: this.placeholder,
+      })
+      .then((answer) => {
+        if (!this._shown || session !== this._session) {
+          return;
+        }
+        const chosen = ((answer && answer.indices) || []).map((index) => items[index]).filter((item) => item !== undefined);
+        if (chosen.length) {
+          this.selectedItems = chosen;
+          this.activeItems = chosen;
+          this._events.DidChangeSelection.fire(chosen);
+          this._events.DidAccept.fire(undefined);
+        }
+        this.hide();
+      });
+  }
+
+  hide() {
+    if (this._shown) {
+      this._shown = false;
+      this._events.DidHide.fire(undefined);
+    }
+  }
+
+  dispose() {
+    this.hide();
+    for (const emitter of Object.values(this._events)) {
+      emitter.dispose();
+    }
+  }
+}
 
 const StatusBarAlignment = Object.freeze({ Left: 1, Right: 2 });
 
@@ -50,11 +141,23 @@ class TextEditorEdit {
 }
 
 module.exports = function createWindowApi(send, workspace) {
+  const asker = createAsker(send);
   let activeTextEditor;
+  let visibleUris = null; // null: the editor never said; only the active one is visible
+  let tabGroupList = [];
   const activeEditorChanged = new EventEmitter();
+  const visibleEditorsChanged = new EventEmitter();
+  const tabsChanged = new EventEmitter();
+  const tabGroupsChanged = new EventEmitter();
+  const editors = new Map(); // by document uri: one TextEditor per document
 
   function editorFor(document) {
-    return {
+    const key = document.uri.toString();
+    const known = editors.get(key);
+    if (known && known.document === document) {
+      return known;
+    }
+    const editor = {
       document,
       selection: new Range(0, 0, 0, 0),
       selections: [new Range(0, 0, 0, 0)],
@@ -66,7 +169,44 @@ module.exports = function createWindowApi(send, workspace) {
         return workspace.applyEdit(edit);
       },
     };
+    editors.set(key, editor);
+    return editor;
   }
+
+  function documentOf(target) {
+    const uri = typeof target === 'string' ? Uri.file(target) : target.uri || target;
+    return workspace.textDocuments.find((document) => document.uri.toString() === uri.toString());
+  }
+
+  function visibleEditors() {
+    if (visibleUris === null) {
+      return activeTextEditor ? [activeTextEditor] : [];
+    }
+    return visibleUris.map((uri) => workspace.textDocuments.find((d) => d.uri.toString() === uri)).filter(Boolean).map(editorFor);
+  }
+
+  // A closed document leaves no editor behind (nor an active one).
+  workspace.onDidCloseTextDocument((document) => {
+    editors.delete(document.uri.toString());
+    if (activeTextEditor && activeTextEditor.document === document) {
+      activeTextEditor = undefined;
+      activeEditorChanged.fire(undefined);
+    }
+  });
+
+  const tabKey = (tab) => (tab.input ? tab.input.uri.toString() : 'label:' + tab.label);
+  const tabState = (tab) => `${tab.isActive}|${tab.isDirty}|${tab.isPinned}|${tab.isPreview}|${tab.label}`;
+
+  const tabGroups = {
+    get all() {
+      return tabGroupList;
+    },
+    get activeTabGroup() {
+      return tabGroupList.find((group) => group.isActive) || tabGroupList[0] || { tabs: [], isActive: true, viewColumn: 1, activeTab: undefined };
+    },
+    onDidChangeTabs: tabsChanged.event,
+    onDidChangeTabGroups: tabGroupsChanged.event,
+  };
 
   const message = (type) => (text) => {
     send({ type, message: text });
@@ -138,23 +278,166 @@ module.exports = function createWindowApi(send, workspace) {
       return activeTextEditor;
     },
     get visibleTextEditors() {
-      return activeTextEditor ? [activeTextEditor] : [];
+      return visibleEditors();
     },
     onDidChangeActiveTextEditor: activeEditorChanged.event,
+    onDidChangeVisibleTextEditors: visibleEditorsChanged.event,
+    tabGroups,
+
+    // Items are strings or objects, or a promise of them. Resolves with the
+    // chosen item (the very object given), with an array of them when
+    // `canPickMany`, and with `undefined` when nothing was chosen.
+    async showQuickPick(itemsOrPromise, options = {}) {
+      const items = [...(await itemsOrPromise)];
+      const answer = await asker.ask({
+        kind: 'quick_pick',
+        items: items.map(quickPickItemToWire),
+        can_pick_many: !!options.canPickMany,
+        title: options.title,
+        placeholder: options.placeHolder,
+      });
+      const chosen = ((answer && answer.indices) || []).map((index) => items[index]).filter((item) => item !== undefined);
+      if (chosen.length === 0) {
+        return undefined;
+      }
+      return options.canPickMany ? chosen : chosen[0];
+    },
+
+    createQuickPick: () => new QuickPick(asker),
+
+    async showOpenDialog(options = {}) {
+      const answer = await asker.ask({
+        kind: 'open_dialog',
+        can_select_files: options.canSelectFiles !== false,
+        can_select_folders: !!options.canSelectFolders,
+        can_select_many: !!options.canSelectMany,
+        default_uri: options.defaultUri && options.defaultUri.toString(),
+        title: options.title,
+        open_label: options.openLabel,
+        filters: filtersToWire(options.filters),
+      });
+      const uris = ((answer && answer.uris) || []).map((uri) => Uri.parse(uri));
+      return uris.length ? uris : undefined;
+    },
+
+    async showSaveDialog(options = {}) {
+      const answer = await asker.ask({
+        kind: 'save_dialog',
+        default_uri: options.defaultUri && options.defaultUri.toString(),
+        title: options.title,
+        save_label: options.saveLabel,
+        filters: filtersToWire(options.filters),
+      });
+      return answer && answer.uris && answer.uris.length ? Uri.parse(answer.uris[0]) : undefined;
+    },
+
+    // Only documents the editor has opened can be shown (as for
+    // `openTextDocument`). The second argument is a column or an options
+    // object; only `selection`, `preserveFocus` and `preview` are passed on.
+    async showTextDocument(target, columnOrOptions, preserveFocus) {
+      const document = documentOf(target);
+      if (!document) {
+        throw new Error(`cannot show ${(target.uri || target).toString()}: only documents the editor has opened are available`);
+      }
+      const options = columnOrOptions && typeof columnOrOptions === 'object' ? columnOrOptions : {};
+      const answer = await asker.ask({
+        kind: 'show_document',
+        uri: document.uri.toString(),
+        selection: options.selection && {
+          start: { line: options.selection.start.line, character: options.selection.start.character },
+          end: { line: options.selection.end.line, character: options.selection.end.character },
+        },
+        preserve_focus: !!(options.preserveFocus !== undefined ? options.preserveFocus : preserveFocus),
+        preview: options.preview !== false,
+      });
+      if (!answer || !answer.done) {
+        throw new Error(`the editor could not show ${document.uri.toString()}`);
+      }
+      return editorFor(document);
+    },
   };
 
-  // What the host tells us: which document the active editor shows.
-  function handle(message) {
-    if (message.type !== 'active_editor') {
-      return false;
-    }
-    const document = message.uri && workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
-    activeTextEditor = document ? editorFor(document) : undefined;
-    activeEditorChanged.fire(activeTextEditor);
-    return true;
+  function tabGroupFrom(wire, index) {
+    const group = { isActive: !!wire.active, viewColumn: index + 1, tabs: [], activeTab: undefined };
+    group.tabs = wire.tabs.map((tab) => ({
+      label: tab.label,
+      group,
+      input: tab.uri ? new TabInputText(Uri.parse(tab.uri)) : undefined,
+      isActive: !!tab.active,
+      isDirty: !!tab.dirty,
+      isPinned: !!tab.pinned,
+      isPreview: !!tab.preview,
+    }));
+    group.activeTab = group.tabs.find((tab) => tab.isActive);
+    return group;
   }
 
-  return { handle, api: { window, StatusBarAlignment, ThemeColor, ThemeIcon } };
+  // A tab's identity for diffing: its group, what it shows, and which of
+  // the identical ones it is (the same file twice in a group).
+  function identify(groups) {
+    const result = new Map();
+    groups.forEach((group, index) => {
+      const seen = new Map();
+      for (const tab of group.tabs) {
+        const base = `${index}|${tabKey(tab)}`;
+        const n = seen.get(base) || 0;
+        seen.set(base, n + 1);
+        result.set(`${base}|${n}`, tab);
+      }
+    });
+    return result;
+  }
+
+  function changeTabs(wireGroups) {
+    const before = tabGroupList;
+    tabGroupList = wireGroups.map(tabGroupFrom);
+    const oldTabs = identify(before);
+    const newTabs = identify(tabGroupList);
+    const opened = [...newTabs].filter(([key]) => !oldTabs.has(key)).map(([, tab]) => tab);
+    const closed = [...oldTabs].filter(([key]) => !newTabs.has(key)).map(([, tab]) => tab);
+    const changed = [...newTabs]
+      .filter(([key, tab]) => oldTabs.has(key) && tabState(oldTabs.get(key)) !== tabState(tab))
+      .map(([, tab]) => tab);
+    if (opened.length || closed.length || changed.length) {
+      tabsChanged.fire({ opened, closed, changed });
+    }
+    const groupsOpened = tabGroupList.slice(before.length);
+    const groupsClosed = before.slice(tabGroupList.length);
+    if (groupsOpened.length || groupsClosed.length) {
+      tabGroupsChanged.fire({ opened: groupsOpened, closed: groupsClosed, changed: [] });
+    }
+  }
+
+  // What the host tells us. Returns whether it handled the message.
+  function handle(message) {
+    if (asker.handle(message)) {
+      return true;
+    }
+    switch (message.type) {
+      case 'active_editor': {
+        const document = message.uri && workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
+        activeTextEditor = document ? editorFor(document) : undefined;
+        activeEditorChanged.fire(activeTextEditor);
+        return true;
+      }
+      case 'visible_editors': {
+        const before = visibleEditors();
+        visibleUris = message.uris;
+        const after = visibleEditors();
+        if (before.length !== after.length || before.some((editor, i) => editor !== after[i])) {
+          visibleEditorsChanged.fire(after);
+        }
+        return true;
+      }
+      case 'tabs':
+        changeTabs(message.groups);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  return { handle, asker, api: { window, StatusBarAlignment, ThemeColor, ThemeIcon, QuickPickItemKind, TabInputText } };
 };
 
 module.exports.Disposable = Disposable;

@@ -177,6 +177,163 @@ impl ContributionHost for NoContributions {
     fn add_product_icon_theme(&self, _: ContributingExtension<'_>, _: &ProductIconTheme) {}
 }
 
+/// An item of a quick pick.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuickPickItem {
+    pub label: String,
+    pub description: Option<String>,
+    pub detail: Option<String>,
+    /// Starts selected (`canPickMany`).
+    pub picked: bool,
+    /// A separator line, not a choice.
+    pub separator: bool,
+}
+
+/// A file filter of an open or save dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+/// Something an extension asks of the user or the desktop. The editor
+/// answers with the matching [`Answer`], or dismisses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// `window.showQuickPick`, `window.createQuickPick`. Answered by
+    /// [`Answer::Choices`].
+    QuickPick {
+        items: Vec<QuickPickItem>,
+        can_pick_many: bool,
+        title: Option<String>,
+        placeholder: Option<String>,
+    },
+    /// `window.showOpenDialog`. Answered by [`Answer::Uris`].
+    OpenDialog {
+        can_select_files: bool,
+        can_select_folders: bool,
+        can_select_many: bool,
+        default_uri: Option<Uri>,
+        title: Option<String>,
+        open_label: Option<String>,
+        filters: Vec<DialogFilter>,
+    },
+    /// `window.showSaveDialog`. Answered by [`Answer::Uris`] (at most one).
+    SaveDialog {
+        default_uri: Option<Uri>,
+        title: Option<String>,
+        save_label: Option<String>,
+        filters: Vec<DialogFilter>,
+    },
+    /// `window.showTextDocument`: show the document, selecting `selection`
+    /// when given. Answered by [`Answer::Done`].
+    ShowDocument {
+        uri: Uri,
+        selection: Option<native_osscode_workspace::Range>,
+        preserve_focus: bool,
+        preview: bool,
+    },
+    /// `env.openExternal`: open the link in the desktop's handler. Answered
+    /// by [`Answer::Done`].
+    OpenExternal { uri: Uri },
+}
+
+/// The answer to an [`Ask`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Indices into the quick pick's items; empty when dismissed.
+    Choices(Vec<usize>),
+    /// Chosen files; empty when dismissed.
+    Uris(Vec<Uri>),
+    /// Whether it was done.
+    Done(bool),
+}
+
+impl Ask {
+    /// The answer of someone who dismisses the question: nothing chosen,
+    /// not done.
+    pub fn dismissed(&self) -> Answer {
+        match self {
+            Ask::QuickPick { .. } => Answer::Choices(Vec::new()),
+            Ask::OpenDialog { .. } | Ask::SaveDialog { .. } => Answer::Uris(Vec::new()),
+            Ask::ShowDocument { .. } | Ask::OpenExternal { .. } => Answer::Done(false),
+        }
+    }
+}
+
+/// What an extension asks of the person at the keyboard (PLAN.md §20).
+pub trait PromptHost {
+    /// An extension asks `ask`, identified by `ask_id`. Return the answer
+    /// when it is known now; return `None` to answer later with
+    /// `ExtensionHost::answer(ask_id, ..)` (a dialog the person is still
+    /// looking at). The extension keeps running meanwhile.
+    fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer>;
+}
+
+/// A [`PromptHost`] that dismisses every question: the default for an
+/// editor without prompts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPrompts;
+
+impl PromptHost for NoPrompts {
+    fn ask(&self, _: u64, ask: &Ask) -> Option<Answer> {
+        Some(ask.dismissed())
+    }
+}
+
+/// What a file operation does to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOperationKind {
+    Create,
+    Delete,
+    Rename,
+}
+
+/// One file of a file operation: `old_uri` is set for a rename only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub old_uri: Option<Uri>,
+    pub uri: Uri,
+}
+
+/// `TextDocumentSaveReason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveReason {
+    Manual,
+    AfterDelay,
+    FocusOut,
+}
+
+impl SaveReason {
+    /// `TextDocumentSaveReason`'s number.
+    pub fn number(self) -> u8 {
+        match self {
+            SaveReason::Manual => 1,
+            SaveReason::AfterDelay => 2,
+            SaveReason::FocusOut => 3,
+        }
+    }
+}
+
+/// A tab of an editor group (`window.tabGroups`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tab {
+    pub label: String,
+    /// The document a text tab shows.
+    pub uri: Option<Uri>,
+    pub active: bool,
+    pub dirty: bool,
+    pub pinned: bool,
+    pub preview: bool,
+}
+
+/// A group of tabs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabGroup {
+    pub active: bool,
+    pub tabs: Vec<Tab>,
+}
+
 /// Everything an editor exposes to extensions.
 pub trait EditorHost {
     fn commands(&self) -> &dyn CommandHost;
@@ -188,6 +345,10 @@ pub trait EditorHost {
     /// Where diagnostics go; ignored unless overridden.
     fn languages(&self) -> &dyn LanguageHost {
         &NoLanguages
+    }
+    /// Questions extensions ask the person; dismissed unless overridden.
+    fn prompts(&self) -> &dyn PromptHost {
+        &NoPrompts
     }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {

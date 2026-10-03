@@ -45,8 +45,8 @@ function send(message) {
 const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
-const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(extensionDir);
 const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(send, workspaceApi.api.workspace);
+const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(extensionDir, windowApi.asker);
 
 const vscodeShim = {
   ...workspaceApi.api,
@@ -183,13 +183,19 @@ function respond(id, message) {
   send({ ...message, id });
 }
 
-const REQUEST_TYPES = new Set(['activate', 'execute_command', ...languagesApi.requestTypes]);
+const REQUEST_TYPES = new Set(['activate', 'execute_command', ...workspaceApi.requestTypes, ...languagesApi.requestTypes]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
-  if (workspaceApi.handle(message) || windowApi.handle(message)) {
+  // Notifications are handled (`true`); requests of the workspace answer
+  // with a promise of their response.
+  const handled = workspaceApi.handle(message) || windowApi.handle(message);
+  if (handled) {
+    if (typeof handled.then === 'function') {
+      respond(message.id, await handled);
+    }
     return;
   }
   // Language feature requests: the shim answers with the response message.

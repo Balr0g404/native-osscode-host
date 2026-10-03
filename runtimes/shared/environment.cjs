@@ -5,8 +5,8 @@
 // shared by the Node and Deno mini-hosts.
 //
 // `env` describes this host honestly: `appName` is not "Visual Studio
-// Code", telemetry is off, and nothing leaves the machine (`openExternal`
-// answers `false`, as when the OS refuses). State a context offers
+// Code", telemetry is off, and nothing leaves the machine unless the editor
+// opens a link (`openExternal` asks it). State a context offers
 // (`globalState`, `workspaceState`, `secrets`) lives in memory for the
 // session; storage folders are under the OS temp directory.
 
@@ -53,7 +53,7 @@ class Memento {
   setKeysForSync() {}
 }
 
-module.exports = function createEnvironmentApi(extensionDir) {
+module.exports = function createEnvironmentApi(extensionDir, asker) {
   const manifest = readManifest(extensionDir);
   const id = `${manifest.publisher || 'undefined_publisher'}.${manifest.name || path.basename(extensionDir)}`;
   const extensionUri = Uri.file(extensionDir);
@@ -92,7 +92,12 @@ module.exports = function createEnvironmentApi(extensionDir) {
     shell: process.env.SHELL || process.env.ComSpec || '',
     uiKind: 1, // UIKind.Desktop
     remoteName: undefined,
-    openExternal: () => Promise.resolve(false),
+    // Resolves with whether the desktop opened it.
+    async openExternal(target) {
+      const uri = typeof target === 'string' ? Uri.parse(target) : target;
+      const answer = await asker.ask({ kind: 'open_external', uri: uri.toString() });
+      return !!(answer && answer.done);
+    },
     asExternalUri: (uri) => Promise.resolve(uri),
     clipboard: {
       readText: () => Promise.reject(new Error('the clipboard is not available')),

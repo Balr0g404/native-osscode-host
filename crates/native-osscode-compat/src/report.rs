@@ -1612,9 +1612,9 @@ mod tests {
     #[test]
     fn missing_everyday_apis_are_partial_but_not_blocked() {
         for api in [
-            "v.window.showQuickPick(['a'])",
             "v.window.showInputBox()",
             "v.window.createTextEditorDecorationType({})",
+            "v.window.showWorkspaceFolderPick()",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Partial, "{api}");

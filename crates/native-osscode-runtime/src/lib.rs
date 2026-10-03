@@ -157,6 +157,24 @@ pub const SHIM_APIS: &[&str] = &[
     "CancellationTokenSource",
     "CancellationError",
     "Selection",
+    // Prompts, file events and visible editors: each is routed to the
+    // editor (`Ask`, `FilesChanged`, `VisibleEditors`, `Tabs`, ...).
+    "window.showQuickPick",
+    "window.createQuickPick",
+    "window.showOpenDialog",
+    "window.showSaveDialog",
+    "window.showTextDocument",
+    "window.onDidChangeVisibleTextEditors",
+    "window.tabGroups",
+    "QuickPickItemKind",
+    "env.openExternal",
+    "workspace.onWillSaveTextDocument",
+    "workspace.onDidCreateFiles",
+    "workspace.onDidDeleteFiles",
+    "workspace.onDidRenameFiles",
+    "workspace.onWillCreateFiles",
+    "workspace.onWillDeleteFiles",
+    "workspace.onWillRenameFiles",
 ];
 
 /// Classes and enums of `vscode.d.ts` that are plain data (constructor

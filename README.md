@@ -47,6 +47,7 @@ runtimes/
 ├── node/host.js                Node mini-host: shims `vscode`, speaks JSON Lines
 ├── deno/host.js                Deno mini-host: same shim and wire protocol, under Deno
 ├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events, configuration, fs) both hosts load
+├── shared/ask.cjs              Questions to the person or desktop (quick pick, dialogs, showTextDocument, openExternal)
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)

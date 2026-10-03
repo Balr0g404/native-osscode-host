@@ -280,6 +280,56 @@ function declaredDefaults(extensionDir) {
   return defaults;
 }
 
+// How long `waitUntil` promises are waited for, as in VS Code: a slow
+// listener must not hold up a save or a file operation.
+const WAIT_UNTIL_MS = 1000;
+
+// Fires `emitter` with `event`, which gains `waitUntil(promise)`; resolves
+// with what the promises resolved to, in order. A promise that rejects, or
+// that is still pending after WAIT_UNTIL_MS, counts for nothing — the
+// others still do.
+async function fireWaitUntil(emitter, event) {
+  const waiting = [];
+  event.waitUntil = (promise) => {
+    waiting.push(Promise.resolve(promise));
+  };
+  event.token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) };
+  emitter.fire(event);
+  // `waitUntil` only works while the event is being fired, as in VS Code.
+  event.waitUntil = () => {
+    throw new Error('waitUntil can only be called synchronously while the event is fired');
+  };
+  if (waiting.length === 0) {
+    return [];
+  }
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), WAIT_UNTIL_MS);
+  });
+  const results = await Promise.all(waiting.map((promise) => Promise.race([promise.catch(() => undefined), timeout])));
+  clearTimeout(timer);
+  return results;
+}
+
+// Merges several wire workspace edits into one: text edits of the same
+// document go together, in order; file operations follow.
+function mergeWireEdits(edits) {
+  const documents = new Map();
+  const file_operations = [];
+  for (const edit of edits) {
+    for (const group of edit.text_edits) {
+      const known = documents.get(group.uri);
+      if (known) {
+        known.edits.push(...group.edits);
+      } else {
+        documents.set(group.uri, { uri: group.uri, edits: [...group.edits] });
+      }
+    }
+    file_operations.push(...edit.file_operations);
+  }
+  return { text_edits: [...documents.values()], file_operations };
+}
+
 function createWorkspace(send, options) {
   const defaults = options.extensionDir ? declaredDefaults(options.extensionDir) : {};
   let settings = {};
@@ -293,6 +343,13 @@ function createWorkspace(send, options) {
   const changed = new EventEmitter();
   const saved = new EventEmitter();
   const closed = new EventEmitter();
+  const willSave = new EventEmitter();
+  const filesCreated = new EventEmitter();
+  const filesDeleted = new EventEmitter();
+  const filesRenamed = new EventEmitter();
+  const willCreateFiles = new EventEmitter();
+  const willDeleteFiles = new EventEmitter();
+  const willRenameFiles = new EventEmitter();
   const foldersChanged = new EventEmitter();
 
   const folderOf = (uri) => {
@@ -449,6 +506,13 @@ function createWorkspace(send, options) {
     onDidChangeTextDocument: changed.event,
     onDidSaveTextDocument: saved.event,
     onDidCloseTextDocument: closed.event,
+    onWillSaveTextDocument: willSave.event,
+    onDidCreateFiles: filesCreated.event,
+    onDidDeleteFiles: filesDeleted.event,
+    onDidRenameFiles: filesRenamed.event,
+    onWillCreateFiles: willCreateFiles.event,
+    onWillDeleteFiles: willDeleteFiles.event,
+    onWillRenameFiles: willRenameFiles.event,
     onDidChangeWorkspaceFolders: foldersChanged.event,
     getWorkspaceFolder: folderOf,
     asRelativePath(pathOrUri, includeWorkspaceFolder) {
@@ -550,6 +614,42 @@ function createWorkspace(send, options) {
         }
         return true;
       }
+      case 'files_changed': {
+        const files = message.files.map((file) => ({ oldUri: file.old_uri && Uri.parse(file.old_uri), newUri: Uri.parse(file.uri) }));
+        if (message.operation === 'rename') {
+          filesRenamed.fire({ files: files.map(({ oldUri, newUri }) => ({ oldUri, newUri })) });
+        } else {
+          (message.operation === 'create' ? filesCreated : filesDeleted).fire({ files: files.map((file) => file.newUri) });
+        }
+        return true;
+      }
+      case 'will_change_files':
+        return (async () => {
+          const files = message.files.map((file) => ({ oldUri: file.old_uri && Uri.parse(file.old_uri), newUri: Uri.parse(file.uri) }));
+          const rename = message.operation === 'rename';
+          const emitter = rename ? willRenameFiles : message.operation === 'create' ? willCreateFiles : willDeleteFiles;
+          const event = { files: rename ? files.map(({ oldUri, newUri }) => ({ oldUri, newUri })) : files.map((file) => file.newUri) };
+          const results = await fireWaitUntil(emitter, event);
+          const edits = results.filter((result) => result && typeof result._allEntries === 'function').map(workspaceEditToWire);
+          return { type: 'will_files_edit', edit: edits.length ? mergeWireEdits(edits) : undefined };
+        })();
+      case 'will_save':
+        return (async () => {
+          const document = documents.get(Uri.parse(message.uri).toString());
+          if (!document) {
+            return { type: 'will_save_edits', edits: [] };
+          }
+          const results = await fireWaitUntil(willSave, { document, reason: message.reason });
+          const edits = results
+            .filter(Array.isArray)
+            .flat()
+            .filter((edit) => edit && edit.range)
+            .map((edit) => ({
+              range: { start: { line: edit.range.start.line, character: edit.range.start.character }, end: { line: edit.range.end.line, character: edit.range.end.character } },
+              new_text: edit.newText,
+            }));
+          return { type: 'will_save_edits', edits };
+        })();
       case 'edit_result': {
         const resolve = pendingEdits.get(message.edit_id);
         pendingEdits.delete(message.edit_id);
@@ -563,16 +663,18 @@ function createWorkspace(send, options) {
     }
   }
 
-  return { workspace, handle };
+  const requestTypes = ['will_change_files', 'will_save'];
+  return { workspace, handle, requestTypes };
 }
 
 // The classes, for `languages.cjs` to build on.
 const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire };
 
 module.exports = function createWorkspaceApi(send, options = {}) {
-  const { workspace, handle } = createWorkspace(send, options);
+  const { workspace, handle, requestTypes } = createWorkspace(send, options);
   return {
     handle,
+    requestTypes,
     api: { Disposable, EventEmitter, Uri, Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine, FileType, workspace },
   };
 };

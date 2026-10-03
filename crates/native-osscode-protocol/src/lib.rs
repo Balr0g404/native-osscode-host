@@ -124,6 +124,40 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         only: Vec<String>,
     },
+    /// Notification: the editor's answer to the runtime's
+    /// [`RuntimeMessage::Ask`] `ask_id`.
+    AskAnswer { ask_id: u64, answer: WireAnswer },
+    /// Notification: the documents shown by the editor's visible text
+    /// editors, in order (the first is the active one's group leader; the
+    /// active editor itself is `ActiveEditor`).
+    VisibleEditors { uris: Vec<String> },
+    /// Notification: the editor's tab groups, replacing the previous ones.
+    Tabs { groups: Vec<WireTabGroup> },
+    /// Notification: files were created, deleted or renamed in the editor
+    /// (`workspace.onDidCreateFiles`, ...).
+    FilesChanged {
+        operation: WireFileOperationKind,
+        files: Vec<WireFileChange>,
+    },
+    /// Request: files are about to be created, deleted or renamed
+    /// (`workspace.onWillCreateFiles`, ...). Listeners may hand back a
+    /// workspace edit (`waitUntil`). Answered by
+    /// [`RuntimeMessage::WillFilesEdit`].
+    WillChangeFiles {
+        id: RequestId,
+        operation: WireFileOperationKind,
+        files: Vec<WireFileChange>,
+    },
+    /// Request: a document is about to be saved
+    /// (`workspace.onWillSaveTextDocument`); listeners may hand back edits
+    /// to apply first. `reason` is `TextDocumentSaveReason`'s number
+    /// (Manual = 1, AfterDelay = 2, FocusOut = 3). Answered by
+    /// [`RuntimeMessage::WillSaveEdits`].
+    WillSave {
+        id: RequestId,
+        uri: String,
+        reason: u8,
+    },
     /// Request: formatting edits for a whole document from provider
     /// `provider_id`. Answered by [`RuntimeMessage::FormattingEdits`].
     ProvideFormatting {
@@ -238,6 +272,140 @@ pub struct WireCommand {
 pub struct WireLocation {
     pub uri: String,
     pub range: WireRange,
+}
+
+/// What a file operation did (or will do) to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireFileOperationKind {
+    Create,
+    Delete,
+    Rename,
+}
+
+/// One file of a file operation: `old_uri` is set for a rename only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFileChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_uri: Option<String>,
+    pub uri: String,
+}
+
+/// One tab of an editor group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTab {
+    pub label: String,
+    /// The document a text tab shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub dirty: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub preview: bool,
+}
+
+/// A group of tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTabGroup {
+    #[serde(default)]
+    pub active: bool,
+    pub tabs: Vec<WireTab>,
+}
+
+/// An item of `showQuickPick`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQuickPickItem {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub picked: bool,
+    /// A separator line, not a choice.
+    #[serde(default)]
+    pub separator: bool,
+}
+
+/// A file filter of the open dialog: `Images` → `png`, `jpg`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+/// Something the extension asks of the user or the desktop. Answered by
+/// [`HostMessage::AskAnswer`] with the same `ask_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireAsk {
+    /// `showQuickPick` / `createQuickPick().show()`. Answered by
+    /// [`WireAnswer::Choices`].
+    QuickPick {
+        items: Vec<WireQuickPickItem>,
+        #[serde(default)]
+        can_pick_many: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+    },
+    /// `showOpenDialog`. Answered by [`WireAnswer::Uris`].
+    OpenDialog {
+        #[serde(default)]
+        can_select_files: bool,
+        #[serde(default)]
+        can_select_folders: bool,
+        #[serde(default)]
+        can_select_many: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_uri: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        filters: Vec<WireDialogFilter>,
+    },
+    /// `showSaveDialog`. Answered by [`WireAnswer::Uris`] (zero or one).
+    SaveDialog {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_uri: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        save_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        filters: Vec<WireDialogFilter>,
+    },
+    /// `showTextDocument`. Answered by [`WireAnswer::Done`].
+    ShowDocument {
+        uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<WireRange>,
+        #[serde(default)]
+        preserve_focus: bool,
+        #[serde(default)]
+        preview: bool,
+    },
+    /// `env.openExternal`. Answered by [`WireAnswer::Done`].
+    OpenExternal { uri: String },
+}
+
+/// The answer to a [`WireAsk`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireAnswer {
+    /// The indices of the chosen quick pick items; none when dismissed.
+    Choices { indices: Vec<usize> },
+    /// The chosen files; none when dismissed.
+    Uris { uris: Vec<String> },
+    /// Whether it was done.
+    Done { done: bool },
 }
 
 /// A workspace folder on the wire.
@@ -384,6 +552,23 @@ pub enum RuntimeMessage {
     },
     /// Notification: the extension disposed a provider.
     UnregisterProvider { provider_id: u64 },
+    /// Notification: the extension asks the user or the desktop something
+    /// (a quick pick, a dialog, to show a document, to open a link). The
+    /// host answers with [`HostMessage::AskAnswer`] for the same `ask_id`;
+    /// the extension keeps running meanwhile.
+    Ask { ask_id: u64, ask: WireAsk },
+    /// Response to [`HostMessage::WillChangeFiles`]: the edit listeners
+    /// asked for, if any.
+    WillFilesEdit {
+        id: RequestId,
+        #[serde(default)]
+        edit: Option<WireWorkspaceEdit>,
+    },
+    /// Response to [`HostMessage::WillSave`]: edits to apply before saving.
+    WillSaveEdits {
+        id: RequestId,
+        edits: Vec<WireTextEdit>,
+    },
     /// Response to [`HostMessage::ProvideCompletion`].
     Completions {
         id: RequestId,
@@ -426,6 +611,8 @@ impl RuntimeMessage {
             | RuntimeMessage::HoverResult { id, .. }
             | RuntimeMessage::Definitions { id, .. }
             | RuntimeMessage::CodeActions { id, .. }
+            | RuntimeMessage::WillFilesEdit { id, .. }
+            | RuntimeMessage::WillSaveEdits { id, .. }
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
@@ -437,6 +624,7 @@ impl RuntimeMessage {
             | RuntimeMessage::SetDiagnostics { .. }
             | RuntimeMessage::ClearDiagnostics { .. }
             | RuntimeMessage::RegisterProvider { .. }
+            | RuntimeMessage::Ask { .. }
             | RuntimeMessage::UnregisterProvider { .. } => None,
         }
     }

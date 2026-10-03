@@ -18,6 +18,7 @@
 
 pub mod declarative;
 mod language;
+mod ui;
 pub mod workspace;
 
 pub use declarative::{ContributionError, DeclarativeExtension};
@@ -34,10 +35,12 @@ use native_osscode_api::workspace::store::WorkspaceFolder;
 use native_osscode_api::workspace::{
     DocumentEvent, Position, Range, TextDocument, TextEdit, Uri, WorkspaceEdit,
 };
-use native_osscode_api::{EditorHost, MessageSeverity};
+use native_osscode_api::{
+    Answer, Ask, EditorHost, FileChange, FileOperationKind, MessageSeverity, SaveReason, TabGroup,
+};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::Platform;
-use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport};
+use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport, WireAnswer};
 use native_osscode_runtime::{
     ExtensionRuntime, LaunchError, RuntimeKind, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
 };
@@ -132,9 +135,15 @@ pub enum Notification {
     /// runtime *can* attribute fail their request instead.
     RuntimeError(String),
     /// `vscode.workspace.applyEdit`. The runtime waits for the outcome:
-    /// [`Notification::apply`] returns the [`EditReply`] to send back
+    /// [`Notification::apply`] returns the [`HostReply`] to send back
     /// ([`Notifications::dispatch_ready`] does it).
     ApplyEdit { edit_id: u64, edit: WorkspaceEdit },
+    /// The extension asks the person or the desktop something (a quick
+    /// pick, a dialog, to show a document, to open a link). The runtime
+    /// waits for the answer: [`Notification::apply`] returns it when the
+    /// editor has it, otherwise the editor calls [`ExtensionHost::answer`]
+    /// later.
+    Ask { ask_id: u64, ask: Ask },
     /// `OutputChannel` text.
     AppendOutput { channel: String, text: String },
     /// `DiagnosticCollection.set` (M11).
@@ -160,11 +169,29 @@ pub struct EditReply {
     pub events: Vec<DocumentEvent>,
 }
 
+/// The answer to a [`Notification::Ask`], to hand to
+/// [`ExtensionHost::answer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskReply {
+    pub ask_id: u64,
+    pub answer: Answer,
+}
+
+/// What the runtime is waiting for after a notification was applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostReply {
+    /// The outcome of an `applyEdit`.
+    Edit(EditReply),
+    /// The answer to a question.
+    Answer(AskReply),
+}
+
 impl Notification {
     /// Forwards to the matching [`EditorHost`] method. A
     /// [`Notification::RuntimeError`] is shown as an error message. Returns
-    /// the reply the runtime is waiting for, if any.
-    pub fn apply(&self, editor: &dyn EditorHost) -> Option<EditReply> {
+    /// the reply the runtime is waiting for, if any ([`Notifications::dispatch_ready`]
+    /// sends it). A question the editor answers later has none yet.
+    pub fn apply(&self, editor: &dyn EditorHost) -> Option<HostReply> {
         match self {
             Notification::RegisterCommand { command } => {
                 editor.commands().register_command(command);
@@ -179,11 +206,20 @@ impl Notification {
             }
             Notification::ApplyEdit { edit_id, edit } => {
                 let outcome = editor.workspace().apply_edit(edit);
-                return Some(EditReply {
+                return Some(HostReply::Edit(EditReply {
                     edit_id: *edit_id,
                     applied: outcome.applied,
                     events: outcome.events,
-                });
+                }));
+            }
+            Notification::Ask { ask_id, ask } => {
+                return editor
+                    .prompts()
+                    .ask(*ask_id, ask)
+                    .map(|answer| HostReply::Answer(AskReply {
+                        ask_id: *ask_id,
+                        answer,
+                    }));
             }
             Notification::AppendOutput { channel, text } => {
                 editor.window().append_output(channel, text);
@@ -240,8 +276,10 @@ impl Notifications {
             let Ok(notification) = self.receiver.try_recv() else {
                 return false;
             };
-            if let Some(reply) = notification.apply(editor) {
-                self.shared.reply_to_edit(reply);
+            match notification.apply(editor) {
+                Some(HostReply::Edit(reply)) => self.shared.reply_to_edit(reply),
+                Some(HostReply::Answer(reply)) => self.shared.answer(reply.ask_id, reply.answer),
+                None => {}
             }
         }
         true
@@ -313,9 +351,33 @@ struct Shared {
     next_id: AtomicU64,
     request_timeout: Mutex<Duration>,
     providers: language::Providers,
+    /// Questions the editor has not answered yet, by id: kept to read the
+    /// answer against its question.
+    asks: Mutex<HashMap<u64, Ask>>,
 }
 
+/// Most questions an extension may leave unanswered. Past it a question is
+/// dismissed at once, so an extension cannot make the host keep an
+/// unbounded number of them.
+const MAX_PENDING_ASKS: usize = 64;
+
 impl Shared {
+    /// Sends the answer to question `ask_id`. Unknown ids (answered twice,
+    /// or dismissed by the limit) are ignored.
+    fn answer(&self, ask_id: u64, answer: Answer) {
+        let question = self
+            .asks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&ask_id);
+        if let Some(question) = question {
+            let _ = self.transport.send(&HostMessage::AskAnswer {
+                ask_id,
+                answer: ui::wire_answer(&question, &answer),
+            });
+        }
+    }
+
     fn requests(&self) -> MutexGuard<'_, Requests> {
         // Critical sections below never panic; recover the data regardless.
         self.requests
@@ -454,6 +516,42 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     )));
                 }
             },
+            RuntimeMessage::Ask { ask_id, ask } => match ui::ask(&ask) {
+                Ok(ask) => {
+                    let mut pending = shared
+                        .asks
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    // A reused id would replace the first question and slip
+                    // past the limit below: refuse it like an overflow.
+                    if pending.len() >= MAX_PENDING_ASKS || pending.contains_key(&ask_id) {
+                        drop(pending);
+                        let _ = shared.transport.send(&HostMessage::AskAnswer {
+                            ask_id,
+                            answer: ui::wire_answer(&ask, &ask.dismissed()),
+                        });
+                        notify(Notification::RuntimeError(
+                            "too many unanswered questions from the runtime, or a question id used twice"
+                                .to_string(),
+                        ));
+                    } else {
+                        pending.insert(ask_id, ask.clone());
+                        drop(pending);
+                        notify(Notification::Ask { ask_id, ask });
+                    }
+                }
+                Err(error) => {
+                    // Cannot be asked: answer "dismissed" so the extension
+                    // does not wait for ever.
+                    let _ = shared.transport.send(&HostMessage::AskAnswer {
+                        ask_id,
+                        answer: WireAnswer::Done { done: false },
+                    });
+                    notify(Notification::RuntimeError(format!(
+                        "invalid question from the runtime: {error}"
+                    )));
+                }
+            },
             RuntimeMessage::Error { id: None, message } => {
                 notify(Notification::RuntimeError(message));
             }
@@ -504,6 +602,8 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             | RuntimeMessage::HoverResult { .. }
             | RuntimeMessage::Definitions { .. }
             | RuntimeMessage::CodeActions { .. }
+            | RuntimeMessage::WillFilesEdit { .. }
+            | RuntimeMessage::WillSaveEdits { .. }
             | RuntimeMessage::FormattingEdits { .. }) => {
                 if let Some(id) = response.response_to() {
                     shared.complete(id, Ok(response));
@@ -558,6 +658,7 @@ impl ExtensionHost {
             next_id: AtomicU64::new(1),
             request_timeout: Mutex::new(DEFAULT_REQUEST_TIMEOUT),
             providers: language::Providers::default(),
+            asks: Mutex::default(),
         });
         let (sender, receiver) = mpsc::channel(NOTIFICATION_QUEUE_CAPACITY);
         let driver = shared.clone();
@@ -704,6 +805,93 @@ impl ExtensionHost {
         self.send_notification(&HostMessage::ActiveEditor {
             uri: uri.map(Uri::to_string),
         })
+    }
+
+    /// Tells the runtime which documents the visible text editors show.
+    pub fn set_visible_documents(&self, uris: &[Uri]) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::VisibleEditors {
+            uris: uris.iter().map(Uri::to_string).collect(),
+        })
+    }
+
+    /// Tells the runtime the editor's tab groups (`window.tabGroups`).
+    pub fn set_tab_groups(&self, groups: &[TabGroup]) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::Tabs {
+            groups: ui::wire_tab_groups(groups),
+        })
+    }
+
+    /// Tells the runtime that files were created, deleted or renamed
+    /// (`workspace.onDidCreateFiles`, ...).
+    pub fn notify_files_changed(
+        &self,
+        operation: FileOperationKind,
+        files: &[FileChange],
+    ) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::FilesChanged {
+            operation: ui::wire_file_operation(operation),
+            files: ui::wire_files(files),
+        })
+    }
+
+    /// Tells the extension that files are about to be created, deleted or
+    /// renamed (`workspace.onWillCreateFiles`, ...) and waits for its
+    /// listeners. Returns the workspace edit they asked to be applied with
+    /// the operation, if any.
+    pub async fn will_change_files(
+        &self,
+        operation: FileOperationKind,
+        files: &[FileChange],
+    ) -> Result<Option<WorkspaceEdit>, HostError> {
+        let reply = self
+            .request_message("file operation listeners", |id| {
+                HostMessage::WillChangeFiles {
+                    id,
+                    operation: ui::wire_file_operation(operation),
+                    files: ui::wire_files(files),
+                }
+            })
+            .await?;
+        match reply {
+            RuntimeMessage::WillFilesEdit {
+                edit: Some(edit), ..
+            } => workspace::workspace_edit(&edit)
+                .map(Some)
+                .map_err(|error| HostError::Runtime(format!("invalid workspace edit: {error}"))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Tells the extension that `document` is about to be saved
+    /// (`workspace.onWillSaveTextDocument`) and waits for its listeners.
+    /// Returns the edits they asked to be applied first, against the
+    /// document's current text.
+    pub async fn will_save(
+        &self,
+        document: &TextDocument,
+        reason: SaveReason,
+    ) -> Result<Vec<TextEdit>, HostError> {
+        let uri = document.uri().to_string();
+        let reply = self
+            .request_message("save listeners", |id| HostMessage::WillSave {
+                id,
+                uri,
+                reason: reason.number(),
+            })
+            .await?;
+        match reply {
+            RuntimeMessage::WillSaveEdits { edits, .. } => {
+                Ok(edits.iter().map(language::text_edit).collect())
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Answers a question the editor did not answer when it was asked
+    /// ([`PromptHost::ask`](native_osscode_api::PromptHost::ask) returned
+    /// `None`). A second answer to the same question is ignored.
+    pub fn answer(&self, ask_id: u64, answer: Answer) {
+        self.shared.answer(ask_id, answer);
     }
 
     /// Answers a [`Notification::ApplyEdit`] handled outside

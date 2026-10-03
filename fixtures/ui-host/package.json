@@ -1,0 +1,25 @@
+{
+  "name": "ui-host",
+  "displayName": "Prompts, file events and visible editors",
+  "description": "Fixture: quick picks, dialogs, showTextDocument, openExternal, file operation events, onWillSave, visible editors and tab groups, reported back through showInformationMessage.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:ui.quickPick",
+    "onCommand:ui.quickPickMany",
+    "onCommand:ui.quickPickLater",
+    "onCommand:ui.createQuickPick",
+    "onCommand:ui.openDialog",
+    "onCommand:ui.saveDialog",
+    "onCommand:ui.showDocument",
+    "onCommand:ui.openExternal",
+    "onCommand:ui.floodAsks",
+    "onCommand:ui.staleQuickPick",
+    "onCommand:ui.staleReport",
+    "onCommand:ui.state"
+  ]
+}
