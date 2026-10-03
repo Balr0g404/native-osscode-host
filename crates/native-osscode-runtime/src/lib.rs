@@ -175,6 +175,31 @@ pub const SHIM_APIS: &[&str] = &[
     "workspace.onWillCreateFiles",
     "workspace.onWillDeleteFiles",
     "workspace.onWillRenameFiles",
+    // M13: language features beyond completion, hover, definition and
+    // formatting; each reaches the editor as a `Provide` request.
+    "languages.registerCallHierarchyProvider",
+    "languages.registerCodeLensProvider",
+    "languages.registerColorProvider",
+    "languages.registerDeclarationProvider",
+    "languages.registerDocumentHighlightProvider",
+    "languages.registerDocumentLinkProvider",
+    "languages.registerDocumentRangeSemanticTokensProvider",
+    "languages.registerDocumentSemanticTokensProvider",
+    "languages.registerDocumentSymbolProvider",
+    "languages.registerFoldingRangeProvider",
+    "languages.registerImplementationProvider",
+    "languages.registerInlayHintsProvider",
+    "languages.registerInlineCompletionItemProvider",
+    "languages.registerInlineValuesProvider",
+    "languages.registerLinkedEditingRangeProvider",
+    "languages.registerOnTypeFormattingEditProvider",
+    "languages.registerReferenceProvider",
+    "languages.registerRenameProvider",
+    "languages.registerSelectionRangeProvider",
+    "languages.registerSignatureHelpProvider",
+    "languages.registerTypeDefinitionProvider",
+    "languages.registerTypeHierarchyProvider",
+    "languages.registerWorkspaceSymbolProvider",
 ];
 
 /// Classes and enums of `vscode.d.ts` that are plain data (constructor

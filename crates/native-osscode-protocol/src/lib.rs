@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 pub struct RequestId(pub u64);
 
 /// Messages sent from the editor host to the extension runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostMessage {
     /// Request: require the extension's entry point and call its
@@ -158,6 +158,18 @@ pub enum HostMessage {
         uri: String,
         reason: u8,
     },
+    /// Request: a language feature from provider `provider_id` (references,
+    /// symbols, folding, rename, signature help, code lenses, inlay hints,
+    /// colors, semantic tokens, call and type hierarchies, ...). `uri` is the
+    /// document it applies to, when it is about one. Answered by
+    /// [`RuntimeMessage::Provided`].
+    Provide {
+        id: RequestId,
+        provider_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+        request: WireFeatureRequest,
+    },
     /// Request: formatting edits for a whole document from provider
     /// `provider_id`. Answered by [`RuntimeMessage::FormattingEdits`].
     ProvideFormatting {
@@ -179,6 +191,29 @@ pub enum WireProviderKind {
     Formatting,
     RangeFormatting,
     CodeActions,
+    Declaration,
+    Implementation,
+    TypeDefinition,
+    References,
+    DocumentHighlight,
+    DocumentSymbol,
+    WorkspaceSymbol,
+    FoldingRange,
+    SelectionRange,
+    DocumentLink,
+    Rename,
+    SignatureHelp,
+    OnTypeFormatting,
+    CodeLens,
+    InlayHints,
+    InlineCompletion,
+    InlineValues,
+    LinkedEditingRange,
+    Color,
+    SemanticTokens,
+    SemanticTokensRange,
+    CallHierarchy,
+    TypeHierarchy,
 }
 
 /// A `DocumentFilter` on the wire.
@@ -408,6 +443,377 @@ pub enum WireAnswer {
     Done { done: bool },
 }
 
+/// What a provider declared besides its selector when it registered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireProviderOptions {
+    /// Signature help: characters that re-trigger it while it is shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retrigger_characters: Vec<String>,
+    /// On-type formatting: characters after the first that also trigger it
+    /// (the first is `trigger_characters[0]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_trigger_characters: Vec<String>,
+    /// Semantic tokens: what the numbers in the answers mean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<WireSemanticLegend>,
+    /// Rename: the provider can say what is renamable (`prepareRename`).
+    #[serde(default)]
+    pub prepare_rename: bool,
+}
+
+impl WireProviderOptions {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// `SemanticTokensLegend`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSemanticLegend {
+    pub token_types: Vec<String>,
+    pub token_modifiers: Vec<String>,
+}
+
+/// What the host asks of a provider registered for one feature. Positions
+/// are UTF-16, as everywhere on the wire.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "feature", rename_all = "snake_case")]
+pub enum WireFeatureRequest {
+    Declaration { position: WirePosition },
+    Implementation { position: WirePosition },
+    TypeDefinition { position: WirePosition },
+    References {
+        position: WirePosition,
+        #[serde(default)]
+        include_declaration: bool,
+    },
+    DocumentHighlights { position: WirePosition },
+    DocumentSymbols,
+    WorkspaceSymbols { query: String },
+    FoldingRanges,
+    /// One chain of ranges (innermost first) per position.
+    SelectionRanges { positions: Vec<WirePosition> },
+    DocumentLinks,
+    PrepareRename { position: WirePosition },
+    Rename {
+        position: WirePosition,
+        new_name: String,
+    },
+    SignatureHelp {
+        position: WirePosition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_character: Option<String>,
+        #[serde(default)]
+        is_retrigger: bool,
+    },
+    OnTypeFormatting {
+        position: WirePosition,
+        character: String,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
+    CodeLenses,
+    InlayHints { range: WireRange },
+    /// `automatic` is `InlineCompletionTriggerKind.Automatic`.
+    InlineCompletions {
+        position: WirePosition,
+        #[serde(default)]
+        automatic: bool,
+    },
+    InlineValues {
+        range: WireRange,
+        frame_id: i64,
+        stopped_location: WireRange,
+    },
+    LinkedEditingRanges { position: WirePosition },
+    DocumentColors,
+    ColorPresentations { color: WireColor, range: WireRange },
+    SemanticTokens,
+    SemanticTokensRange { range: WireRange },
+    PrepareCallHierarchy { position: WirePosition },
+    IncomingCalls { item: WireHierarchyItem },
+    OutgoingCalls { item: WireHierarchyItem },
+    PrepareTypeHierarchy { position: WirePosition },
+    Supertypes { item: WireHierarchyItem },
+    Subtypes { item: WireHierarchyItem },
+}
+
+/// What a provider answered. The variant matches the request's feature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "feature", rename_all = "snake_case")]
+pub enum WireFeatureResult {
+    Locations { locations: Vec<WireLocation> },
+    DocumentHighlights { highlights: Vec<WireDocumentHighlight> },
+    DocumentSymbols { symbols: Vec<WireDocumentSymbol> },
+    WorkspaceSymbols { symbols: Vec<WireWorkspaceSymbol> },
+    FoldingRanges { ranges: Vec<WireFoldingRange> },
+    SelectionRanges { chains: Vec<Vec<WireRange>> },
+    DocumentLinks { links: Vec<WireDocumentLink> },
+    PrepareRename {
+        #[serde(default)]
+        rename: Option<WirePrepareRename>,
+    },
+    Rename {
+        #[serde(default)]
+        edit: Option<WireWorkspaceEdit>,
+    },
+    SignatureHelp {
+        #[serde(default)]
+        help: Option<WireSignatureHelp>,
+    },
+    Edits { edits: Vec<WireTextEdit> },
+    CodeLenses { lenses: Vec<WireCodeLens> },
+    InlayHints { hints: Vec<WireInlayHint> },
+    InlineCompletions { items: Vec<WireInlineCompletion> },
+    InlineValues { values: Vec<WireInlineValue> },
+    LinkedEditingRanges {
+        #[serde(default)]
+        ranges: Option<WireLinkedEditingRanges>,
+    },
+    DocumentColors { colors: Vec<WireColorInformation> },
+    ColorPresentations { presentations: Vec<WireColorPresentation> },
+    SemanticTokens {
+        #[serde(default)]
+        tokens: Option<WireSemanticTokens>,
+    },
+    HierarchyItems { items: Vec<WireHierarchyItem> },
+    IncomingCalls { calls: Vec<WireIncomingCall> },
+    OutgoingCalls { calls: Vec<WireOutgoingCall> },
+}
+
+/// `DocumentHighlight`: `kind` is Text = 0, Read = 1, Write = 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDocumentHighlight {
+    pub range: WireRange,
+    #[serde(default)]
+    pub kind: u8,
+}
+
+/// `DocumentSymbol` (a `SymbolInformation` arrives as a childless one).
+/// `kind` is `SymbolKind`'s number, `tags` are `SymbolTag`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDocumentSymbol {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub kind: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u8>,
+    pub range: WireRange,
+    pub selection_range: WireRange,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<WireDocumentSymbol>,
+}
+
+/// `SymbolInformation` / `WorkspaceSymbol`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWorkspaceSymbol {
+    pub name: String,
+    pub kind: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_name: Option<String>,
+    pub location: WireLocation,
+}
+
+/// `FoldingRange`: `kind` is Comment = 1, Imports = 2, Region = 3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFoldingRange {
+    pub start: u32,
+    pub end: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<u8>,
+}
+
+/// `DocumentLink`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDocumentLink {
+    pub range: WireRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+/// What `prepareRename` found renamable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePrepareRename {
+    pub range: WireRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+}
+
+/// A parameter label: its text, or where it sits in the signature's label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WireParameterLabel {
+    Text(String),
+    Offsets([u32; 2]),
+}
+
+/// `ParameterInformation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireParameter {
+    pub label: WireParameterLabel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<WireMarkup>,
+}
+
+/// `SignatureInformation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSignature {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<WireMarkup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<WireParameter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_parameter: Option<u32>,
+}
+
+/// `SignatureHelp`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSignatureHelp {
+    pub signatures: Vec<WireSignature>,
+    #[serde(default)]
+    pub active_signature: u32,
+    #[serde(default)]
+    pub active_parameter: u32,
+}
+
+/// `CodeLens`. A lens whose command the provider resolves lazily arrives
+/// resolved: the runtime asks the provider before answering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCodeLens {
+    pub range: WireRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<WireCommand>,
+}
+
+/// `InlayHint`: a label made of parts arrives joined. `kind` is Type = 1,
+/// Parameter = 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireInlayHint {
+    pub position: WirePosition,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<WireMarkup>,
+    #[serde(default)]
+    pub padding_left: bool,
+    #[serde(default)]
+    pub padding_right: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_edits: Vec<WireTextEdit>,
+}
+
+/// `InlineCompletionItem`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireInlineCompletion {
+    pub insert_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<WireRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<WireCommand>,
+}
+
+/// `InlineValue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireInlineValue {
+    Text { range: WireRange, text: String },
+    VariableLookup {
+        range: WireRange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variable_name: Option<String>,
+        #[serde(default)]
+        case_sensitive: bool,
+    },
+    EvaluatableExpression {
+        range: WireRange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expression: Option<String>,
+    },
+}
+
+/// `LinkedEditingRanges`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireLinkedEditingRanges {
+    pub ranges: Vec<WireRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_pattern: Option<String>,
+}
+
+/// `Color`: components from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WireColor {
+    pub red: f64,
+    pub green: f64,
+    pub blue: f64,
+    pub alpha: f64,
+}
+
+/// `ColorInformation`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireColorInformation {
+    pub range: WireRange,
+    pub color: WireColor,
+}
+
+/// `ColorPresentation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireColorPresentation {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_edit: Option<WireTextEdit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_text_edits: Vec<WireTextEdit>,
+}
+
+/// `SemanticTokens`: the encoded `data` of the LSP (five numbers per token),
+/// read with the provider's legend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSemanticTokens {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_id: Option<String>,
+    pub data: Vec<u32>,
+}
+
+/// A `CallHierarchyItem` or `TypeHierarchyItem`. `handle` names the
+/// provider's own object: the host hands the item back to ask for its
+/// calls, supertypes or subtypes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireHierarchyItem {
+    pub handle: u64,
+    pub name: String,
+    pub kind: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub uri: String,
+    pub range: WireRange,
+    pub selection_range: WireRange,
+}
+
+/// `CallHierarchyIncomingCall`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireIncomingCall {
+    pub from: WireHierarchyItem,
+    pub from_ranges: Vec<WireRange>,
+}
+
+/// `CallHierarchyOutgoingCall`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireOutgoingCall {
+    pub to: WireHierarchyItem,
+    pub from_ranges: Vec<WireRange>,
+}
+
 /// A workspace folder on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireFolder {
@@ -491,7 +897,7 @@ pub struct WireWorkspaceEdit {
 }
 
 /// Messages sent from the extension runtime to the editor host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeMessage {
     /// Response to [`HostMessage::Activate`]: `activate()` returned (or
@@ -549,6 +955,9 @@ pub enum RuntimeMessage {
         selector: Vec<WireSelector>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         trigger_characters: Vec<String>,
+        /// What else the provider declared when it registered.
+        #[serde(default, skip_serializing_if = "WireProviderOptions::is_empty")]
+        options: WireProviderOptions,
     },
     /// Notification: the extension disposed a provider.
     UnregisterProvider { provider_id: u64 },
@@ -568,6 +977,11 @@ pub enum RuntimeMessage {
     WillSaveEdits {
         id: RequestId,
         edits: Vec<WireTextEdit>,
+    },
+    /// Response to [`HostMessage::Provide`].
+    Provided {
+        id: RequestId,
+        result: WireFeatureResult,
     },
     /// Response to [`HostMessage::ProvideCompletion`].
     Completions {
@@ -611,6 +1025,7 @@ impl RuntimeMessage {
             | RuntimeMessage::HoverResult { id, .. }
             | RuntimeMessage::Definitions { id, .. }
             | RuntimeMessage::CodeActions { id, .. }
+            | RuntimeMessage::Provided { id, .. }
             | RuntimeMessage::WillFilesEdit { id, .. }
             | RuntimeMessage::WillSaveEdits { id, .. }
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),

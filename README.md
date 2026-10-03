@@ -58,6 +58,8 @@ runtimes/
 │                               `MarkdownString` +150 KB, so `EventEmitter`, `Disposable` and `MarkdownString`
 │                               stay hand-written.
 ├── shared/types.cjs            Data classes and enums generated from vscode.d.ts (`gen-types.py` → `vscode-types.json`)
+├── shared/features.cjs         The 23 language-feature providers beyond completion/hover/definition (M13), one table entry each
+├── shared/language-types.cjs   Language classes with logic (DocumentSymbol, SemanticTokensBuilder, ...), ported from VS Code
 └── shared/languages.cjs        `vscode.languages` shim (diagnostics, completion, hover, definition, formatting)
 
 fixtures/

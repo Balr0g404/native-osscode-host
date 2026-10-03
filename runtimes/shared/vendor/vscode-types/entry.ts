@@ -12,3 +12,4 @@ export {
   Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
 } from 'src/vs/workbench/api/common/extHostTypes/diagnostic';
 export { SnippetString } from 'src/vs/workbench/api/common/extHostTypes/snippetString';
+export { SymbolInformation, SymbolKind, SymbolTag } from 'src/vs/workbench/api/common/extHostTypes/symbolInformation';

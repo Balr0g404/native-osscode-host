@@ -15,16 +15,8 @@ const { Disposable, EventEmitter, Range, Position } = require('./workspace.cjs')
 // `languages.register*Provider` calls: the names are exactly `vscode.d.ts`'s
 // (a Rust test in native-osscode-compat checks every name in this file).
 const PROVIDERS = [
-  'registerCallHierarchyProvider', 'registerCodeLensProvider', 'registerColorProvider',
-  'registerDeclarationProvider', 'registerDocumentDropEditProvider', 'registerDocumentHighlightProvider',
-  'registerDocumentLinkProvider', 'registerDocumentPasteEditProvider',
-  'registerDocumentRangeSemanticTokensProvider', 'registerDocumentSemanticTokensProvider',
-  'registerDocumentSymbolProvider', 'registerEvaluatableExpressionProvider', 'registerFoldingRangeProvider',
-  'registerImplementationProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider',
-  'registerInlineValuesProvider', 'registerLinkedEditingRangeProvider', 'registerOnTypeFormattingEditProvider',
-  'registerReferenceProvider', 'registerRenameProvider', 'registerSelectionRangeProvider',
-  'registerSignatureHelpProvider', 'registerTypeDefinitionProvider', 'registerTypeHierarchyProvider',
-  'registerWorkspaceSymbolProvider',
+  'registerDocumentDropEditProvider', 'registerDocumentPasteEditProvider',
+  'registerEvaluatableExpressionProvider',
 ];
 
 const EVENTS = {

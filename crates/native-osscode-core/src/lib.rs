@@ -17,6 +17,7 @@
 //! editor pulls [`Notifications`] on its own thread.
 
 pub mod declarative;
+mod features;
 mod language;
 mod ui;
 pub mod workspace;
@@ -590,9 +591,14 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                 kind,
                 selector,
                 trigger_characters,
-            } => shared
-                .providers
-                .register(provider_id, kind, &selector, trigger_characters),
+                options,
+            } => shared.providers.register(
+                provider_id,
+                kind,
+                &selector,
+                trigger_characters,
+                options,
+            ),
             RuntimeMessage::UnregisterProvider { provider_id } => {
                 shared.providers.unregister(provider_id);
             }
@@ -602,6 +608,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             | RuntimeMessage::HoverResult { .. }
             | RuntimeMessage::Definitions { .. }
             | RuntimeMessage::CodeActions { .. }
+            | RuntimeMessage::Provided { .. }
             | RuntimeMessage::WillFilesEdit { .. }
             | RuntimeMessage::WillSaveEdits { .. }
             | RuntimeMessage::FormattingEdits { .. }) => {

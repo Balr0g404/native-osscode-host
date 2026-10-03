@@ -10,7 +10,7 @@ use native_osscode_api::workspace::language::{
 use native_osscode_api::workspace::{Position, Range, TextDocument, TextEdit, Uri};
 use native_osscode_protocol::{
     WireCodeAction, WireCompletionItem, WireDiagnostic, WireHover, WireLocation, WireMarkup,
-    WirePosition, WireProviderKind, WireRange, WireSelector, WireTextEdit,
+    WirePosition, WireProviderKind, WireProviderOptions, WireRange, WireSelector, WireTextEdit,
 };
 use std::sync::{Mutex, MutexGuard};
 
@@ -19,6 +19,7 @@ struct Provider {
     kind: ProviderKind,
     selector: Vec<DocumentFilter>,
     trigger_characters: Vec<String>,
+    options: WireProviderOptions,
 }
 
 /// The providers the extension has registered and not yet disposed.
@@ -38,15 +39,9 @@ impl Providers {
         kind: WireProviderKind,
         selector: &[WireSelector],
         trigger_characters: Vec<String>,
+        options: WireProviderOptions,
     ) {
-        let kind = match kind {
-            WireProviderKind::Completion => ProviderKind::Completion,
-            WireProviderKind::Hover => ProviderKind::Hover,
-            WireProviderKind::Definition => ProviderKind::Definition,
-            WireProviderKind::Formatting => ProviderKind::Formatting,
-            WireProviderKind::RangeFormatting => ProviderKind::RangeFormatting,
-            WireProviderKind::CodeActions => ProviderKind::CodeActions,
-        };
+        let kind = provider_kind(kind);
         let selector = selector
             .iter()
             .map(|filter| DocumentFilter {
@@ -62,6 +57,7 @@ impl Providers {
             kind,
             selector,
             trigger_characters,
+            options,
         });
     }
 
@@ -88,6 +84,54 @@ impl Providers {
             .collect()
     }
 
+    /// Ids of every provider of `kind`, in registration order, whatever the
+    /// document (workspace symbols have none).
+    pub(crate) fn all(&self, kind: ProviderKind) -> Vec<u64> {
+        self.list()
+            .iter()
+            .filter(|provider| provider.kind == kind)
+            .map(|provider| provider.id)
+            .collect()
+    }
+
+    /// The semantic tokens legend provider `id` registered with.
+    pub(crate) fn legend_of(&self, id: u64) -> Option<native_osscode_protocol::WireSemanticLegend> {
+        self.list()
+            .iter()
+            .find(|provider| provider.id == id)
+            .and_then(|provider| provider.options.legend.clone())
+    }
+
+    /// Whether provider `id` is registered and offers `kind`.
+    pub(crate) fn is(&self, id: u64, kind: ProviderKind) -> bool {
+        self.list()
+            .iter()
+            .any(|provider| provider.id == id && provider.kind == kind)
+    }
+
+    /// What the providers of `kind` selecting `document` declared:
+    /// `(trigger_characters, options)` of each, in registration order.
+    pub(crate) fn declared(
+        &self,
+        kind: ProviderKind,
+        document: &TextDocument,
+    ) -> Vec<(Vec<String>, WireProviderOptions)> {
+        let uri = document.uri();
+        self.list()
+            .iter()
+            .filter(|provider| {
+                provider.kind == kind
+                    && native_osscode_api::languages::selector_matches(
+                        &provider.selector,
+                        document.language_id(),
+                        uri.scheme(),
+                        uri.path(),
+                    )
+            })
+            .map(|provider| (provider.trigger_characters.clone(), provider.options.clone()))
+            .collect()
+    }
+
     /// Characters that should trigger completion in `document`.
     pub(crate) fn trigger_characters(&self, document: &TextDocument) -> Vec<String> {
         let uri = document.uri();
@@ -111,6 +155,40 @@ impl Providers {
     }
 }
 
+fn provider_kind(kind: WireProviderKind) -> ProviderKind {
+    match kind {
+        WireProviderKind::Completion => ProviderKind::Completion,
+        WireProviderKind::Hover => ProviderKind::Hover,
+        WireProviderKind::Definition => ProviderKind::Definition,
+        WireProviderKind::Formatting => ProviderKind::Formatting,
+        WireProviderKind::RangeFormatting => ProviderKind::RangeFormatting,
+        WireProviderKind::CodeActions => ProviderKind::CodeActions,
+        WireProviderKind::Declaration => ProviderKind::Declaration,
+        WireProviderKind::Implementation => ProviderKind::Implementation,
+        WireProviderKind::TypeDefinition => ProviderKind::TypeDefinition,
+        WireProviderKind::References => ProviderKind::References,
+        WireProviderKind::DocumentHighlight => ProviderKind::DocumentHighlight,
+        WireProviderKind::DocumentSymbol => ProviderKind::DocumentSymbol,
+        WireProviderKind::WorkspaceSymbol => ProviderKind::WorkspaceSymbol,
+        WireProviderKind::FoldingRange => ProviderKind::FoldingRange,
+        WireProviderKind::SelectionRange => ProviderKind::SelectionRange,
+        WireProviderKind::DocumentLink => ProviderKind::DocumentLink,
+        WireProviderKind::Rename => ProviderKind::Rename,
+        WireProviderKind::SignatureHelp => ProviderKind::SignatureHelp,
+        WireProviderKind::OnTypeFormatting => ProviderKind::OnTypeFormatting,
+        WireProviderKind::CodeLens => ProviderKind::CodeLens,
+        WireProviderKind::InlayHints => ProviderKind::InlayHints,
+        WireProviderKind::InlineCompletion => ProviderKind::InlineCompletion,
+        WireProviderKind::InlineValues => ProviderKind::InlineValues,
+        WireProviderKind::LinkedEditingRange => ProviderKind::LinkedEditingRange,
+        WireProviderKind::Color => ProviderKind::Color,
+        WireProviderKind::SemanticTokens => ProviderKind::SemanticTokens,
+        WireProviderKind::SemanticTokensRange => ProviderKind::SemanticTokensRange,
+        WireProviderKind::CallHierarchy => ProviderKind::CallHierarchy,
+        WireProviderKind::TypeHierarchy => ProviderKind::TypeHierarchy,
+    }
+}
+
 pub(crate) fn wire_position(position: Position) -> WirePosition {
     WirePosition {
         line: position.line,
@@ -125,7 +203,7 @@ pub(crate) fn wire_range(range: Range) -> WireRange {
     }
 }
 
-fn range(wire: WireRange) -> Range {
+pub(crate) fn range(wire: WireRange) -> Range {
     Range::new(
         Position::new(wire.start.line, wire.start.character),
         Position::new(wire.end.line, wire.end.character),
@@ -149,7 +227,7 @@ pub(crate) fn diagnostic(wire: &WireDiagnostic) -> Diagnostic {
     }
 }
 
-fn markup(wire: &WireMarkup) -> MarkupContent {
+pub(crate) fn markup(wire: &WireMarkup) -> MarkupContent {
     MarkupContent {
         value: wire.value.clone(),
         markdown: wire.markdown,

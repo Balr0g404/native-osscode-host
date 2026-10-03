@@ -1,0 +1,14 @@
+{
+  "name": "language-more",
+  "displayName": "More language features",
+  "description": "Fixture: every vscode.languages provider beyond completion, hover, definition and formatting.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:plaintext"
+  ]
+}

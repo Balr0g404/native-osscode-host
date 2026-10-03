@@ -561,6 +561,28 @@ impl TestHost {
             .map_err(|error| error.to_string())
     }
 
+    /// Runs any `ExtensionHost` request to completion while serving the
+    /// runtime's notifications: `host.call(|h| Box::pin(h.provide_references(..)))`.
+    /// For the language features that have no method of their own here.
+    pub fn call<'a, T>(
+        &'a mut self,
+        make: impl FnOnce(&'a ExtensionHost) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>,
+    ) -> T {
+        let Self {
+            host,
+            notifications,
+            editor,
+        } = self;
+        let request = make(host);
+        serve(request, host, notifications, editor)
+    }
+
+    /// A copy of the open document `uri`, as the editor would hand it to
+    /// `ExtensionHost::provide_*`.
+    pub fn document_snapshot(&self, uri: &Uri) -> Result<TextDocument, HostError> {
+        self.document(uri)
+    }
+
     fn document(&self, uri: &Uri) -> Result<TextDocument, HostError> {
         self.editor
             .documents

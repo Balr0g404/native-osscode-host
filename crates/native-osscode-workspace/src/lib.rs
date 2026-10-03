@@ -9,6 +9,7 @@
 
 pub mod document;
 pub mod edit;
+pub mod features;
 pub mod language;
 pub mod position;
 pub mod store;

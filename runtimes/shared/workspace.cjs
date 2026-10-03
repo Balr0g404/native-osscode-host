@@ -88,7 +88,7 @@ Uri.joinPath = (base, ...segments) => UriUtils.joinPath(base, ...segments);
 const {
   Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine,
   Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
-  SnippetString, FileEditType,
+  SnippetString, FileEditType, SymbolInformation, SymbolKind, SymbolTag,
 } = require('./vendor/vscode-types/exthost-types.cjs');
 
 // A WorkspaceEdit as the host wants it: text edits grouped by document in
@@ -675,7 +675,7 @@ module.exports = function createWorkspaceApi(send, options = {}) {
   return {
     handle,
     requestTypes,
-    api: { Disposable, EventEmitter, Uri, Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine, FileType, workspace },
+    api: { Disposable, EventEmitter, Uri, Position, Range, Selection, TextEdit, WorkspaceEdit, Location, SymbolInformation, SymbolKind, SymbolTag, EndOfLine, FileType, workspace },
   };
 };
 

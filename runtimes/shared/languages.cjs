@@ -159,8 +159,15 @@ class DiagnosticCollection {
   }
 }
 
+// Positions as unsigned integers: an extension can build `new Position(1.5, 0)`
+// or one with NaN, which the host could not read.
+const wireInt = (n) => (Number.isFinite(n) && n >= 0 ? Math.min(Math.trunc(n), 0xffffffff) : 0);
+
 function rangeToWire(range) {
-  return { start: { line: range.start.line, character: range.start.character }, end: { line: range.end.line, character: range.end.character } };
+  return {
+    start: { line: wireInt(range.start.line), character: wireInt(range.start.character) },
+    end: { line: wireInt(range.end.line), character: wireInt(range.end.character) },
+  };
 }
 
 function diagnosticToWire(diagnostic) {
@@ -255,23 +262,38 @@ function matchSelector(selector, document) {
   return best;
 }
 
+// Locations as providers return them: a Location, an array of them, or
+// `LocationLink`s (named by `targetUri` / `targetRange`).
+function locationsToWire(result) {
+  const found = result ? (Array.isArray(result) ? result : [result]) : [];
+  return found.map((entry) => ({
+    uri: (entry.targetUri || entry.uri).toString(),
+    range: rangeToWire(entry.targetSelectionRange || entry.targetRange || entry.range),
+  }));
+}
+
 const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) });
 
 module.exports = function createLanguagesApi(send, workspace) {
   const collections = new Set();
   const providers = new Map(); // id -> { kind, provider }
+  let forgetProvider; // set once the features exist
   let nextProviderId = 1;
 
-  function register(kind, selector, provider, triggerCharacters = []) {
+  function register(kind, selector, provider, triggerCharacters = [], options = undefined) {
     const provider_id = nextProviderId++;
     providers.set(provider_id, { kind, provider });
     const message = { type: 'register_provider', provider_id, kind, selector: selectorToWire(selector) };
     if (triggerCharacters.length) {
       message.trigger_characters = triggerCharacters;
     }
+    if (options && Object.keys(options).length) {
+      message.options = options;
+    }
     send(message);
     return new Disposable(() => {
       providers.delete(provider_id);
+      if (typeof forgetProvider === 'function') forgetProvider(provider_id);
       send({ type: 'unregister_provider', provider_id });
     });
   }
@@ -292,7 +314,19 @@ module.exports = function createLanguagesApi(send, workspace) {
     return entry.provider;
   }
 
+  const generated = {};
+  require('./types.cjs').install(generated);
+  const features = require('./features.cjs')({
+    register,
+    providerFor,
+    documentFor,
+    helpers: { rangeToWire, markupToWire, workspaceEditToWire, locationsToWire, NEVER_CANCELLED, classes: generated },
+  });
+
+  forgetProvider = features.forget;
+
   const languages = {
+    ...features.api,
     createDiagnosticCollection(name = `collection-${collections.size + 1}`) {
       const collection = new DiagnosticCollection(name, send, () => collections.delete(collection));
       collections.add(collection);
@@ -339,12 +373,14 @@ module.exports = function createLanguagesApi(send, workspace) {
     getLanguages: () => Promise.resolve([...new Set(workspace.textDocuments.map((d) => d.languageId))]),
   };
 
-  const requestTypes = ['provide_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
+  const requestTypes = [...features.requestTypes, 'provide_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
 
   // Answers a `provide_*` request with the response message (without its
   // id), or returns undefined for any other message.
   function handle(message) {
     switch (message.type) {
+      case 'provide':
+        return features.provide(message);
       case 'provide_completion':
         return (async () => {
           const provider = providerFor(message.provider_id, 'completion');
@@ -376,13 +412,7 @@ module.exports = function createLanguagesApi(send, workspace) {
           const provider = providerFor(message.provider_id, 'definition');
           const document = documentFor(message.uri);
           const result = await provider.provideDefinition(document, new Position(message.position.line, message.position.character), NEVER_CANCELLED);
-          const found = result ? (Array.isArray(result) ? result : [result]) : [];
-          // A LocationLink names its target by `targetUri` / `targetRange`.
-          const locations = found.map((entry) => ({
-            uri: (entry.targetUri || entry.uri).toString(),
-            range: rangeToWire(entry.targetSelectionRange || entry.targetRange || entry.range),
-          }));
-          return { type: 'definitions', locations };
+          return { type: 'definitions', locations: locationsToWire(result) };
         })();
       case 'provide_formatting':
         return (async () => {
@@ -443,6 +473,7 @@ module.exports = function createLanguagesApi(send, workspace) {
     handle,
     requestTypes,
     api: {
+      ...require('./language-types.cjs'),
       languages,
       Diagnostic,
       DiagnosticSeverity,

@@ -1,0 +1,10 @@
+{
+  "name": "language-hostile",
+  "displayName": "Language providers that misbehave",
+  "description": "Fixture: providers returning invalid numbers, deep trees, empty answers, several providers for one feature.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.0.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:plaintext"]
+}

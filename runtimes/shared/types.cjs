@@ -14,7 +14,14 @@
 
 const data = require('./vscode-types.json');
 
+// Classes are made once: every `install` hands out the same ones, so that
+// what the host builds is an `instanceof` what the extension sees.
+const made = new Map();
+
 function dataClass(name, params) {
+  if (made.has(name)) {
+    return made.get(name);
+  }
   const cls = {
     [name]: class {
       constructor(...args) {
@@ -28,6 +35,7 @@ function dataClass(name, params) {
       }
     },
   }[name];
+  made.set(name, cls);
   return cls;
 }
 
