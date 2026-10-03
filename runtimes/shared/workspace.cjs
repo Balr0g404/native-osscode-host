@@ -81,224 +81,58 @@ const { URI: Uri, Utils: UriUtils } = require('./vendor/vscode-uri/index.js');
 Uri.joinPath = (base, ...segments) => UriUtils.joinPath(base, ...segments);
 
 
-// ----------------------------------------------------- Position, Range
+// ------------------------ Position, Range, TextEdit, WorkspaceEdit, ...
+//
+// VS Code's own classes (`extHostTypes/*.ts`, MIT), bundled by
+// vendor/vscode-types/build.mjs. Only what the host uses is in the bundle.
+const {
+  Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine,
+  Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
+  SnippetString, FileEditType,
+} = require('./vendor/vscode-types/exthost-types.cjs');
 
-class Position {
-  constructor(line, character) {
-    if (line < 0) {
-      throw new Error('illegal argument: line must be non-negative');
-    }
-    if (character < 0) {
-      throw new Error('illegal argument: character must be non-negative');
-    }
-    this.line = line;
-    this.character = character;
-  }
-
-  isBefore(other) {
-    return this.compareTo(other) < 0;
-  }
-
-  isBeforeOrEqual(other) {
-    return this.compareTo(other) <= 0;
-  }
-
-  isAfter(other) {
-    return this.compareTo(other) > 0;
-  }
-
-  isAfterOrEqual(other) {
-    return this.compareTo(other) >= 0;
-  }
-
-  isEqual(other) {
-    return this.compareTo(other) === 0;
-  }
-
-  compareTo(other) {
-    return this.line - other.line || this.character - other.character;
-  }
-
-  translate(lineDelta, characterDelta) {
-    if (typeof lineDelta === 'object' && lineDelta !== null) {
-      ({ lineDelta, characterDelta } = lineDelta);
-    }
-    return new Position(this.line + (lineDelta || 0), this.character + (characterDelta || 0));
-  }
-
-  with(line, character) {
-    if (typeof line === 'object' && line !== null) {
-      ({ line, character } = line);
-    }
-    return new Position(line === undefined ? this.line : line, character === undefined ? this.character : character);
-  }
-}
-
-class Range {
-  constructor(startLineOrStart, startCharacterOrEnd, endLine, endCharacter) {
-    let start;
-    let end;
-    if (typeof startLineOrStart === 'number') {
-      start = new Position(startLineOrStart, startCharacterOrEnd);
-      end = new Position(endLine, endCharacter);
-    } else {
-      start = startLineOrStart;
-      end = startCharacterOrEnd;
-    }
-    if (start.isAfter(end)) {
-      [start, end] = [end, start];
-    }
-    this.start = start;
-    this.end = end;
-  }
-
-  get isEmpty() {
-    return this.start.isEqual(this.end);
-  }
-
-  get isSingleLine() {
-    return this.start.line === this.end.line;
-  }
-
-  contains(positionOrRange) {
-    if (positionOrRange instanceof Range) {
-      return this.contains(positionOrRange.start) && this.contains(positionOrRange.end);
-    }
-    return positionOrRange.isAfterOrEqual(this.start) && positionOrRange.isBeforeOrEqual(this.end);
-  }
-
-  isEqual(other) {
-    return this.start.isEqual(other.start) && this.end.isEqual(other.end);
-  }
-
-  intersection(other) {
-    const start = this.start.isAfter(other.start) ? this.start : other.start;
-    const end = this.end.isBefore(other.end) ? this.end : other.end;
-    return start.isAfter(end) ? undefined : new Range(start, end);
-  }
-
-  union(other) {
-    return new Range(
-      this.start.isBefore(other.start) ? this.start : other.start,
-      this.end.isAfter(other.end) ? this.end : other.end,
-    );
-  }
-
-  with(start, end) {
-    if (start && !(start instanceof Position)) {
-      ({ start, end } = start);
-    }
-    return new Range(start || this.start, end || this.end);
-  }
-}
-
-// ------------------------------------------------- TextEdit, WorkspaceEdit
-
-class TextEdit {
-  constructor(range, newText) {
-    this.range = range;
-    this.newText = newText || '';
-  }
-
-  static replace(range, newText) {
-    return new TextEdit(range, newText);
-  }
-
-  static insert(position, newText) {
-    return new TextEdit(new Range(position, position), newText);
-  }
-
-  static delete(range) {
-    return new TextEdit(range, '');
-  }
-}
-
-class WorkspaceEdit {
-  constructor() {
-    this._edits = []; // [uri, TextEdit[]], in order of first touch
-    this._operations = [];
-  }
-
-  get size() {
-    return this._edits.length;
-  }
-
-  _editsFor(uri) {
-    const key = uri.toString();
-    let entry = this._edits.find(([u]) => u.toString() === key);
-    if (!entry) {
-      entry = [uri, []];
-      this._edits.push(entry);
-    }
-    return entry[1];
-  }
-
-  replace(uri, range, newText) {
-    this._editsFor(uri).push(new TextEdit(range, newText));
-  }
-
-  insert(uri, position, newText) {
-    this._editsFor(uri).push(TextEdit.insert(position, newText));
-  }
-
-  delete(uri, range) {
-    this._editsFor(uri).push(TextEdit.delete(range));
-  }
-
-  has(uri) {
-    return this._edits.some(([u]) => u.toString() === uri.toString());
-  }
-
-  set(uri, edits) {
-    const target = this._editsFor(uri);
-    target.length = 0;
-    // Entries may be `[TextEdit, metadata]` pairs; the metadata (annotations
-    // asking for confirmation) is not used.
-    target.push(...(edits || []).map((entry) => (Array.isArray(entry) ? entry[0] : entry)));
-  }
-
-  get(uri) {
-    const entry = this._edits.find(([u]) => u.toString() === uri.toString());
-    return entry ? entry[1] : [];
-  }
-
-  entries() {
-    return this._edits.map(([uri, edits]) => [uri, [...edits]]);
-  }
-
-  createFile(uri, options) {
-    this._operations.push({ kind: 'create', uri, overwrite: !!(options && options.overwrite), ignore_if_exists: !!(options && options.ignoreIfExists) });
-  }
-
-  deleteFile(uri, options) {
-    this._operations.push({ kind: 'delete', uri, recursive: !!(options && options.recursive), ignore_if_not_exists: !!(options && options.ignoreIfNotExists) });
-  }
-
-  renameFile(oldUri, newUri, options) {
-    this._operations.push({ kind: 'rename', old_uri: oldUri, new_uri: newUri, overwrite: !!(options && options.overwrite), ignore_if_exists: !!(options && options.ignoreIfExists) });
-  }
-
-  toWire() {
-    const range = (r) => ({ start: { ...r.start }, end: { ...r.end } });
-    return {
-      text_edits: this._edits.map(([uri, edits]) => ({
-        uri: uri.toString(),
-        edits: edits.map((e) => ({ range: range(e.range), new_text: e.newText })),
-      })),
-      file_operations: this._operations.map((op) => {
-        const wire = { ...op };
-        for (const key of ['uri', 'old_uri', 'new_uri']) {
-          if (wire[key]) {
-            wire[key] = wire[key].toString();
-          }
+// A WorkspaceEdit as the host wants it: text edits grouped by document in
+// order of first touch, then file operations. VS Code keeps one flat list of
+// entries; notebook and file-with-contents entries have no meaning here and
+// are refused rather than dropped. (A `SnippetString` passed as the text of a
+// plain `replace` is not detected: it is sent as the object it is.)
+function workspaceEditToWire(edit) {
+  const range = (r) => ({
+    start: { line: r.start.line, character: r.start.character },
+    end: { line: r.end.line, character: r.end.character },
+  });
+  const documents = new Map();
+  const file_operations = [];
+  for (const entry of edit._allEntries()) {
+    switch (entry._type) {
+      case FileEditType.Text: {
+        const key = entry.uri.toString();
+        let group = documents.get(key);
+        if (!group) {
+          group = { uri: key, edits: [] };
+          documents.set(key, group);
         }
-        return wire;
-      }),
-    };
+        group.edits.push({ range: range(entry.edit.range), new_text: entry.edit.newText });
+        break;
+      }
+      case FileEditType.File: {
+        const options = entry.options || {};
+        if (!entry.from) {
+          file_operations.push({ kind: 'create', uri: entry.to.toString(), overwrite: !!options.overwrite, ignore_if_exists: !!options.ignoreIfExists });
+        } else if (!entry.to) {
+          file_operations.push({ kind: 'delete', uri: entry.from.toString(), recursive: !!options.recursive, ignore_if_not_exists: !!options.ignoreIfNotExists });
+        } else {
+          file_operations.push({ kind: 'rename', old_uri: entry.from.toString(), new_uri: entry.to.toString(), overwrite: !!options.overwrite, ignore_if_exists: !!options.ignoreIfExists });
+        }
+        break;
+      }
+      default:
+        throw new Error('snippet and notebook edits are not supported by this host');
+    }
   }
+  return { text_edits: [...documents.values()], file_operations };
 }
 
-const EndOfLine = Object.freeze({ LF: 1, CRLF: 2, 1: 'LF', 2: 'CRLF' });
 
 // -------------------------------------------------------- TextDocument
 
@@ -637,7 +471,7 @@ function createWorkspace(send, options) {
       const edit_id = nextEditId++;
       return new Promise((resolve) => {
         pendingEdits.set(edit_id, resolve);
-        send({ type: 'apply_edit', edit_id, edit: edit.toWire() });
+        send({ type: 'apply_edit', edit_id, edit: workspaceEditToWire(edit) });
       });
     },
   };
@@ -733,13 +567,13 @@ function createWorkspace(send, options) {
 }
 
 // The classes, for `languages.cjs` to build on.
-const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit };
+const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire };
 
 module.exports = function createWorkspaceApi(send, options = {}) {
   const { workspace, handle } = createWorkspace(send, options);
   return {
     handle,
-    api: { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, EndOfLine, FileType, workspace },
+    api: { Disposable, EventEmitter, Uri, Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine, FileType, workspace },
   };
 };
 

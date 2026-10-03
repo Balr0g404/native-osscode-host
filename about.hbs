@@ -25,6 +25,17 @@ below.
   `runtimes/shared/vendor/vscode-uri/LICENSE.md`. It is the URI
   implementation the Node and Deno mini-hosts expose as `vscode.Uri`.
 
+## Material from VS Code's extension host types
+
+- `runtimes/shared/vendor/vscode-types/exthost-types.cjs` is an esbuild
+  bundle of `src/vs/workbench/api/common/extHostTypes/*.ts` and the
+  `base/common` modules they import, from VS Code 1.140.0 (Microsoft, MIT).
+  Only `Position`, `Range`, `Selection`, `TextEdit`, `WorkspaceEdit`,
+  `Location`, `Diagnostic` and related enums, and `SnippetString` are
+  included; `Uri` and notebook edits are substituted as described in
+  `runtimes/shared/vendor/vscode-types/build.mjs`, which regenerates the
+  file. License: `runtimes/shared/vendor/vscode-types/LICENSE.txt`.
+
 ```text
 MIT License
 

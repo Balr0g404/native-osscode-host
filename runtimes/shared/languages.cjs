@@ -9,10 +9,8 @@
 // Providers see the documents `workspace.js` mirrors from the editor, so a
 // request for a document the editor has not opened fails with an error.
 
-const { Disposable, Position, Range, Uri } = require('./workspace.cjs').classes;
+const { Disposable, Position, Range, Uri, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire } = require('./workspace.cjs').classes;
 
-const DiagnosticSeverity = Object.freeze({ Error: 0, Warning: 1, Information: 2, Hint: 3, 0: 'Error', 1: 'Warning', 2: 'Information', 3: 'Hint' });
-const DiagnosticTag = Object.freeze({ Unnecessary: 1, Deprecated: 2, 1: 'Unnecessary', 2: 'Deprecated' });
 const CompletionItemKind = Object.freeze(
   Object.fromEntries(
     ['Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface', 'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File', 'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter']
@@ -59,21 +57,6 @@ class CodeAction {
   }
 }
 
-class Diagnostic {
-  constructor(range, message, severity = DiagnosticSeverity.Error) {
-    this.range = range;
-    this.message = message;
-    this.severity = severity;
-  }
-}
-
-class Location {
-  constructor(uri, rangeOrPosition) {
-    this.uri = uri;
-    this.range = rangeOrPosition instanceof Position ? new Range(rangeOrPosition, rangeOrPosition) : rangeOrPosition;
-  }
-}
-
 class MarkdownString {
   constructor(value = '', supportThemeIcons = false) {
     this.value = value;
@@ -93,12 +76,6 @@ class MarkdownString {
   appendCodeblock(code, language = '') {
     this.value += `\n\`\`\`${language}\n${code}\n\`\`\`\n`;
     return this;
-  }
-}
-
-class SnippetString {
-  constructor(value = '') {
-    this.value = value;
   }
 }
 
@@ -445,7 +422,7 @@ module.exports = function createLanguagesApi(send, workspace) {
             actions: actions.map((action) => {
               const wire = { title: action.title, is_preferred: !!action.isPreferred };
               if (action.kind) wire.kind = action.kind.value;
-              if (action.edit) wire.edit = action.edit.toWire();
+              if (action.edit) wire.edit = workspaceEditToWire(action.edit);
               if (action.command) {
                 // Arguments cross the wire as JSON, as the extension gave them.
                 wire.command = { command: action.command.command, title: action.command.title || action.title };
