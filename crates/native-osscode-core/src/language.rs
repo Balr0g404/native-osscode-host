@@ -102,6 +102,32 @@ impl Providers {
             .and_then(|provider| provider.options.legend.clone())
     }
 
+    /// What provider `id` offers, if it is registered.
+    pub(crate) fn kind_of(&self, id: u64) -> Option<ProviderKind> {
+        self.list()
+            .iter()
+            .find(|provider| provider.id == id)
+            .map(|provider| provider.kind)
+    }
+
+    /// Ids of the providers of `kind` whose selector admits a document of
+    /// `uri`'s scheme (virtual documents have no language yet).
+    pub(crate) fn matching_scheme(&self, kind: ProviderKind, uri: &Uri) -> Vec<u64> {
+        self.list()
+            .iter()
+            .filter(|provider| {
+                provider.kind == kind
+                    && native_osscode_api::languages::selector_matches(
+                        &provider.selector,
+                        "",
+                        uri.scheme(),
+                        uri.path(),
+                    )
+            })
+            .map(|provider| provider.id)
+            .collect()
+    }
+
     /// Whether provider `id` is registered and offers `kind`.
     pub(crate) fn is(&self, id: u64, kind: ProviderKind) -> bool {
         self.list()
@@ -186,6 +212,7 @@ fn provider_kind(kind: WireProviderKind) -> ProviderKind {
         WireProviderKind::SemanticTokensRange => ProviderKind::SemanticTokensRange,
         WireProviderKind::CallHierarchy => ProviderKind::CallHierarchy,
         WireProviderKind::TypeHierarchy => ProviderKind::TypeHierarchy,
+        WireProviderKind::TextContent => ProviderKind::TextContent,
     }
 }
 

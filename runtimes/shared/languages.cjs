@@ -9,7 +9,7 @@
 // Providers see the documents `workspace.js` mirrors from the editor, so a
 // request for a document the editor has not opened fails with an error.
 
-const { Disposable, Position, Range, Uri, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire } = require('./workspace.cjs').classes;
+const { Disposable, EventEmitter, Position, Range, Uri, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire } = require('./workspace.cjs').classes;
 
 const CompletionItemKind = Object.freeze(
   Object.fromEntries(
@@ -101,18 +101,28 @@ class Hover {
 }
 
 class DiagnosticCollection {
-  constructor(name, send, onDispose) {
+  constructor(name, send, onDispose, onChange = () => {}) {
     this.name = name;
     this._send = send;
     this._onDispose = onDispose;
+    this._onChange = onChange;
     this._entries = new Map(); // uri string -> [uri, diagnostics]
     this._disposed = false;
   }
 
   set(uriOrEntries, diagnostics) {
     if (Array.isArray(uriOrEntries)) {
-      for (const [uri, list] of uriOrEntries) {
-        this.set(uri, list);
+      // One change for the whole batch.
+      const onChange = this._onChange;
+      const uris = [];
+      this._onChange = (changed) => uris.push(...changed);
+      try {
+        for (const [uri, list] of uriOrEntries) {
+          this.set(uri, list);
+        }
+      } finally {
+        this._onChange = onChange;
+        if (uris.length) onChange(uris);
       }
       return;
     }
@@ -122,17 +132,21 @@ class DiagnosticCollection {
     }
     this._entries.set(uriOrEntries.toString(), [uriOrEntries, [...diagnostics]]);
     this._send({ type: 'set_diagnostics', collection: this.name, uri: uriOrEntries.toString(), diagnostics: diagnostics.map(diagnosticToWire) });
+    this._onChange([uriOrEntries]);
   }
 
   delete(uri) {
     if (this._entries.delete(uri.toString())) {
       this._send({ type: 'clear_diagnostics', collection: this.name, uri: uri.toString() });
+      this._onChange([uri]);
     }
   }
 
   clear() {
+    const uris = [...this._entries.values()].map(([uri]) => uri);
     this._entries.clear();
     this._send({ type: 'clear_diagnostics', collection: this.name });
+    if (uris.length) this._onChange(uris);
   }
 
   forEach(callback, thisArg) {
@@ -162,6 +176,12 @@ class DiagnosticCollection {
 // Positions as unsigned integers: an extension can build `new Position(1.5, 0)`
 // or one with NaN, which the host could not read.
 const wireInt = (n) => (Number.isFinite(n) && n >= 0 ? Math.min(Math.trunc(n), 0xffffffff) : 0);
+
+// The same document once, in the order it first appears.
+function uniqueUris(uris) {
+  const seen = new Set();
+  return uris.filter((uri) => !seen.has(uri.toString()) && seen.add(uri.toString()));
+}
 
 function rangeToWire(range) {
   return {
@@ -272,10 +292,15 @@ function locationsToWire(result) {
   }));
 }
 
+// The events of the providers that can say their answers changed (the
+// content provider's `onDidChange` is handled with it).
+const CHANGE_EVENTS = ['onDidChangeCodeLenses', 'onDidChangeInlayHints', 'onDidChangeSemanticTokens', 'onDidChangeFoldingRanges', 'onDidChangeInlineValues'];
+
 const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) });
 
 module.exports = function createLanguagesApi(send, workspace) {
   const collections = new Set();
+  const diagnosticsChanged = new EventEmitter();
   const providers = new Map(); // id -> { kind, provider }
   let forgetProvider; // set once the features exist
   let nextProviderId = 1;
@@ -290,12 +315,41 @@ module.exports = function createLanguagesApi(send, workspace) {
     if (options && Object.keys(options).length) {
       message.options = options;
     }
-    send(message);
-    return new Disposable(() => {
+    // Providers that can say what they answer changed: the editor asks again.
+    // Several changes in one turn are one message. Subscribed before the
+    // provider is announced: a provider whose event throws is not registered.
+    let changePending = false;
+    const subscriptions = [];
+    try {
+      for (const name of CHANGE_EVENTS) {
+        if (typeof provider[name] === 'function') {
+          subscriptions.push(
+            provider[name](() => {
+              if (!changePending) {
+                changePending = true;
+                setTimeout(() => {
+                  changePending = false;
+                  if (providers.has(provider_id)) send({ type: 'provider_changed', provider_id });
+                }, 0);
+              }
+            }),
+          );
+        }
+      }
+    } catch (error) {
       providers.delete(provider_id);
+      subscriptions.forEach((subscription) => subscription && subscription.dispose && subscription.dispose());
+      throw error;
+    }
+    send(message);
+    const disposable = new Disposable(() => {
+      providers.delete(provider_id);
+      subscriptions.forEach((subscription) => subscription && subscription.dispose && subscription.dispose());
       if (typeof forgetProvider === 'function') forgetProvider(provider_id);
       send({ type: 'unregister_provider', provider_id });
     });
+    Object.defineProperty(disposable, 'providerId', { value: provider_id, enumerable: false });
+    return disposable;
   }
 
   function documentFor(uri) {
@@ -328,7 +382,7 @@ module.exports = function createLanguagesApi(send, workspace) {
   const languages = {
     ...features.api,
     createDiagnosticCollection(name = `collection-${collections.size + 1}`) {
-      const collection = new DiagnosticCollection(name, send, () => collections.delete(collection));
+      const collection = new DiagnosticCollection(name, send, () => collections.delete(collection), (uris) => diagnosticsChanged.fire({ uris: uniqueUris(uris) }));
       collections.add(collection);
       return collection;
     },
@@ -352,6 +406,7 @@ module.exports = function createLanguagesApi(send, workspace) {
     registerHoverProvider: (selector, provider) => register('hover', selector, provider),
     registerDefinitionProvider: (selector, provider) => register('definition', selector, provider),
     registerDocumentFormattingEditProvider: (selector, provider) => register('formatting', selector, provider),
+    onDidChangeDiagnostics: diagnosticsChanged.event,
     match: matchSelector,
     registerDocumentRangeFormattingEditProvider: (selector, provider) => register('range_formatting', selector, provider),
     registerCodeActionsProvider: (selector, provider) => register('code_actions', selector, provider),
@@ -468,6 +523,67 @@ module.exports = function createLanguagesApi(send, workspace) {
         return undefined;
     }
   }
+
+  // `workspace.registerTextDocumentContentProvider`: virtual documents of a
+  // scheme. The editor reads them with `provide` (`text_content`); the
+  // extension reads them with `openTextDocument`, which makes them part of
+  // `workspace.textDocuments`, refreshed when the provider says they changed.
+  const contentProviders = new Map(); // scheme -> registrations, each { provider }
+  const contentOf = async (uri) => {
+    for (const { provider } of contentProviders.get(uri.scheme) || []) {
+      const text = await provider.provideTextDocumentContent(uri, NEVER_CANCELLED);
+      if (typeof text === 'string') return text;
+    }
+    return undefined;
+  };
+  workspace.registerTextDocumentContentProvider = (scheme, provider) => {
+    const registration = register('text_content', { scheme }, provider);
+    // One entry per registration, even for the same provider object.
+    const entry = { provider };
+    const entries = contentProviders.get(scheme) || [];
+    entries.push(entry);
+    contentProviders.set(scheme, entries);
+    // Changes of one document in one turn are one message.
+    const pending = new Set();
+    const changes =
+      typeof provider.onDidChange === 'function'
+        ? provider.onDidChange((uri) => {
+            if (!uri || typeof uri.toString !== 'function') return;
+            const key = uri.toString();
+            if (pending.has(key)) return;
+            pending.add(key);
+            setTimeout(async () => {
+              pending.delete(key);
+              try {
+                send({ type: 'provider_changed', provider_id: registration.providerId, uri: key });
+                if (workspace._virtualDocuments.isVirtual(uri)) {
+                  const text = await contentOf(uri);
+                  if (text !== undefined) workspace._virtualDocuments.update(uri, text);
+                }
+              } catch (error) {
+                // A provider that fails leaves the document as it was.
+                process.stderr.write(`content provider failed for ${key}: ${error && error.stack ? error.stack : error}\n`);
+              }
+            }, 0);
+          })
+        : undefined;
+    return new Disposable(() => {
+      if (changes) changes.dispose();
+      const left = (contentProviders.get(scheme) || []).filter((e) => e !== entry);
+      if (left.length) contentProviders.set(scheme, left);
+      else contentProviders.delete(scheme);
+      registration.dispose();
+    });
+  };
+  const openTextDocument = workspace.openTextDocument;
+  workspace.openTextDocument = async (target) => {
+    const uri = typeof target === 'string' ? undefined : target && (target.uri || target);
+    if (uri && typeof uri.scheme === 'string' && contentProviders.get(uri.scheme)?.length) {
+      const text = await contentOf(uri);
+      if (text !== undefined) return workspace._virtualDocuments.open(uri, text);
+    }
+    return openTextDocument(target);
+  };
 
   return {
     handle,

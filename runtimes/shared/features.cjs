@@ -149,6 +149,14 @@ module.exports = function createFeatures({ register, providerFor, documentFor, h
   // --------------------------------------------------------------- features
 
   const features = {
+    text_content: {
+      kind: 'text_content',
+      noDocument: true,
+      run: async (provider, _document, request, _id, uri) => {
+        const text = await provider.provideTextDocumentContent(Uri.parse(uri), NEVER_CANCELLED);
+        return { feature: 'text_content', text: typeof text === 'string' ? text : null };
+      },
+    },
     declaration: {
       kind: 'declaration',
       run: async (provider, document, request) => ({
@@ -510,8 +518,8 @@ module.exports = function createFeatures({ register, providerFor, documentFor, h
       throw new Error(`unknown language feature: ${message.request.feature}`);
     }
     const provider = providerFor(message.provider_id, feature.kind);
-    const document = message.uri === undefined ? undefined : documentFor(message.uri);
-    return { type: 'provided', result: await feature.run(provider, document, message.request, message.provider_id) };
+    const document = message.uri === undefined || feature.noDocument ? undefined : documentFor(message.uri);
+    return { type: 'provided', result: await feature.run(provider, document, message.request, message.provider_id, message.uri) };
   }
 
   // ------------------------------------------------------------ registration

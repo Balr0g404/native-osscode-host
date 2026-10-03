@@ -29,7 +29,7 @@ use native_osscode_theme::color_theme::ColorTheme;
 use native_osscode_theme::editor_theme::EditorTheme;
 use native_osscode_theme::file_icon_theme::FileIconTheme;
 use native_osscode_theme::product_icon_theme::ProductIconTheme;
-use native_osscode_workspace::language::Diagnostic;
+use native_osscode_workspace::language::{Diagnostic, ProviderKind};
 use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use std::path::Path;
 
@@ -107,6 +107,11 @@ pub trait LanguageHost {
     /// `delete(uri)` when `uri` is given; otherwise `clear()` or
     /// `dispose()`: `collection` reports nothing at all.
     fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>);
+    /// What a provider of `kind` answers has changed (its code lenses,
+    /// inlay hints, semantic tokens or folding ranges, or — with `uri` —
+    /// the text of one virtual document): ask again for what is shown.
+    /// Ignored unless overridden.
+    fn provider_changed(&self, _kind: ProviderKind, _uri: Option<&Uri>) {}
 }
 
 /// A [`LanguageHost`] that ignores every diagnostic.

@@ -663,6 +663,58 @@ function createWorkspace(send, options) {
     }
   }
 
+  // Documents the extension's content providers make up (`virtual:` and the
+  // like): kept in `documents` like the editor's, but the shim owns them. At
+  // most MAX_VIRTUAL stay open; the oldest are closed to make room.
+  const MAX_VIRTUAL = 256;
+  const virtual = new Map(); // uri string -> the document the shim made
+  // Whether `key` is still the shim's own document: the editor may have
+  // opened (or closed and reopened) a document with the same uri since.
+  const owned = (key) => virtual.has(key) && documents.get(key) === virtual.get(key);
+  Object.defineProperty(workspace, '_virtualDocuments', {
+    enumerable: false,
+    value: {
+      open(uri, text) {
+        const key = uri.toString();
+        const known = documents.get(key);
+        if (known) {
+          this.update(uri, text);
+          return known;
+        }
+        for (const old of [...virtual.keys()]) {
+          if (!owned(old)) virtual.delete(old);
+        }
+        while (virtual.size >= MAX_VIRTUAL) {
+          const [oldest, gone] = virtual.entries().next().value;
+          virtual.delete(oldest);
+          documents.delete(oldest);
+          gone.isClosed = true;
+          closed.fire(gone);
+        }
+        const document = new TextDocument(uri, 'plaintext', 1, text);
+        documents.set(key, document);
+        virtual.set(key, document);
+        opened.fire(document);
+        return document;
+      },
+      // The new text replaces the old one as a whole. Does nothing to a
+      // document the editor owns.
+      update(uri, text) {
+        const key = uri.toString();
+        const document = documents.get(key);
+        if (!document || !owned(key) || document._text === text) {
+          return;
+        }
+        const old = document._text;
+        const range = new Range(document.positionAt(0), document.positionAt(old.length));
+        document._set(text);
+        document.version += 1;
+        changed.fire({ document, contentChanges: [{ range, rangeOffset: 0, rangeLength: old.length, text }], reason: undefined });
+      },
+      isVirtual: (uri) => owned(uri.toString()),
+    },
+  });
+
   const requestTypes = ['will_change_files', 'will_save'];
   return { workspace, handle, requestTypes };
 }

@@ -153,6 +153,8 @@ pub enum ProviderKind {
     SemanticTokensRange,
     CallHierarchy,
     TypeHierarchy,
+    /// `registerTextDocumentContentProvider`: virtual documents of a scheme.
+    TextContent,
 }
 
 /// A command an editor runs, as `vscode.Command`.

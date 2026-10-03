@@ -64,10 +64,6 @@ fn launch(
         .find(|fit| fit.runtime.eq_ignore_ascii_case("node"))
         .unwrap();
     assert_eq!(node.support, Level::Supported, "{}", report.to_text());
-    // What the host cannot do for it is named, not hidden: language features
-    // other than diagnostics, completion, hover, definition, formatting and
-    // code actions are not routed to the editor yet.
-    assert!(report.blocked, "{}", report.to_text());
 
     let installed = Installer::new(scratch.0.join("extensions"))
         .install(&Vsix::open(&path).expect("open VSIX"), IfInstalled::Replace)
@@ -101,6 +97,8 @@ fn channel_text(host: &TestHost, channel: &str) -> String {
 fn yaml_language_server_reports_diagnostics_and_formats() {
     let work = TempDir::new("yaml");
     let (mut host, report) = launch("redhat.vscode-yaml-1.24.0.vsix", &work.0, &work);
+    // Every API the extension uses is routed to the editor now.
+    assert!(!report.blocked, "{}", report.to_text());
     assert_eq!(report.id, "redhat.vscode-yaml");
 
     let file = work.0.join("config.yaml");
@@ -174,6 +172,9 @@ fn eslint_server_reports_diagnostics_and_quick_fixes() {
     );
     let scratch = TempDir::new("eslint");
     let (mut host, report) = launch("dbaeumer.vscode-eslint-3.0.34.vsix", &project, &scratch);
+    // What the host cannot do for it is named, not hidden: a terminal and a
+    // task provider are not routed to the editor.
+    assert!(report.blocked, "{}", report.to_text());
     assert_eq!(report.id, "dbaeumer.vscode-eslint");
 
     // ESLint activates when the editor has started.

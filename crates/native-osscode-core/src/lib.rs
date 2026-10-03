@@ -158,6 +158,13 @@ pub enum Notification {
         collection: String,
         uri: Option<Uri>,
     },
+    /// What a provider answers changed (`onDidChangeCodeLenses`, ...):
+    /// the editor should ask again. `uri` names a virtual document whose
+    /// text changed.
+    ProviderChanged {
+        kind: ProviderKind,
+        uri: Option<Uri>,
+    },
 }
 
 /// The outcome of a [`Notification::ApplyEdit`], to hand to
@@ -236,6 +243,9 @@ impl Notification {
                 editor
                     .languages()
                     .clear_diagnostics(collection, uri.as_ref());
+            }
+            Notification::ProviderChanged { kind, uri } => {
+                editor.languages().provider_changed(*kind, uri.as_ref());
             }
         }
         None
@@ -601,6 +611,14 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             ),
             RuntimeMessage::UnregisterProvider { provider_id } => {
                 shared.providers.unregister(provider_id);
+            }
+            RuntimeMessage::ProviderChanged { provider_id, uri } => {
+                // A provider that is not (or no longer) registered has
+                // nothing to refresh.
+                if let Some(kind) = shared.providers.kind_of(provider_id) {
+                    let uri = uri.as_deref().and_then(|uri| Uri::parse(uri).ok());
+                    notify(Notification::ProviderChanged { kind, uri });
+                }
             }
             response @ (RuntimeMessage::Activated { .. }
             | RuntimeMessage::CommandExecuted { .. }

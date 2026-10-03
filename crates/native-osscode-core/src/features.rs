@@ -1087,4 +1087,36 @@ impl ExtensionHost {
         };
         self.related(item, request, "subtypes").await
     }
+
+    /// `TextDocumentContentProvider`: the text of the virtual document
+    /// `uri`, from the first provider registered for its scheme that has
+    /// some. `None` when no provider is registered for the scheme.
+    pub async fn provide_text_content(&self, uri: &Uri) -> Result<Option<String>, HostError> {
+        let mut first_error = None;
+        for provider_id in self
+            .shared
+            .providers
+            .matching_scheme(ProviderKind::TextContent, uri)
+        {
+            match self
+                .feature(
+                    provider_id,
+                    Some(uri.to_string()),
+                    WireFeatureRequest::TextContent,
+                    "document content",
+                )
+                .await
+            {
+                Ok(WireFeatureResult::TextContent { text: Some(text) }) => return Ok(Some(text)),
+                Ok(_) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(None),
+        }
+    }
 }

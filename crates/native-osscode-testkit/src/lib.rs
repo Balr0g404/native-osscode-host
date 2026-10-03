@@ -82,6 +82,8 @@ pub struct TestEditor {
     diagnostics: RefCell<Vec<(String, Uri, Vec<Diagnostic>)>>,
     /// Questions extensions asked, in order.
     asks: RefCell<Vec<Ask>>,
+    /// `(kind, uri)` of each "ask again" the extension's providers sent.
+    provider_changes: RefCell<Vec<(ProviderKind, Option<Uri>)>>,
     /// The answers to give to the next questions, in order; a question
     /// beyond them is dismissed.
     answers: RefCell<std::collections::VecDeque<Answer>>,
@@ -92,6 +94,11 @@ pub struct TestEditor {
 }
 
 impl TestEditor {
+    /// Providers that said what they answer changed, in order.
+    pub fn provider_changes(&self) -> Vec<(ProviderKind, Option<Uri>)> {
+        self.provider_changes.borrow().clone()
+    }
+
     /// Questions extensions asked (quick picks, dialogs, links), in order.
     pub fn asks(&self) -> Vec<Ask> {
         self.asks.borrow().clone()
@@ -278,6 +285,12 @@ impl LanguageHost for TestEditor {
         if !diagnostics.is_empty() {
             all.push((collection.to_owned(), uri.clone(), diagnostics.to_vec()));
         }
+    }
+
+    fn provider_changed(&self, kind: ProviderKind, uri: Option<&Uri>) {
+        self.provider_changes
+            .borrow_mut()
+            .push((kind, uri.cloned()));
     }
 
     fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {

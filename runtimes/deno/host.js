@@ -36,6 +36,15 @@ if (!extensionDir) {
   process.exit(1);
 }
 
+// What extension code throws without catching, or rejects without handling,
+// is logged and the host goes on, as VS Code's extension host does.
+process.on('unhandledRejection', (reason) => {
+  process.stderr.write(`unhandled rejection: ${reason && reason.stack ? reason.stack : reason}\n`);
+});
+process.on('uncaughtException', (error) => {
+  process.stderr.write(`uncaught exception: ${error && error.stack ? error.stack : error}\n`);
+});
+
 const commands = new Map();
 
 function send(message) {

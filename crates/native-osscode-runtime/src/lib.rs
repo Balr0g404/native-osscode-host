@@ -200,6 +200,10 @@ pub const SHIM_APIS: &[&str] = &[
     "languages.registerTypeDefinitionProvider",
     "languages.registerTypeHierarchyProvider",
     "languages.registerWorkspaceSymbolProvider",
+    // Providers say when their answers change; content providers make
+    // virtual documents; diagnostics collections report their changes.
+    "languages.onDidChangeDiagnostics",
+    "workspace.registerTextDocumentContentProvider",
 ];
 
 /// Classes and enums of `vscode.d.ts` that are plain data (constructor

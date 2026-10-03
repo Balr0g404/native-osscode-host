@@ -1,0 +1,10 @@
+{
+  "name": "provider-events",
+  "displayName": "Provider change events and content providers",
+  "description": "Fixture: onDidChangeCodeLenses/InlayHints/SemanticTokens/FoldingRanges, onDidChangeDiagnostics, TextDocumentContentProvider.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.0.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onCommand:events.fire", "onCommand:events.diagnostics", "onCommand:events.openVirtual", "onCommand:events.changeVirtual", "onCommand:events.read", "onCommand:events.dispose", "onCommand:events.failing", "onCommand:events.registerBroken", "onCommand:events.twice", "onCommand:events.textOf", "onLanguage:plaintext"]
+}

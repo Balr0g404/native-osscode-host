@@ -25,7 +25,6 @@ const EVENTS = {
     'onDidCloseNotebookDocument', 'onDidChangeNotebookDocument', 'onDidSaveNotebookDocument',
     'onDidGrantWorkspaceTrust',
   ],
-  languages: ['onDidChangeDiagnostics'],
   window: [
     'onDidChangeTextEditorSelection',
     'onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState', 'onDidOpenTerminal',
@@ -92,7 +91,6 @@ module.exports = function addAccepted(api) {
       define(namespace, name, new EventEmitter().event);
     }
   }
-  define('workspace', 'registerTextDocumentContentProvider', () => new Disposable(() => {}));
   define('workspace', 'registerFileSystemProvider', () => new Disposable(() => {}));
   define('workspace', 'notebookDocuments', []);
   api.tasks = api.tasks || {};

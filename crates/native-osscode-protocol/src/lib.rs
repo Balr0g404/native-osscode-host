@@ -214,6 +214,7 @@ pub enum WireProviderKind {
     SemanticTokensRange,
     CallHierarchy,
     TypeHierarchy,
+    TextContent,
 }
 
 /// A `DocumentFilter` on the wire.
@@ -536,6 +537,8 @@ pub enum WireFeatureRequest {
     PrepareTypeHierarchy { position: WirePosition },
     Supertypes { item: WireHierarchyItem },
     Subtypes { item: WireHierarchyItem },
+    /// The text of the virtual document `uri` (`TextDocumentContentProvider`).
+    TextContent,
 }
 
 /// What a provider answered. The variant matches the request's feature.
@@ -579,6 +582,10 @@ pub enum WireFeatureResult {
     HierarchyItems { items: Vec<WireHierarchyItem> },
     IncomingCalls { calls: Vec<WireIncomingCall> },
     OutgoingCalls { calls: Vec<WireOutgoingCall> },
+    TextContent {
+        #[serde(default)]
+        text: Option<String>,
+    },
 }
 
 /// `DocumentHighlight`: `kind` is Text = 0, Read = 1, Write = 2.
@@ -959,6 +966,16 @@ pub enum RuntimeMessage {
         #[serde(default, skip_serializing_if = "WireProviderOptions::is_empty")]
         options: WireProviderOptions,
     },
+    /// Notification: what provider `provider_id` answers has changed
+    /// (`onDidChangeCodeLenses`, `onDidChangeInlayHints`,
+    /// `onDidChangeSemanticTokens`, `onDidChangeFoldingRanges`,
+    /// `onDidChange` of a content provider...): ask it again. `uri` names
+    /// the one virtual document that changed, for a content provider.
+    ProviderChanged {
+        provider_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+    },
     /// Notification: the extension disposed a provider.
     UnregisterProvider { provider_id: u64 },
     /// Notification: the extension asks the user or the desktop something
@@ -1040,6 +1057,7 @@ impl RuntimeMessage {
             | RuntimeMessage::ClearDiagnostics { .. }
             | RuntimeMessage::RegisterProvider { .. }
             | RuntimeMessage::Ask { .. }
+            | RuntimeMessage::ProviderChanged { .. }
             | RuntimeMessage::UnregisterProvider { .. } => None,
         }
     }
@@ -1083,6 +1101,19 @@ pub mod jsonl {
         reader: &mut R,
         max_bytes: usize,
     ) -> io::Result<Option<T>> {
+        read_message_recovering(reader, max_bytes, |_, _| None)
+    }
+
+    /// Like [`read_message_with_limit`], but a line that is valid JSON and
+    /// not a valid `T` is first offered to `recover` with the parsed JSON
+    /// and the decoding error: it may turn it into a message (an error
+    /// response to the request the line names, say). Only when it returns
+    /// `None` is the line reported as [`io::ErrorKind::InvalidData`].
+    pub fn read_message_recovering<R: BufRead, T: for<'de> Deserialize<'de>>(
+        reader: &mut R,
+        max_bytes: usize,
+        recover: impl Fn(&serde_json::Value, &serde_json::Error) -> Option<T>,
+    ) -> io::Result<Option<T>> {
         loop {
             let Some(line) = read_line(reader, max_bytes)? else {
                 return Ok(None);
@@ -1091,9 +1122,18 @@ pub mod jsonl {
             if trimmed.is_empty() {
                 continue;
             }
-            let message = serde_json::from_slice(trimmed)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            return Ok(Some(message));
+            return match serde_json::from_slice(trimmed) {
+                Ok(message) => Ok(Some(message)),
+                Err(error) => {
+                    let recovered = serde_json::from_slice::<serde_json::Value>(trimmed)
+                        .ok()
+                        .and_then(|value| recover(&value, &error));
+                    match recovered {
+                        Some(message) => Ok(Some(message)),
+                        None => Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+                    }
+                }
+            };
         }
     }
 
@@ -1138,6 +1178,28 @@ pub mod jsonl {
         }
         Ok(Some(line))
     }
+}
+
+/// A line from the runtime that names a request (`"id"`) but cannot be
+/// decoded — an answer carrying a value the host cannot read — becomes an
+/// error response to that request, so that it fails at once instead of
+/// waiting for its timeout.
+fn unreadable_response(
+    value: &serde_json::Value,
+    error: &serde_json::Error,
+) -> Option<RuntimeMessage> {
+    let id = value.get("id")?.as_u64()?;
+    let kind = value
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .map(|kind| &kind[..kind.floor_char_boundary(40)])
+        .unwrap_or("message");
+    let mut reason = error.to_string();
+    reason.truncate(reason.floor_char_boundary(300));
+    Some(RuntimeMessage::Error {
+        id: Some(RequestId(id)),
+        message: format!("unreadable {kind} from the runtime: {reason}"),
+    })
 }
 
 /// Host side of a bidirectional channel to an extension runtime (PLAN.md
@@ -1259,8 +1321,11 @@ impl JsonLinesTransport {
         // `closer` keeps the channel connected, so the end of the stream
         // is signalled explicitly rather than by the sender disappearing.
         std::thread::spawn(move || loop {
-            let message =
-                match jsonl::read_message_with_limit(&mut reader, limits.max_message_bytes) {
+            let message = match jsonl::read_message_recovering(
+                &mut reader,
+                limits.max_message_bytes,
+                unreadable_response,
+            ) {
                     Ok(Some(message)) => Ok(message),
                     Ok(None) => {
                         let _ = incoming_sender.send(Incoming::Closed);
@@ -1661,6 +1726,35 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_unreadable_answer_to_a_request_fails_that_request() {
+        // A value out of range for its field: valid JSON, not a valid message.
+        let input = b"{\"type\":\"provided\",\"id\":5,\"result\":{\"feature\":\"folding_ranges\",\"ranges\":[{\"start\":-1,\"end\":2}]}}\n\
+{\"type\":\"activated\",\"id\":6}\n";
+        let transport = JsonLinesTransport::new(BufReader::new(&input[..]), SharedBuf::default());
+        let timeout = Duration::from_secs(5);
+        match transport.recv_timeout(timeout).unwrap() {
+            Some(RuntimeMessage::Error { id: Some(RequestId(5)), message }) => {
+                assert!(message.starts_with("unreadable provided from the runtime"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // The stream goes on.
+        assert_eq!(
+            transport.recv_timeout(timeout).unwrap(),
+            Some(RuntimeMessage::Activated { id: RequestId(6) })
+        );
+    }
+
+    #[test]
+    fn an_unreadable_line_without_a_request_is_still_reported_as_such() {
+        for line in [&b"{\"type\":\"provided\",\"result\":1}\n"[..], b"{\"type\":\"nonsense\",\"id\":\"x\"}\n", b"not json\n"] {
+            let transport = JsonLinesTransport::new(BufReader::new(line), SharedBuf::default());
+            let error = transport.recv_timeout(Duration::from_secs(5)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{line:?}");
+        }
     }
 
     #[test]
