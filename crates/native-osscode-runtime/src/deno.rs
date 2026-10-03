@@ -46,10 +46,13 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     vscode_esm_import: Support::Unsupported,
     // Deno denies filesystem/network/env/process/FFI access by default and
     // grants it back per flag (PLAN.md §25), but today's host is launched
-    // with unscoped `--allow-read --allow-run --allow-env --allow-ffi` (see
-    // `launch` below). Only writing files and the network are actually
-    // denied, and any subprocess (`--allow-run`) or native code
-    // (`--allow-ffi`) escapes even that: permissions are partial and there
+    // with unscoped `--allow-read --allow-write --allow-run --allow-env
+    // --allow-ffi --allow-sys` (see `launch` below). `--allow-write` and
+    // `--allow-sys` are needed by the shared environment API (storage
+    // directories, `machineId` from the hostname); Deno 2.9 refuses them
+    // otherwise. Only the network stays denied, and any subprocess
+    // (`--allow-run`) or native code (`--allow-ffi`) escapes even that:
+    // permissions are partial and there
     // is no sandbox. Per-extension permission scoping is M21; upgrade these
     // only once the flags granted are the ones enforced.
     permissions: Support::Partial,
@@ -131,6 +134,8 @@ impl ExtensionRuntime for DenoRuntime {
             .arg("--allow-run")
             .arg("--allow-env")
             .arg("--allow-ffi")
+            .arg("--allow-sys")
+            .arg("--allow-write")
             .arg(&self.host_script)
             .arg(extension_dir);
         let mut child = platform.spawn(&spec)?;

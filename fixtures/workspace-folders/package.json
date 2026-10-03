@@ -1,0 +1,21 @@
+{
+  "name": "workspace-folders",
+  "displayName": "Workspace Folders",
+  "description": "M12 fixture used by native-osscode-testkit's end-to-end tests: vscode.workspace.workspaceFolders, onDidChangeWorkspaceFolders, and getWorkspaceFolder.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:workspaceFolders.report",
+    "onCommand:workspaceFolders.reportNested"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "workspaceFolders.report", "title": "Workspace Folders: Report" },
+      { "command": "workspaceFolders.reportNested", "title": "Workspace Folders: Report Nested Match" }
+    ]
+  }
+}
