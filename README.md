@@ -50,6 +50,12 @@ runtimes/
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
+├── shared/vendor/vscode-uri/   `vscode.Uri`: vscode-uri 3.2.0, unmodified (M13)
+├── shared/vendor/vscode-types/ Position, Range, TextEdit, WorkspaceEdit, Diagnostic, ... from VS Code 1.140.0's
+│                               extHostTypes, esbuild-bundled by `build.mjs` (M13). Kept to 41 KB on purpose:
+│                               the whole of extHostTypes costs +10 MB RSS, VS Code's `Emitter` +1 MB, and
+│                               `MarkdownString` +150 KB, so `EventEmitter`, `Disposable` and `MarkdownString`
+│                               stay hand-written.
 ├── shared/types.cjs            Data classes and enums generated from vscode.d.ts (`gen-types.py` → `vscode-types.json`)
 └── shared/languages.cjs        `vscode.languages` shim (diagnostics, completion, hover, definition, formatting)
 
