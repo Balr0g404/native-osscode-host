@@ -23,7 +23,6 @@
 const nodeFs = require('fs');
 const nodePath = require('path');
 
-const isWindows = process.platform === 'win32';
 
 class Disposable {
   constructor(callOnDispose) {
@@ -75,146 +74,12 @@ class EventEmitter {
 
 // ---------------------------------------------------------------- Uri
 
-const ENCODE_KEEP = /[A-Za-z0-9\-._~]/;
+// VS Code's own URI implementation, vendored unmodified from vscode-uri 3.2.0
+// (MIT, see vendor/vscode-uri): parsing, escaping, Windows drive letters and
+// UNC paths behave as they do for an extension running inside VS Code.
+const { URI: Uri, Utils: UriUtils } = require('./vendor/vscode-uri/index.js');
+Uri.joinPath = (base, ...segments) => UriUtils.joinPath(base, ...segments);
 
-function encode(text, { path = false, authority = false } = {}) {
-  let out = '';
-  for (const ch of text) {
-    if (ENCODE_KEEP.test(ch) || (path && ch === '/') || (authority && '[]:'.includes(ch))) {
-      out += ch;
-    } else {
-      out += encodeURIComponent(ch).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-    }
-  }
-  return out;
-}
-
-// Tolerant like VS Code's: a malformed escape stays as written.
-function decode(text) {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text.replace(/(%[0-9A-Fa-f]{2})+/g, (run) => {
-      try {
-        return decodeURIComponent(run);
-      } catch {
-        return run;
-      }
-    });
-  }
-}
-
-class Uri {
-  constructor(scheme, authority, path, query, fragment) {
-    scheme = scheme || 'file';
-    if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme)) {
-      throw new Error(`[UriError]: Scheme contains illegal characters: ${scheme}`);
-    }
-    authority = authority || '';
-    path = path || '';
-    if (['https', 'http', 'file'].includes(scheme) && !path.startsWith('/')) {
-      path = '/' + path;
-    }
-    if (authority) {
-      if (path && !path.startsWith('/')) {
-        throw new Error('[UriError]: If a URI contains an authority component, then the path component must either be empty or begin with a slash ("/") character');
-      }
-    } else if (path.startsWith('//')) {
-      throw new Error('[UriError]: If a URI does not contain an authority component, then the path cannot begin with two slash characters ("//")');
-    }
-    this.scheme = scheme;
-    this.authority = authority;
-    this.path = path;
-    this.query = query || '';
-    this.fragment = fragment || '';
-  }
-
-  static parse(value) {
-    const match = /^(?:([^:/?#]+?):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?/.exec(value);
-    return new Uri(
-      match[1] || '',
-      decode(match[2] || ''),
-      decode(match[3] || ''),
-      decode(match[4] || ''),
-      decode(match[5] || ''),
-    );
-  }
-
-  static file(path) {
-    let authority = '';
-    if (isWindows) {
-      path = path.replace(/\\/g, '/');
-    }
-    if (path.startsWith('//') && !path.startsWith('///')) {
-      const index = path.indexOf('/', 2);
-      authority = index === -1 ? path.slice(2) : path.slice(2, index);
-      path = index === -1 ? '/' : path.slice(index);
-    } else if (path.startsWith('//')) {
-      path = '/' + path.replace(/^\/+/, '');
-    }
-    if (!path.startsWith('/')) {
-      path = '/' + path;
-    }
-    return new Uri('file', authority, path, '', '');
-  }
-
-  // Like VS Code's: segments are joined with `/`, then `.` and `..` resolve.
-  static joinPath(base, ...segments) {
-    const joined = nodePath.posix.normalize([base.path || '/', ...segments].join('/'));
-    return base.with({ path: joined });
-  }
-
-  static from(components) {
-    return new Uri(components.scheme, components.authority, components.path, components.query, components.fragment);
-  }
-
-  with(change) {
-    const pick = (key) => (change[key] === undefined ? this[key] : change[key] || '');
-    return new Uri(pick('scheme'), pick('authority'), pick('path'), pick('query'), pick('fragment'));
-  }
-
-  get fsPath() {
-    let value;
-    if (this.authority && this.path.length > 1 && this.scheme === 'file') {
-      value = `//${this.authority}${this.path}`;
-    } else if (/^\/[A-Za-z]:/.test(this.path)) {
-      value = this.path[1].toLowerCase() + this.path.slice(2);
-    } else {
-      value = this.path;
-    }
-    return isWindows ? value.replace(/\//g, '\\') : value;
-  }
-
-  toString() {
-    let out = this.scheme + ':';
-    if (this.authority || this.scheme === 'file') {
-      out += '//';
-    }
-    if (this.authority) {
-      const at = this.authority.lastIndexOf('@');
-      if (at !== -1) {
-        out += encode(this.authority.slice(0, at), { authority: true }) + '@';
-      }
-      out += encode(this.authority.slice(at + 1).toLowerCase(), { authority: true });
-    }
-    if (this.path) {
-      out += /^\/[A-Za-z]:/.test(this.path)
-        ? `/${this.path[1].toLowerCase()}%3A${encode(this.path.slice(3), { path: true })}`
-        : encode(this.path, { path: true });
-    }
-    if (this.query) {
-      out += '?' + encode(this.query);
-    }
-    if (this.fragment) {
-      out += '#' + encode(this.fragment);
-    }
-    return out;
-  }
-
-  toJSON() {
-    return { scheme: this.scheme, authority: this.authority, path: this.path, query: this.query, fragment: this.fragment };
-  }
-}
 
 // ----------------------------------------------------- Position, Range
 

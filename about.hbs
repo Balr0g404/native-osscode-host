@@ -18,6 +18,13 @@ below.
   `529ee19061e6723e0a640fe432e57c69d50a4f4f`) by
   `crates/native-osscode-theme/scripts/generate_icon_registry.py`.
 
+## Material from vscode-uri
+
+- `runtimes/shared/vendor/vscode-uri/index.js` is the UMD bundle of
+  `vscode-uri` 3.2.0 (Microsoft, MIT), unmodified, with its license in
+  `runtimes/shared/vendor/vscode-uri/LICENSE.md`. It is the URI
+  implementation the Node and Deno mini-hosts expose as `vscode.Uri`.
+
 ```text
 MIT License
 
