@@ -719,6 +719,8 @@ pub trait EditorHost {
 
 Aucun type Zed ou spécifique OS.
 
+`EditorHost` est le binding Rust de cette API. L’API de référence est indépendante du langage de l’éditeur : voir M23.
+
 ---
 
 # 21. Protocole
@@ -1394,22 +1396,20 @@ Kate            plugins C++ (KTextEditor, Qt)   plugin C++
 
 À envisager ensuite : Lapce (Rust), Neovim (Lua / RPC), Helix, Emacs.
 
-### Question d’architecture
+### Principe
 
-`EditorHost` est un trait Rust : un IDE qui n’est pas écrit en Rust ne peut pas l’implémenter directement. Deux voies à comparer par un spike, avant de choisir :
+`native-vscode-host` est un pont : il expose une API que n’importe quel IDE peut utiliser, quelle que soit sa technologie (§1, §42 : « éditeur-agnostique »). L’API de référence est donc indépendante du langage : c’est un protocole. Le trait Rust `EditorHost` (§20) n’en est que le binding natif, en processus, pour un IDE écrit en Rust.
 
-```text
-1. Daemon
-   native-vscode-host en processus séparé, joint par socket / Named Pipe.
-   Le protocole JSON Lines des runtimes (§21) est étendu côté éditeur :
-   l’adapter reste minimal et écrit dans le langage de l’IDE.
+Ce qui existe aujourd’hui : le protocole de §21 relie le host aux runtimes d’extensions. Il manque son pendant côté éditeur, c’est-à-dire ce qu’un IDE reçoit (notifications, demandes d’invite, applyEdit) et ce qu’il envoie (documents, dossiers, événements, demandes de providers). Ce sont aujourd’hui les méthodes et notifications de `ExtensionHost` / `EditorHost` ; M23 les expose en un contrat neutre.
 
-2. Bibliothèque C ABI (cdylib)
-   Chargée dans le processus de l’éditeur, sans processus supplémentaire.
-   Plus compacte en mémoire, mais plus couplée à chaque IDE.
-```
+Travail à faire :
 
-Critères de choix : mémoire ajoutée (important pour des éditeurs légers comme Geany), latence, stabilité de l’ABI, simplicité de l’adapter, isolation d’un crash du runtime.
+* spécifier ce protocole éditeur ↔ host (messages, versions, erreurs), à partir de ce que `EditorHost` et `ExtensionHost` font déjà ;
+* le servir par un transport (socket / Named Pipe, §21) depuis un processus `native-vscode-host` ;
+* garder `EditorHost` comme binding Rust, une implémentation parmi d’autres du même contrat ;
+* évaluer, seulement si un IDE l’exige, une bibliothèque C (cdylib) pour l’embarquer dans son processus.
+
+Critères d’évaluation : mémoire ajoutée (important pour des éditeurs légers comme Geany), latence, simplicité de l’adapter, isolation d’un crash du runtime, stabilité et versionnage du contrat.
 
 ### Étapes par IDE
 
