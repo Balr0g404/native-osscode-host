@@ -1,0 +1,17 @@
+[package]
+name = "native-osscode-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Extension registries (Open VSX, or any server speaking its API): search, release lookup, verified download and install (PLAN.md M19)."
+
+[dependencies]
+native-osscode-manifest = { path = "../native-osscode-manifest" }
+native-osscode-vsix = { path = "../native-osscode-vsix" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+sha2 = "0.10"

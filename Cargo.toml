@@ -9,6 +9,7 @@ members = [
     "crates/native-osscode-manifest",
     "crates/native-osscode-platform",
     "crates/native-osscode-protocol",
+    "crates/native-osscode-registry",
     "crates/native-osscode-runtime",
     "crates/native-osscode-testkit",
     "crates/native-osscode-theme",
