@@ -1379,6 +1379,58 @@ Le choix final dépend des benchmarks et de la base de compatibilité.
 
 ---
 
+## M23 — Intégration dans d’autres IDE
+
+Objectif : vérifier que `native-vscode-host` est réellement réutilisable par des éditeurs construits sur des technologies différentes, sans modifier le cœur ni l’API `EditorHost`.
+
+Candidats initiaux (technologies d’extension à confirmer au début du jalon) :
+
+```text
+IDE             Extensions de l’éditeur         Adapter probable
+Sublime Text    plugins Python                  package Python + daemon
+Geany           plugins C (GTK, Scintilla)      plugin C
+Kate            plugins C++ (KTextEditor, Qt)   plugin C++
+```
+
+À envisager ensuite : Lapce (Rust), Neovim (Lua / RPC), Helix, Emacs.
+
+### Question d’architecture
+
+`EditorHost` est un trait Rust : un IDE qui n’est pas écrit en Rust ne peut pas l’implémenter directement. Deux voies à comparer par un spike, avant de choisir :
+
+```text
+1. Daemon
+   native-vscode-host en processus séparé, joint par socket / Named Pipe.
+   Le protocole JSON Lines des runtimes (§21) est étendu côté éditeur :
+   l’adapter reste minimal et écrit dans le langage de l’IDE.
+
+2. Bibliothèque C ABI (cdylib)
+   Chargée dans le processus de l’éditeur, sans processus supplémentaire.
+   Plus compacte en mémoire, mais plus couplée à chaque IDE.
+```
+
+Critères de choix : mémoire ajoutée (important pour des éditeurs légers comme Geany), latence, stabilité de l’ABI, simplicité de l’adapter, isolation d’un crash du runtime.
+
+### Étapes par IDE
+
+* Hello World : une commande d’extension VS Code déclenche une notification dans l’IDE ;
+* documents, diagnostics, formatage (M10–M11) ;
+* thèmes et grammaires déclaratifs, convertis vers le format propre à l’IDE si cela a un sens ;
+* matrice de couverture `EditorHost` × IDE : ce qui est supporté, partiel, impossible.
+
+### Licences
+
+Chaque adapter est un projet séparé. Sa licence doit être compatible avec celle de l’éditeur visé ; le cœur reste `MIT OR Apache-2.0` (§8). Un adapter pour un éditeur propriétaire n’impose aucune licence au cœur.
+
+### Hors périmètre
+
+* parité fonctionnelle complète avec VS Code ;
+* dépendance du cœur à un IDE particulier.
+
+Validation sur les plateformes où l’IDE existe, avec la CI correspondante (§7).
+
+---
+
 # 30. Distribution multiplateforme
 
 Prévoir :
@@ -1708,7 +1760,8 @@ avec :
 * Edge.js optionnel ;
 * Open VSX ;
 * licences propres ;
-* bridge réutilisable par plusieurs IDE.
+* bridge réutilisable par plusieurs IDE ;
+* validé dans au moins un IDE qui n’est pas basé sur Zed ni sur Rust (M23).
 
 ---
 
