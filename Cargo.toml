@@ -6,6 +6,7 @@ members = [
     "crates/native-osscode-compat",
     "crates/native-osscode-core",
     "crates/native-osscode-languages",
+    "crates/native-osscode-lsp",
     "crates/native-osscode-manifest",
     "crates/native-osscode-platform",
     "crates/native-osscode-protocol",

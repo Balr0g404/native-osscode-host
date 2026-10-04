@@ -1,0 +1,14 @@
+//! A language server over VS Code extensions.
+//!
+//! Any editor that speaks the Language Server Protocol gets the language
+//! features of the VS Code extensions installed on the machine — formatting
+//! (Prettier), completion, hover, definition, code actions, diagnostics —
+//! without a binding of its own per feature or per extension: the extensions
+//! run in the host's runtime, the editor talks LSP to this server.
+
+mod convert;
+mod framing;
+mod server;
+
+pub use framing::{read_message, write_message, MAX_MESSAGE_BYTES};
+pub use server::{Server, ServerConfig};

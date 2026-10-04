@@ -461,6 +461,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-osscode-lsp"
+version = "0.0.1"
+dependencies = [
+ "futures",
+ "native-osscode-api",
+ "native-osscode-core",
+ "native-osscode-manifest",
+ "native-osscode-platform",
+ "native-osscode-runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "native-osscode-manifest"
 version = "0.0.1"
 dependencies = [

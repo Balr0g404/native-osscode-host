@@ -1,0 +1,394 @@
+//! The server end to end: the real binary, a real Node runtime, the host's
+//! `language-features` fixture, and a client that speaks LSP on pipes.
+
+use native_osscode_lsp::{read_message, write_message};
+use serde_json::{json, Value};
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+fn host_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The fixture with `*` as its activation event, in a folder of its own.
+fn extension(tag: &str) -> PathBuf {
+    let directory = std::env::temp_dir().join(format!("lsp-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&directory).ok();
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = host_root().join("fixtures/language-features");
+    for name in ["extension.js", "package.json"] {
+        std::fs::copy(source.join(name), directory.join(name)).unwrap();
+    }
+    let manifest = std::fs::read_to_string(directory.join("package.json"))
+        .unwrap()
+        .replace("onCommand:languageFeatures.lint", "*");
+    std::fs::write(directory.join("package.json"), manifest).unwrap();
+    directory
+}
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    messages: Receiver<Value>,
+    next_id: u64,
+    /// Notifications that arrived while waiting for something else.
+    pending: Vec<Value>,
+    directory: PathBuf,
+}
+
+impl Client {
+    fn start(tag: &str) -> Self {
+        let mut client = Self::start_uninitialized(tag);
+        let initialized = client.request(
+            "initialize",
+            json!({ "rootUri": "file:///w", "capabilities": {}, "workspaceFolders": [{ "uri": "file:///w", "name": "w" }] }),
+        );
+        assert!(
+            initialized["result"]["capabilities"]["documentFormattingProvider"]
+                .as_bool()
+                .unwrap()
+        );
+        client.notify("initialized", json!({}));
+        client
+    }
+
+    fn start_uninitialized(tag: &str) -> Self {
+        let directory = extension(tag);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
+            .arg("--runtime")
+            .arg(host_root().join("runtimes/node/host.js"))
+            .arg("--extension")
+            .arg(&directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("the server starts");
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, messages) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(Some(message)) = read_message(&mut stdout) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            messages,
+            next_id: 0,
+            pending: Vec::new(),
+            directory,
+        }
+    }
+
+    fn send(&mut self, message: Value) {
+        write_message(&mut self.stdin, &message).unwrap();
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    /// The whole response (`result` or `error`).
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the server answers");
+            if message.get("id") == Some(&json!(id)) {
+                return message;
+            }
+            self.pending.push(message);
+        }
+    }
+
+    /// The next notification `method` (already received, or yet to come).
+    fn notification(&mut self, method: &str) -> Value {
+        if let Some(at) = self.pending.iter().position(|m| m["method"] == method) {
+            return self.pending.remove(at)["params"].clone();
+        }
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(Duration::from_secs(30))
+                .expect("a notification comes");
+            if message["method"] == method {
+                return message["params"].clone();
+            }
+            self.pending.push(message);
+        }
+    }
+
+    fn open(&mut self, uri: &str, language: &str, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": language, "version": 1, "text": text } }),
+        );
+    }
+
+    fn at(uri: &str, line: u32, character: u32) -> Value {
+        json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } })
+    }
+
+    fn finish(mut self) {
+        let shutdown = self.request("shutdown", Value::Null);
+        assert_eq!(shutdown["result"], Value::Null);
+        self.notify("exit", Value::Null);
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "{status}");
+        std::fs::remove_dir_all(&self.directory).ok();
+    }
+}
+
+const A: &str = "file:///w/a.txt";
+
+#[test]
+fn an_extension_formats_the_open_document_with_the_options_asked_for() {
+    let mut client = Client::start("format");
+    client.open(A, "plaintext", "hello");
+    let response = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": A }, "options": { "tabSize": 2, "insertSpaces": true } }),
+    );
+    assert_eq!(response["result"][0]["newText"], "  HELLO", "{response}");
+    // The server's copy follows the client's changes (incremental, then full).
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": A, "version": 2 }, "contentChanges": [
+            { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "text": "bye" } ] }),
+    );
+    let response = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": A }, "options": { "tabSize": 4, "insertSpaces": false } }),
+    );
+    assert_eq!(response["result"][0]["newText"], "\tBYE", "{response}");
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": A, "version": 3 }, "contentChanges": [{ "text": "full text" }] }),
+    );
+    let response = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": A }, "options": { "tabSize": 1, "insertSpaces": true } }),
+    );
+    assert_eq!(response["result"][0]["newText"], " FULL TEXT", "{response}");
+    client.finish();
+}
+
+#[test]
+fn hover_completion_and_definition_come_from_the_extension() {
+    let mut client = Client::start("features");
+    client.open(A, "plaintext", "x.");
+
+    let hover = client.request("textDocument/hover", Client::at(A, 0, 1));
+    let text = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains("word") && text.contains("plain **markdown**"),
+        "{hover}"
+    );
+
+    let completion = client.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": A }, "position": { "line": 0, "character": 2 },
+                "context": { "triggerKind": 2, "triggerCharacter": "." } }),
+    );
+    let items = completion["result"]["items"].as_array().unwrap();
+    let labels: Vec<_> = items
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["alpha", "beta", "gamma"], "{completion}");
+    assert_eq!(items[0]["kind"], 14, "Keyword");
+    assert_eq!(
+        items[0]["detail"], "kind 1:.",
+        "VS Code's TriggerCharacter reached the provider"
+    );
+    assert_eq!(completion["result"]["isIncomplete"], true);
+
+    let definition = client.request("textDocument/definition", Client::at(A, 0, 0));
+    let locations = definition["result"].as_array().unwrap();
+    assert_eq!(locations[0]["uri"], A);
+    assert_eq!(locations[1]["uri"], "file:///elsewhere/other.txt");
+    client.finish();
+}
+
+#[test]
+fn diagnostics_an_extension_pushes_reach_the_client_and_clear() {
+    let mut client = Client::start("diagnostics");
+    client.open(A, "plaintext", "fine\nTODO: fix");
+    let lint = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.lint" }),
+    );
+    assert_eq!(lint["result"], Value::Null, "{lint}");
+    let published = client.notification("textDocument/publishDiagnostics");
+    assert_eq!(published["uri"], A);
+    let diagnostic = &published["diagnostics"][0];
+    assert_eq!(diagnostic["message"], "TODO left in the text");
+    assert_eq!(diagnostic["severity"], 2);
+    assert_eq!(diagnostic["source"], "todo-lint");
+    assert_eq!(diagnostic["code"], "42");
+    assert_eq!(diagnostic["tags"], json!([1]));
+    assert_eq!(
+        diagnostic["range"]["start"],
+        json!({ "line": 1, "character": 0 })
+    );
+
+    client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.clear" }),
+    );
+    let cleared = client.notification("textDocument/publishDiagnostics");
+    assert_eq!(cleared["diagnostics"], json!([]));
+    client.finish();
+}
+
+#[test]
+fn bad_requests_get_errors_and_the_server_stays_up() {
+    let mut client = Client::start("errors");
+    let unknown = client.request("textDocument/madeUp", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+    let not_open = client.request(
+        "textDocument/hover",
+        Client::at("file:///w/never.txt", 0, 0),
+    );
+    assert_eq!(not_open["error"]["code"], -32602);
+    let no_command = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "nobody.registered" }),
+    );
+    assert_eq!(no_command["error"]["code"], -32602);
+    let no_position = client.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": A } }),
+    );
+    assert_eq!(no_position["error"]["code"], -32602);
+    // A language nobody handles: null, not an error.
+    client.open("file:///w/b.rs", "rust", "fn main() {}");
+    let formatted = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": "file:///w/b.rs" }, "options": { "tabSize": 4, "insertSpaces": true } }),
+    );
+    assert_eq!(formatted["result"], Value::Null, "{formatted}");
+    // Closing forgets the document.
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": "file:///w/b.rs" } }),
+    );
+    let closed = client.request("textDocument/hover", Client::at("file:///w/b.rs", 0, 0));
+    assert_eq!(closed["error"]["code"], -32602);
+    client.finish();
+}
+
+fn format_params(uri: &str, tab_size: u64) -> Value {
+    json!({ "textDocument": { "uri": uri }, "options": { "tabSize": tab_size, "insertSpaces": true } })
+}
+
+#[test]
+fn a_change_that_cannot_be_applied_never_becomes_a_full_replace() {
+    let mut client = Client::start("desync");
+    client.open(A, "plaintext", "hello");
+    // A malformed range: not "replace everything".
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": A, "version": 2 }, "contentChanges": [
+            { "range": { "start": { "line": -1, "character": 0 }, "end": {} }, "text": "garbage" } ] }),
+    );
+    let refused = client.request("textDocument/formatting", format_params(A, 2));
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    // Opening it again puts both sides back in step.
+    client.open(A, "plaintext", "again");
+    let formatted = client.request("textDocument/formatting", format_params(A, 2));
+    assert_eq!(formatted["result"][0]["newText"], "  AGAIN", "{formatted}");
+    // Opening an open document starts it over, rather than being ignored.
+    client.open(A, "plaintext", "third");
+    let formatted = client.request("textDocument/formatting", format_params(A, 2));
+    assert_eq!(formatted["result"][0]["newText"], "  THIRD", "{formatted}");
+    client.finish();
+}
+
+#[test]
+fn range_formatting_needs_its_range_and_tab_sizes_are_bounded() {
+    let mut client = Client::start("ranges");
+    client.open(A, "plaintext", "hello");
+    let no_range = client.request("textDocument/rangeFormatting", format_params(A, 2));
+    assert_eq!(no_range["error"]["code"], -32602, "{no_range}");
+    let huge = client.request("textDocument/formatting", format_params(A, 4_000_000_000));
+    let text = huge["result"][0]["newText"].as_str().unwrap();
+    assert_eq!(
+        text.len(),
+        64 + "HELLO".len(),
+        "the tab size is clamped to 64"
+    );
+    client.finish();
+}
+
+#[test]
+fn the_protocol_order_is_enforced() {
+    let mut client = Client::start_uninitialized("order");
+    let early = client.request("textDocument/hover", Client::at(A, 0, 0));
+    assert_eq!(early["error"]["code"], -32002, "{early}");
+    let first = client.request("initialize", json!({ "capabilities": {} }));
+    assert!(first["result"]["capabilities"].is_object());
+    let second = client.request("initialize", json!({ "capabilities": {} }));
+    assert_eq!(second["error"]["code"], -32600, "{second}");
+    // A request after shutdown is refused.
+    client.request("shutdown", Value::Null);
+    let late = client.request("textDocument/hover", Client::at(A, 0, 0));
+    assert_eq!(late["error"]["code"], -32600, "{late}");
+    client.notify("exit", Value::Null);
+    assert!(client.child.wait().unwrap().success());
+    std::fs::remove_dir_all(&client.directory).ok();
+}
+
+#[test]
+fn leaving_without_a_shutdown_is_an_error_exit() {
+    let mut client = Client::start("noshutdown");
+    client.notify("exit", Value::Null);
+    assert_eq!(client.child.wait().unwrap().code(), Some(1));
+    std::fs::remove_dir_all(&client.directory).ok();
+
+    // So is a connection that just closes.
+    let mut client = Client::start("eof");
+    drop(std::mem::replace(
+        &mut client.stdin,
+        Command::new("true")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap()
+            .stdin
+            .take()
+            .unwrap(),
+    ));
+    assert_eq!(client.child.wait().unwrap().code(), Some(1));
+    std::fs::remove_dir_all(&client.directory).ok();
+}
+
+#[test]
+fn documents_are_named_to_the_client_the_way_it_wrote_them() {
+    let mut client = Client::start("uris");
+    // The host's own spelling of this uri is `file:///c%3A/w/a.txt`.
+    let written = "file:///C:/w/a.txt";
+    client.open(written, "plaintext", "TODO: now");
+    client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.lint" }),
+    );
+    let published = client.notification("textDocument/publishDiagnostics");
+    assert_eq!(published["uri"], written, "{published}");
+    let definition = client.request("textDocument/definition", Client::at(written, 0, 0));
+    assert_eq!(definition["result"][0]["uri"], written, "{definition}");
+    client.finish();
+}
