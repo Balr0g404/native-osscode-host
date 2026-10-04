@@ -41,7 +41,7 @@ impl fmt::Display for InstallError {
             InstallError::NoChecksum => {
                 f.write_str("the registry publishes no checksum for this release")
             }
-            InstallError::BadChecksum(text) => write!(f, "not a SHA-256 checksum: {text:?}"),
+            InstallError::BadChecksum(what) => write!(f, "not a SHA-256 checksum: {what}"),
             InstallError::ChecksumMismatch { expected, actual } => write!(
                 f,
                 "the download does not match its checksum (expected {expected}, got {actual})"
@@ -124,6 +124,7 @@ pub fn install(
         path: scratch_dir.to_path_buf(),
         source,
     })?;
+    remove_stale_downloads(scratch_dir);
     let path = scratch_dir.join(format!(
         "{}-{}-{}-{}.vsix.part",
         release.extension.key(),
@@ -187,7 +188,35 @@ fn expected_checksum(registry: &OpenVsx, release: &Release) -> Result<String, In
     if digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(digest.to_ascii_lowercase())
     } else {
-        Err(InstallError::BadChecksum(digest.chars().take(80).collect()))
+        // Not echoed: the text comes from wherever the URL led.
+        Err(InstallError::BadChecksum(format!(
+            "{} characters, not 64 hexadecimal digits",
+            digest.chars().count()
+        )))
+    }
+}
+
+/// How old an unfinished download must be to be taken for the leftover of a
+/// crash.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Removes `*.vsix.part` files a crashed process left behind. Best effort.
+fn remove_stale_downloads(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let stale = name.to_string_lossy().ends_with(".vsix.part")
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > STALE_AFTER);
+        if stale {
+            fs::remove_file(entry.path()).ok();
+        }
     }
 }
 

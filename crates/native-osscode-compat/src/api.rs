@@ -17,7 +17,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 /// VS Code release whose `vscode.d.ts` the surface comes from.
-pub const VSCODE_API_VERSION: &str = "1.140.0";
+pub const VSCODE_API_VERSION: &str = native_osscode_runtime::VSCODE_API_VERSION;
 /// Commit of microsoft/vscode that `vscode-api/vscode.d.ts` was taken from.
 pub const VSCODE_API_COMMIT: &str = "5be92d646bd52da623cdaaeab77c6972e7c6bc10";
 

@@ -54,6 +54,11 @@ pub enum PlatformSupport {
     Unsupported,
 }
 
+/// The version of the `vscode` API the shim stands for: what
+/// `vscode.version` answers, and what an extension's `engines.vscode` is
+/// checked against.
+pub const VSCODE_API_VERSION: &str = "1.140.0";
+
 /// The `vscode` API members the mini-hosts' shim implements
 /// (`runtimes/*/host.js` with `runtimes/shared/*.cjs`): commands and
 /// messages, `workspace` documents and events (M10), `languages` diagnostics
@@ -485,5 +490,17 @@ mod tests {
         let (session, probe) = session();
         drop(session);
         assert!(probe.closed.load(Ordering::SeqCst));
+    }
+}
+
+#[cfg(test)]
+mod api_version_tests {
+    #[test]
+    fn the_shim_reports_the_version_the_host_checks_extensions_against() {
+        let environment = include_str!("../../../runtimes/shared/environment.cjs");
+        assert!(
+            environment.contains(&format!("const API_VERSION = '{}';", crate::VSCODE_API_VERSION)),
+            "runtimes/shared/environment.cjs and VSCODE_API_VERSION disagree"
+        );
     }
 }

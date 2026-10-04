@@ -552,3 +552,28 @@ fn a_json_answer_over_the_limit_is_refused() {
         Err(RegistryError::Http { error: HttpError::TooLarge { .. }, .. })
     ));
 }
+
+#[test]
+fn downloads_a_crash_left_behind_are_removed_but_recent_ones_are_not() {
+    let routes = Routes::default();
+    let (registry, base) = registry(&routes);
+    catppuccin_release_routes(&routes, &base);
+    let dir = TempDir::new("stale");
+    let (installer, _extensions, scratch) = installer(&dir);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let old = scratch.join("old.vsix.part");
+    let recent = scratch.join("recent.vsix.part");
+    let other = scratch.join("notes.txt");
+    for file in [&old, &recent, &other] {
+        std::fs::write(file, b"x").unwrap();
+    }
+    let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(two_days_ago).unwrap();
+    std::fs::File::options().write(true).open(&other).unwrap().set_modified(two_days_ago).unwrap();
+
+    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
+    install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap();
+    assert!(!old.exists(), "a day-old unfinished download is removed");
+    assert!(recent.exists(), "a recent one may be another install's");
+    assert!(other.exists(), "only .vsix.part files are touched");
+}
