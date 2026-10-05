@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::workspace::language::Diagnostic;
-use native_osscode_api::workspace::Uri;
+use native_osscode_api::workspace::{DocumentEvent, Uri};
 use native_osscode_core::ExtensionHost;
 use serde_json::{json, Value};
 
@@ -143,9 +143,19 @@ pub struct Hub {
     commands: Mutex<HashMap<String, String>>,
     diagnostics: Mutex<DiagnosticsByUri>,
     sessions: Mutex<Vec<Weak<SessionHandle>>>,
-    /// How many sessions have each document open: the runtimes are told it
-    /// is closed when the last one closes it.
-    open_documents: Mutex<HashMap<String, usize>>,
+    /// The documents sessions have open, as the runtimes have them: how many
+    /// sessions, and the latest text. The runtimes are told a document is
+    /// closed when the last session closes it, and an extension that starts
+    /// later is told about the open ones.
+    open_documents: Mutex<HashMap<String, OpenDocument>>,
+}
+
+struct OpenDocument {
+    sessions: usize,
+    uri: Uri,
+    language_id: String,
+    version: i32,
+    text: String,
 }
 
 impl Hub {
@@ -153,9 +163,19 @@ impl Hub {
         Arc::new(Self::default())
     }
 
-    /// An extension started: its language features are served from now on.
+    /// An extension started: its language features are served from now on,
+    /// and it is told about the documents that are open.
     pub fn add_host(&self, id: &str, host: Arc<ExtensionHost>, declared_commands: Vec<String>) {
         self.remove_host(id);
+        for document in lock(&self.open_documents).values() {
+            host.notify_document(&DocumentEvent::Open {
+                uri: document.uri.clone(),
+                language_id: document.language_id.clone(),
+                version: document.version,
+                text: document.text.clone(),
+            })
+            .ok();
+        }
         lock(&self.hosts).push(Arc::new(Hosted {
             id: id.to_string(),
             host,
@@ -192,7 +212,10 @@ impl Hub {
 
     /// The ids of the extensions being served.
     pub fn host_ids(&self) -> Vec<String> {
-        lock(&self.hosts).iter().map(|hosted| hosted.id.clone()).collect()
+        lock(&self.hosts)
+            .iter()
+            .map(|hosted| hosted.id.clone())
+            .collect()
     }
 
     pub(crate) fn hosts(&self) -> Vec<Arc<Hosted>> {
@@ -216,11 +239,37 @@ impl Hub {
         lock(&self.open_documents).contains_key(&uri.to_string())
     }
 
-    /// A session opened `uri`.
-    pub(crate) fn document_opened(&self, uri: &Uri) {
-        *lock(&self.open_documents)
-            .entry(uri.to_string())
-            .or_insert(0) += 1;
+    /// The text of an open document as the runtimes have it, or will have it
+    /// before they answer anything sent after this call: updates reach them in
+    /// order.
+    pub fn document_text(&self, uri: &Uri) -> Option<String> {
+        lock(&self.open_documents)
+            .get(&uri.to_string())
+            .map(|document| document.text.clone())
+    }
+
+    /// A session opened `uri` (or opened it again: the latest text wins).
+    pub(crate) fn document_opened(&self, uri: &Uri, language_id: &str, version: i32, text: &str) {
+        let mut open = lock(&self.open_documents);
+        let document = open.entry(uri.to_string()).or_insert_with(|| OpenDocument {
+            sessions: 0,
+            uri: uri.clone(),
+            language_id: language_id.to_string(),
+            version,
+            text: String::new(),
+        });
+        document.sessions += 1;
+        document.language_id = language_id.to_string();
+        document.version = version;
+        document.text = text.to_string();
+    }
+
+    /// A session's text for `uri` changed.
+    pub(crate) fn document_changed(&self, uri: &Uri, version: i32, text: &str) {
+        if let Some(document) = lock(&self.open_documents).get_mut(&uri.to_string()) {
+            document.version = version;
+            document.text = text.to_string();
+        }
     }
 
     /// A session closed `uri`: whether it was the last one, and the
@@ -228,8 +277,8 @@ impl Hub {
     pub(crate) fn document_closed(&self, uri: &Uri) -> bool {
         let mut open = lock(&self.open_documents);
         match open.get_mut(&uri.to_string()) {
-            Some(count) if *count > 1 => {
-                *count -= 1;
+            Some(document) if document.sessions > 1 => {
+                document.sessions -= 1;
                 false
             }
             Some(_) => {

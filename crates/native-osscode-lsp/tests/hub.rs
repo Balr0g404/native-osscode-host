@@ -114,9 +114,13 @@ impl Client {
     }
 
     fn open(&mut self, uri: &str) {
+        self.open_with(uri, "x");
+    }
+
+    fn open_with(&mut self, uri: &str, text: &str) {
         self.notify(
             "textDocument/didOpen",
-            json!({ "textDocument": { "uri": uri, "languageId": "plaintext", "version": 1, "text": "x" } }),
+            json!({ "textDocument": { "uri": uri, "languageId": "plaintext", "version": 1, "text": text } }),
         );
     }
 
@@ -298,4 +302,63 @@ fn a_relay_to_nothing_fails_instead_of_hanging() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(1));
+}
+
+#[test]
+fn an_extension_that_starts_after_the_client_is_told_about_the_open_documents() {
+    use futures::StreamExt as _;
+    use native_osscode_core::ExtensionHost;
+    use native_osscode_platform::NativePlatform;
+    use native_osscode_runtime::NodeRuntime;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hub = Hub::new();
+    let mut client = Client::connect(&hub);
+    client.open_with(A, "hello world");
+    client.request("probe", json!({}));
+    let uri = Uri::parse(A).unwrap();
+    assert_eq!(hub.document_text(&uri).as_deref(), Some("hello world"));
+
+    // The extension (a formatter that upper-cases the document it sees)
+    // starts only now.
+    let (host, mut notifications) = ExtensionHost::launch(
+        &NodeRuntime::new(root.join("runtimes/node/host.js")),
+        &NativePlatform,
+        &root.join("fixtures/language-features"),
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        futures::executor::block_on(async move { while notifications.next().await.is_some() {} });
+    });
+    futures::executor::block_on(host.activate()).unwrap();
+    hub.add_host(
+        "native-osscode-host.language-features",
+        Arc::new(host),
+        Vec::new(),
+    );
+
+    let formatted = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": A }, "options": { "tabSize": 2, "insertSpaces": true } }),
+    );
+    assert_eq!(
+        formatted["result"][0]["newText"], "  HELLO WORLD",
+        "{formatted}"
+    );
+
+    // The hub follows the client's changes, which reach the runtimes first.
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": A, "version": 2 }, "contentChanges": [{ "text": "bye" }] }),
+    );
+    client.request("probe", json!({}));
+    assert_eq!(hub.document_text(&uri).as_deref(), Some("bye"));
+    let formatted = client.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": A }, "options": { "tabSize": 2, "insertSpaces": true } }),
+    );
+    assert_eq!(formatted["result"][0]["newText"], "  BYE", "{formatted}");
+    client.close(A);
+    client.request("probe", json!({}));
+    assert_eq!(hub.document_text(&uri), None);
 }

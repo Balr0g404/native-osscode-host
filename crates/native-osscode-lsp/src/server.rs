@@ -464,9 +464,13 @@ impl Session {
             let reopened = lock(&self.store).close(&uri);
             reopened.iter().for_each(|event| self.forward(event));
         } else {
-            self.hub.document_opened(&uri);
+            self.hub.document_opened(&uri, language, 1, text);
         }
-        let opened = lock(&self.store).open(uri, language, text.to_string());
+        let opened = lock(&self.store).open(uri.clone(), language, text.to_string());
+        if was_open {
+            // Started over: the hub's copy follows.
+            self.hub.document_changed(&uri, 1, text);
+        }
         match opened {
             Ok(event) => self.forward(&event),
             Err(error) => eprintln!("native-osscode-lsp: didOpen: {error:?}"),
@@ -499,6 +503,14 @@ impl Session {
             });
         }
         let changed = lock(&self.store).change(&uri, &changes);
+        if let Ok(DocumentEvent::Change { version, .. }) = &changed {
+            let text = lock(&self.store)
+                .get(&uri)
+                .map(|document| document.text().to_string());
+            if let Some(text) = text {
+                self.hub.document_changed(&uri, *version, &text);
+            }
+        }
         match changed {
             Ok(event) => self.forward(&event),
             Err(error) => eprintln!("native-osscode-lsp: didChange: {error:?}"),
