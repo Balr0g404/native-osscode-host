@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use native_osscode_lsp::{Server, ServerConfig};
 
 fn usage() -> ! {
-    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--extension <folder>]... [--extensions-dir <folder of extensions>]");
+    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--extension <folder>]... [--extensions-dir <folder of extensions>]\n       native-osscode-lsp --connect <socket of a program that runs the extensions>");
     std::process::exit(2);
 }
 
 fn main() {
     let mut runtime = None;
+    let mut connect: Option<PathBuf> = None;
     let mut extensions = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -25,6 +26,7 @@ fn main() {
         match argument.as_str() {
             "--runtime" => runtime = Some(value()),
             "--extension" => extensions.push(value()),
+            "--connect" => connect = Some(value()),
             "--extensions-dir" => {
                 let directory = value();
                 let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -49,17 +51,22 @@ fn main() {
             _ => usage(),
         }
     }
+    if let Some(socket) = connect {
+        // A relay to a program that already runs the extensions.
+        if let Err(error) = native_osscode_lsp::relay_to_socket(&socket) {
+            eprintln!("native-osscode-lsp: {}: {error}", socket.display());
+            std::process::exit(1);
+        }
+        return;
+    }
     let Some(runtime_script) = runtime else {
         usage()
     };
-    let server = Server::launch(
-        &ServerConfig {
-            runtime_script,
-            extensions,
-        },
-        Box::new(io::stdout()),
-    );
-    if let Err(error) = server.serve(BufReader::new(io::stdin().lock())) {
+    let server = Server::launch(&ServerConfig {
+        runtime_script,
+        extensions,
+    });
+    if let Err(error) = server.serve(BufReader::new(io::stdin().lock()), Box::new(io::stdout())) {
         eprintln!("native-osscode-lsp: {error}");
         std::process::exit(1);
     }

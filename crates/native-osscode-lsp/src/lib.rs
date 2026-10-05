@@ -8,7 +8,11 @@
 
 mod convert;
 mod framing;
+mod hub;
+mod relay;
 mod server;
 
 pub use framing::{read_message, write_message, MAX_MESSAGE_BYTES};
+pub use hub::Hub;
+pub use relay::relay_to_socket;
 pub use server::{Server, ServerConfig};

@@ -1,12 +1,10 @@
 //! The server: LSP messages in, extension host calls out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
 use futures::StreamExt as _;
@@ -23,7 +21,8 @@ use native_osscode_runtime::NodeRuntime;
 use serde_json::{json, Value};
 
 use crate::convert;
-use crate::framing::{frame, read_message};
+use crate::framing::read_message;
+use crate::hub::{lock, ClientUris, Hub, Output, SessionHandle};
 
 /// Requests answered at the same time; more are told the server is busy.
 const MAX_IN_FLIGHT: usize = 16;
@@ -37,10 +36,6 @@ const SERVER_BUSY: i64 = -32001;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
 const CONTENT_MODIFIED: i64 = -32801;
 
-/// Messages waiting for the client to read them; a client further behind is
-/// not reading, and the messages are dropped.
-const OUTPUT_QUEUE: usize = 4096;
-
 type Failure = (i64, String);
 
 pub struct ServerConfig {
@@ -51,217 +46,52 @@ pub struct ServerConfig {
     pub extensions: Vec<PathBuf>,
 }
 
-/// What the writer thread is asked to do.
-enum Outgoing {
-    Bytes(Vec<u8>),
-    /// Reports back once everything before it is written.
-    Flush(mpsc::Sender<()>),
-}
-
-/// Where messages to the client go: a thread of its own writes them, so that
-/// a client that does not read cannot block the threads that talk (and hold
-/// locks while doing it).
-struct Output(mpsc::SyncSender<Outgoing>);
-
-impl Output {
-    fn new(mut writer: Box<dyn Write + Send>) -> Self {
-        let (sender, receiver) = mpsc::sync_channel(OUTPUT_QUEUE);
-        std::thread::spawn(move || {
-            for outgoing in receiver {
-                match outgoing {
-                    Outgoing::Bytes(bytes) => {
-                        if writer
-                            .write_all(&bytes)
-                            .and_then(|()| writer.flush())
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Outgoing::Flush(done) => {
-                        done.send(()).ok();
-                    }
-                }
-            }
-        });
-        Self(sender)
-    }
-
-    fn send(&self, message: &Value) {
-        match frame(message) {
-            Ok(bytes) => {
-                if self.0.try_send(Outgoing::Bytes(bytes)).is_err() {
-                    eprintln!(
-                        "native-osscode-lsp: the client is not reading; a message was dropped"
-                    );
-                }
-            }
-            Err(error) => eprintln!("native-osscode-lsp: cannot encode a message: {error}"),
-        }
-    }
-
-    fn notify(&self, method: &str, params: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
-    }
-
-    /// Waits (a little) until what was sent is written.
-    fn flush(&self) {
-        let (done, wait) = mpsc::channel();
-        if self.0.send(Outgoing::Flush(done)).is_ok() {
-            wait.recv_timeout(Duration::from_secs(5)).ok();
-        }
-    }
-}
-
-/// The text the client used for each open document's uri, by normalized
-/// uri: diagnostics and locations must name documents the way the client
-/// does, or it finds no document for them.
-#[derive(Default)]
-struct ClientUris(Mutex<HashMap<String, String>>);
-
-impl ClientUris {
-    fn remember(&self, uri: &Uri, written: &str) {
-        lock(&self.0).insert(uri.to_string(), written.to_string());
-    }
-
-    fn forget(&self, uri: &Uri) {
-        lock(&self.0).remove(&uri.to_string());
-    }
-
-    fn text(&self, uri: &Uri) -> String {
-        let normalized = uri.to_string();
-        lock(&self.0)
-            .get(&normalized)
-            .cloned()
-            .unwrap_or(normalized)
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// uri → (extension, collection) → diagnostics.
-type DiagnosticsByUri = HashMap<String, HashMap<(String, String), Vec<Diagnostic>>>;
-
-/// What every extension's diagnostic collections report, by document. The
-/// client gets the union, as one list per document.
-struct Diagnostics {
-    by_uri: Mutex<DiagnosticsByUri>,
-    output: Arc<Output>,
-    client_uris: Arc<ClientUris>,
-}
-
-impl Diagnostics {
-    fn publish(&self, uri: &str, map: &DiagnosticsByUri) {
-        let diagnostics: Vec<Value> = map
-            .get(uri)
-            .into_iter()
-            .flat_map(|collections| collections.values().flatten())
-            .take(convert::MAX_DIAGNOSTICS_PER_URI)
-            .map(convert::diagnostic_json)
-            .collect();
-        let shown = Uri::parse(uri)
-            .map_or_else(|_| uri.to_string(), |parsed| self.client_uris.text(&parsed));
-        self.output.notify(
-            "textDocument/publishDiagnostics",
-            json!({ "uri": shown, "diagnostics": diagnostics }),
-        );
-    }
-
-    fn set(&self, extension: &str, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]) {
-        let key = uri.to_string();
-        let mut map = lock(&self.by_uri);
-        if !map.contains_key(&key) && map.len() >= convert::MAX_URIS_WITH_DIAGNOSTICS {
-            return;
-        }
-        let collections = map.entry(key.clone()).or_default();
-        let id = (extension.to_string(), collection.to_string());
-        if diagnostics.is_empty() {
-            collections.remove(&id);
-        } else {
-            collections.insert(id, diagnostics.to_vec());
-        }
-        if collections.is_empty() {
-            self.publish(&key, &map);
-            map.remove(&key);
-        } else {
-            self.publish(&key, &map);
-        }
-    }
-
-    fn clear(&self, extension: &str, collection: &str, uri: Option<&Uri>) {
-        let id = (extension.to_string(), collection.to_string());
-        let mut map = lock(&self.by_uri);
-        let uris: Vec<String> = match uri {
-            Some(uri) => vec![uri.to_string()],
-            None => map.keys().cloned().collect(),
-        };
-        for key in uris {
-            let removed = map
-                .get_mut(&key)
-                .is_some_and(|collections| collections.remove(&id).is_some());
-            if removed {
-                self.publish(&key, &map);
-                if map.get(&key).is_some_and(HashMap::is_empty) {
-                    map.remove(&key);
-                }
-            }
-        }
-    }
-}
-
-/// What one extension's runtime does in the editor, as LSP says it.
-struct LspEditor {
+/// What one extension's runtime does in the editor, as a standalone server
+/// says it: into the hub.
+struct HubEditor {
     extension: String,
-    index: usize,
-    output: Arc<Output>,
-    diagnostics: Arc<Diagnostics>,
-    /// command → index of the host that registered it.
-    commands: Arc<Mutex<HashMap<String, usize>>>,
+    hub: Arc<Hub>,
 }
 
-impl CommandHost for LspEditor {
+impl CommandHost for HubEditor {
     fn register_command(&self, command: &str) {
-        lock(&self.commands).insert(command.to_string(), self.index);
+        self.hub.register_command(&self.extension, command);
     }
 }
 
-impl WindowHost for LspEditor {
+impl WindowHost for HubEditor {
     fn show_message(&self, severity: MessageSeverity, message: &str) {
         let kind = match severity {
             MessageSeverity::Error => 1,
             MessageSeverity::Warning => 2,
             MessageSeverity::Information => 3,
         };
-        self.output.notify(
+        self.hub.broadcast(
             "window/showMessage",
-            json!({ "type": kind, "message": format!("{}: {message}", self.extension) }),
+            &json!({ "type": kind, "message": format!("{}: {message}", self.extension) }),
         );
     }
 
     fn append_output(&self, channel: &str, text: &str) {
-        self.output.notify(
+        self.hub.broadcast(
             "window/logMessage",
-            json!({ "type": 4, "message": format!("[{} / {channel}] {text}", self.extension) }),
+            &json!({ "type": 4, "message": format!("[{} / {channel}] {text}", self.extension) }),
         );
     }
 }
 
-impl LanguageHost for LspEditor {
+impl LanguageHost for HubEditor {
     fn set_diagnostics(&self, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]) {
-        self.diagnostics
-            .set(&self.extension, collection, uri, diagnostics);
+        self.hub
+            .set_diagnostics(&self.extension, collection, uri, diagnostics);
     }
 
     fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {
-        self.diagnostics.clear(&self.extension, collection, uri);
+        self.hub.clear_diagnostics(&self.extension, collection, uri);
     }
 }
 
-impl EditorHost for LspEditor {
+impl EditorHost for HubEditor {
     fn commands(&self) -> &dyn CommandHost {
         self
     }
@@ -273,53 +103,16 @@ impl EditorHost for LspEditor {
     }
 }
 
-struct Hosted {
-    id: String,
-    host: Arc<ExtensionHost>,
-    /// Activation is one request at a time (see `ExtensionHost::activate_on`).
-    activation: futures::lock::Mutex<()>,
-    /// `contributes.commands`, advertised to the client.
-    commands: Vec<String>,
-}
-
+/// A server that runs the extensions itself, for one client at a time.
 pub struct Server {
-    hosts: Vec<Hosted>,
-    store: Mutex<DocumentStore>,
-    output: Arc<Output>,
-    commands: Arc<Mutex<HashMap<String, usize>>>,
-    client_uris: Arc<ClientUris>,
-    /// Documents whose text the client and this server no longer agree on
-    /// (a change that could not be applied); requests for them fail until
-    /// the client opens them again.
-    out_of_sync: Mutex<HashSet<String>>,
-    initialized: AtomicBool,
-    shutting_down: AtomicBool,
-    in_flight: AtomicUsize,
-}
-
-/// Gives back the room a request took, however it ended.
-struct InFlight<'a>(&'a AtomicUsize);
-
-impl Drop for InFlight<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
+    hub: Arc<Hub>,
 }
 
 impl Server {
-    /// Starts the extensions' runtimes; `output` receives every message to
-    /// the client.
-    pub fn launch(config: &ServerConfig, output: Box<dyn Write + Send>) -> Arc<Self> {
-        let output = Arc::new(Output::new(output));
-        let client_uris = Arc::new(ClientUris::default());
-        let diagnostics = Arc::new(Diagnostics {
-            by_uri: Mutex::new(HashMap::new()),
-            output: output.clone(),
-            client_uris: client_uris.clone(),
-        });
-        let commands = Arc::new(Mutex::new(HashMap::new()));
+    /// Starts the extensions' runtimes.
+    pub fn launch(config: &ServerConfig) -> Self {
+        let hub = Hub::new();
         let runtime = NodeRuntime::new(config.runtime_script.clone());
-        let mut hosts = Vec::new();
         for directory in &config.extensions {
             let manifest = match Manifest::load(directory) {
                 Ok(manifest) => manifest,
@@ -343,13 +136,9 @@ impl Server {
                 }
             };
             let host = Arc::new(host);
-            let index = hosts.len();
-            let editor = LspEditor {
+            let editor = HubEditor {
                 extension: manifest.id().to_string(),
-                index,
-                output: output.clone(),
-                diagnostics: diagnostics.clone(),
-                commands: commands.clone(),
+                hub: hub.clone(),
             };
             let weak = Arc::downgrade(&host);
             std::thread::spawn(move || {
@@ -367,45 +156,96 @@ impl Server {
                     }
                 });
             });
-            hosts.push(Hosted {
-                id: manifest.id().to_string(),
+            hub.add_host(
+                &manifest.id().to_string(),
                 host,
-                activation: futures::lock::Mutex::new(()),
-                commands: manifest
+                manifest
                     .commands
                     .iter()
                     .map(|command| command.command.clone())
                     .collect(),
-            });
+            );
         }
-        Arc::new(Self {
-            hosts,
+        Self { hub }
+    }
+
+    /// Serves one client until it says `exit` or closes the connection, then
+    /// stops the extensions.
+    pub fn serve(&self, reader: impl BufRead, writer: Box<dyn Write + Send>) -> io::Result<()> {
+        let result = self.hub.serve(reader, writer);
+        for hosted in self.hub.hosts() {
+            block_on(hosted.host.shutdown()).ok();
+        }
+        result
+    }
+}
+
+/// One LSP connection: its documents and its conversation with the client.
+pub(crate) struct Session {
+    hub: Arc<Hub>,
+    handle: Arc<SessionHandle>,
+    store: Mutex<DocumentStore>,
+    /// Documents whose text the client and this server no longer agree on
+    /// (a change that could not be applied); requests for them fail until
+    /// the client opens them again.
+    out_of_sync: Mutex<HashSet<String>>,
+    initialized: AtomicBool,
+    shutting_down: AtomicBool,
+    in_flight: AtomicUsize,
+}
+
+/// Gives back the room a request took, however it ended.
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    /// Runs one connection to its end.
+    pub(crate) fn run(
+        hub: &Arc<Hub>,
+        mut reader: impl BufRead,
+        writer: Box<dyn Write + Send>,
+    ) -> io::Result<()> {
+        let handle = Arc::new(SessionHandle {
+            output: Arc::new(Output::new(writer)),
+            client_uris: Arc::new(ClientUris::default()),
+        });
+        hub.attach(&handle);
+        let session = Arc::new(Self {
+            hub: hub.clone(),
+            handle,
             store: Mutex::new(DocumentStore::default()),
-            output,
-            commands,
-            client_uris,
             out_of_sync: Mutex::new(HashSet::new()),
             initialized: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
-        })
-    }
-
-    /// Serves one client until it says `exit` or closes the connection.
-    /// Like LSP says, that is a success only after `shutdown`.
-    pub fn serve(self: &Arc<Self>, mut reader: impl BufRead) -> io::Result<()> {
-        let result = self.serve_messages(&mut reader);
-        for hosted in &self.hosts {
-            block_on(hosted.host.shutdown()).ok();
-        }
-        self.output.flush();
+        });
+        let result = session.serve_messages(&mut reader);
+        session.close_documents();
+        session.handle.output.flush();
         result?;
-        if self.shutting_down.load(Ordering::SeqCst) {
+        if session.shutting_down.load(Ordering::SeqCst) {
             Ok(())
         } else {
             Err(io::Error::other(
                 "the client left without asking for a shutdown",
             ))
+        }
+    }
+
+    /// The client is gone: its documents are closed, for the runtimes too
+    /// unless another client has them open.
+    fn close_documents(&self) {
+        let open: Vec<Uri> = lock(&self.store)
+            .documents()
+            .map(|document| document.uri().clone())
+            .collect();
+        for uri in open {
+            self.close(&uri);
         }
     }
 
@@ -427,7 +267,7 @@ impl Server {
     }
 
     fn respond(&self, id: Value, result: Result<Value, Failure>) {
-        self.output.send(&match result {
+        self.handle.output.send(&match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err((code, message)) => {
                 json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
@@ -515,14 +355,11 @@ impl Server {
                 .map(|folder| (folder.uri.clone(), folder.name.clone()))
                 .collect(),
         );
-        for hosted in &self.hosts {
+        for hosted in &self.hub.hosts() {
             hosted.host.set_workspace_folders(&folders).ok();
         }
-        let commands: Vec<&String> = self
-            .hosts
-            .iter()
-            .flat_map(|hosted| &hosted.commands)
-            .collect();
+        let hosts = self.hub.hosts();
+        let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
@@ -543,7 +380,7 @@ impl Server {
             // Synchronous: what the extensions register at startup must be
             // there when the first document arrives.
             "initialized" => {
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     for event in [ActivationEvent::Startup, ActivationEvent::OnStartupFinished] {
                         block_on(async {
                             let _one_at_a_time = hosted.activation.lock().await;
@@ -551,6 +388,8 @@ impl Server {
                         });
                     }
                 }
+                // What the extensions reported before this client came.
+                self.hub.publish_all_to(&self.handle);
             }
             "textDocument/didOpen" => self.did_open(params),
             "textDocument/didChange" => self.did_change(params),
@@ -562,15 +401,12 @@ impl Server {
             }
             "textDocument/didClose" => {
                 if let Some(uri) = uri_of(params) {
-                    let closed = lock(&self.store).close(&uri);
-                    closed.iter().for_each(|event| self.forward(event));
-                    self.client_uris.forget(&uri);
-                    lock(&self.out_of_sync).remove(&uri.to_string());
+                    self.close(&uri);
                 }
             }
             "workspace/didChangeConfiguration" => {
                 if let Some(settings) = params.get("settings") {
-                    for hosted in &self.hosts {
+                    for hosted in &self.hub.hosts() {
                         hosted.host.set_configuration(settings.clone()).ok();
                     }
                 }
@@ -579,8 +415,21 @@ impl Server {
         }
     }
 
+    /// Closes `uri` here; the runtimes hear of it unless another client still
+    /// has the document open.
+    fn close(&self, uri: &Uri) {
+        let closed = lock(&self.store).close(uri);
+        if let Ok(event) = closed {
+            if self.hub.document_closed(uri) {
+                self.forward(&event);
+            }
+        }
+        self.handle.client_uris.forget(uri);
+        lock(&self.out_of_sync).remove(&uri.to_string());
+    }
+
     fn forward(&self, event: &DocumentEvent) {
-        for hosted in &self.hosts {
+        for hosted in &self.hub.hosts() {
             hosted.host.notify_document(event).ok();
         }
     }
@@ -600,18 +449,23 @@ impl Server {
         // The extensions that handle the language must be up, and listening,
         // before they hear about the document.
         let event = ActivationEvent::OnLanguage(language.to_string());
-        for hosted in &self.hosts {
+        for hosted in &self.hub.hosts() {
             block_on(async {
                 let _one_at_a_time = hosted.activation.lock().await;
                 hosted.host.activate_on(&event).await.ok();
             });
         }
         let written = document["uri"].as_str().unwrap_or_default();
-        self.client_uris.remember(&uri, written);
+        self.handle.client_uris.remember(&uri, written);
         lock(&self.out_of_sync).remove(&uri.to_string());
         // Opening a document that is already open starts it over.
-        let reopened = lock(&self.store).close(&uri);
-        reopened.iter().for_each(|event| self.forward(event));
+        let was_open = lock(&self.store).get(&uri).is_some();
+        if was_open {
+            let reopened = lock(&self.store).close(&uri);
+            reopened.iter().for_each(|event| self.forward(event));
+        } else {
+            self.hub.document_opened(&uri);
+        }
         let opened = lock(&self.store).open(uri, language, text.to_string());
         match opened {
             Ok(event) => self.forward(&event),
@@ -722,7 +576,7 @@ impl Server {
                 } else {
                     ProviderKind::Formatting
                 };
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     if !hosted.host.has_provider(kind, &document) {
                         continue;
                     }
@@ -746,7 +600,7 @@ impl Server {
                 let document = document.clone()?;
                 let position = position_of(params)?;
                 let mut hovers = Vec::new();
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     if hosted.host.has_provider(ProviderKind::Hover, &document) {
                         match hosted.host.provide_hover(&document, position).await {
                             Ok(found) => hovers.extend(found),
@@ -763,7 +617,7 @@ impl Server {
                 let position = position_of(params)?;
                 let trigger = params["context"]["triggerCharacter"].as_str();
                 let mut merged = CompletionList::default();
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     if hosted
                         .host
                         .has_provider(ProviderKind::Completion, &document)
@@ -789,7 +643,7 @@ impl Server {
                 let document = document.clone()?;
                 let position = position_of(params)?;
                 let mut locations = Vec::new();
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     if hosted
                         .host
                         .has_provider(ProviderKind::Definition, &document)
@@ -805,7 +659,7 @@ impl Server {
                 Ok(if locations.is_empty() {
                     Value::Null
                 } else {
-                    convert::locations_json(&locations, &|uri| self.client_uris.text(uri))
+                    convert::locations_json(&locations, &|uri| self.handle.client_uris.text(uri))
                 })
             }
             "textDocument/codeAction" => {
@@ -822,7 +676,7 @@ impl Server {
                     .collect();
                 let only: Vec<&str> = only.iter().map(String::as_str).collect();
                 let mut actions = Vec::new();
-                for hosted in &self.hosts {
+                for hosted in &self.hub.hosts() {
                     if hosted
                         .host
                         .has_provider(ProviderKind::CodeActions, &document)
@@ -840,7 +694,7 @@ impl Server {
                         }
                     }
                 }
-                let uri_text = |uri: &Uri| self.client_uris.text(uri);
+                let uri_text = |uri: &Uri| self.handle.client_uris.text(uri);
                 Ok(Value::Array(
                     actions
                         .iter()
@@ -854,16 +708,16 @@ impl Server {
                     .ok_or((INVALID_PARAMS, "command is missing".to_string()))?;
                 let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
                 // A command the extension declared activates it first.
-                if !lock(&self.commands).contains_key(command) {
+                if self.hub.host_for_command(command).is_none() {
                     let event = ActivationEvent::OnCommand(command.to_string());
-                    for hosted in &self.hosts {
+                    for hosted in &self.hub.hosts() {
                         let _one_at_a_time = hosted.activation.lock().await;
                         hosted.host.activate_on(&event).await.ok();
                     }
                 }
-                let index = lock(&self.commands).get(command).copied();
-                let hosted = index
-                    .and_then(|index| self.hosts.get(index))
+                let hosted = self
+                    .hub
+                    .host_for_command(command)
                     .ok_or((INVALID_PARAMS, format!("no extension registered {command}")))?;
                 hosted
                     .host

@@ -1,0 +1,301 @@
+//! Several clients on one hub, and the relay to a socket: how Codoxa serves
+//! the extensions it already runs to the language servers its editor starts.
+
+#![cfg(unix)]
+
+use native_osscode_api::workspace::language::{Diagnostic, DiagnosticSeverity};
+use native_osscode_api::workspace::{Position, Range, Uri};
+use native_osscode_lsp::{read_message, write_message, Hub};
+use serde_json::{json, Value};
+use std::io::BufReader;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::time::Duration;
+
+struct Client {
+    stream: UnixStream,
+    messages: Receiver<Value>,
+    pending: Vec<Value>,
+    next_id: u64,
+}
+
+impl Client {
+    /// A client connected to `hub` by a socket pair.
+    fn connect(hub: &Arc<Hub>) -> Self {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let hub = hub.clone();
+        let reader = BufReader::new(theirs.try_clone().unwrap());
+        std::thread::spawn(move || {
+            hub.serve(reader, Box::new(theirs)).ok();
+        });
+        Self::over(ours)
+    }
+
+    fn over(stream: UnixStream) -> Self {
+        let (sender, messages) = mpsc::channel();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        std::thread::spawn(move || {
+            while let Ok(Some(message)) = read_message(&mut reader) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self {
+            stream,
+            messages,
+            pending: Vec::new(),
+            next_id: 0,
+        };
+        let initialized = client.request("initialize", json!({ "capabilities": {} }));
+        assert!(
+            initialized["result"]["capabilities"].is_object(),
+            "{initialized}"
+        );
+        client.notify("initialized", json!({}));
+        client
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        write_message(
+            &mut self.stream,
+            &json!({ "jsonrpc": "2.0", "method": method, "params": params }),
+        )
+        .unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        write_message(
+            &mut self.stream,
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        )
+        .unwrap();
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(Duration::from_secs(20))
+                .expect("an answer");
+            if message.get("id") == Some(&json!(id)) {
+                return message;
+            }
+            self.pending.push(message);
+        }
+    }
+
+    fn notification(&mut self, method: &str) -> Value {
+        if let Some(at) = self.pending.iter().position(|m| m["method"] == method) {
+            return self.pending.remove(at)["params"].clone();
+        }
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(Duration::from_secs(20))
+                .expect("a notification");
+            if message["method"] == method {
+                return message["params"].clone();
+            }
+            self.pending.push(message);
+        }
+    }
+
+    /// Nothing of `method` arrives in a moment.
+    fn none(&mut self, method: &str) -> bool {
+        while let Ok(message) = self.messages.recv_timeout(Duration::from_millis(400)) {
+            if message["method"] == method {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn open(&mut self, uri: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "plaintext", "version": 1, "text": "x" } }),
+        );
+    }
+
+    fn close(&mut self, uri: &str) {
+        self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+    }
+}
+
+fn warning(message: &str) -> Diagnostic {
+    Diagnostic {
+        range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+        message: message.into(),
+        severity: DiagnosticSeverity::Warning,
+        source: None,
+        code: None,
+        tags: Vec::new(),
+    }
+}
+
+const A: &str = "file:///w/a.txt";
+const B: &str = "file:///w/b.txt";
+
+#[test]
+fn diagnostics_go_to_the_clients_that_have_the_document_open() {
+    let hub = Hub::new();
+    let mut first = Client::connect(&hub);
+    let mut second = Client::connect(&hub);
+    first.open(A);
+    second.open(B);
+    // The request answers after the notifications before it were handled.
+    first.request("shutdown_probe_not_a_method", json!({}));
+    second.request("shutdown_probe_not_a_method", json!({}));
+
+    hub.set_diagnostics(
+        "acme.lint",
+        "todo",
+        &Uri::parse(A).unwrap(),
+        &[warning("in a")],
+    );
+    let published = first.notification("textDocument/publishDiagnostics");
+    assert_eq!(published["uri"], A);
+    assert_eq!(published["diagnostics"][0]["message"], "in a");
+    assert!(
+        second.none("textDocument/publishDiagnostics"),
+        "the other client does not have a.txt"
+    );
+
+    // A document nobody has open still reaches every client.
+    hub.set_diagnostics(
+        "acme.lint",
+        "todo",
+        &Uri::parse("file:///w/c.txt").unwrap(),
+        &[warning("in c")],
+    );
+    assert_eq!(
+        first.notification("textDocument/publishDiagnostics")["diagnostics"][0]["message"],
+        "in c"
+    );
+    assert_eq!(
+        second.notification("textDocument/publishDiagnostics")["diagnostics"][0]["message"],
+        "in c"
+    );
+
+    // Removing an extension clears what it reported.
+    hub.clear_diagnostics("acme.lint", "todo", None);
+    assert_eq!(
+        first.notification("textDocument/publishDiagnostics")["diagnostics"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_client_that_connects_later_gets_what_was_reported_before() {
+    let hub = Hub::new();
+    hub.set_diagnostics(
+        "acme.lint",
+        "todo",
+        &Uri::parse(A).unwrap(),
+        &[warning("early")],
+    );
+    let mut late = Client::connect(&hub);
+    let published = late.notification("textDocument/publishDiagnostics");
+    assert_eq!(published["diagnostics"][0]["message"], "early");
+}
+
+#[test]
+fn a_document_is_open_for_the_runtimes_until_the_last_client_closes_it() {
+    let hub = Hub::new();
+    let uri = Uri::parse(A).unwrap();
+    let mut first = Client::connect(&hub);
+    let mut second = Client::connect(&hub);
+    first.open(A);
+    second.open(A);
+    first.request("probe", json!({}));
+    second.request("probe", json!({}));
+    assert!(hub.is_open(&uri));
+    first.close(A);
+    first.request("probe", json!({}));
+    assert!(hub.is_open(&uri), "the other client still has it");
+    second.close(A);
+    second.request("probe", json!({}));
+    assert!(!hub.is_open(&uri));
+    // A client that just leaves closes what it had open.
+    first.open(A);
+    first.request("probe", json!({}));
+    assert!(hub.is_open(&uri));
+    first.request("shutdown", Value::Null);
+    first.notify("exit", Value::Null);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while hub.is_open(&uri) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the document stayed open"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_relay_connects_a_stdio_server_to_a_hub_on_a_socket() {
+    let socket: PathBuf =
+        std::env::temp_dir().join(format!("hub-relay-{}.sock", std::process::id()));
+    std::fs::remove_file(&socket).ok();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let hub = Hub::new();
+    {
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let hub = hub.clone();
+                std::thread::spawn(move || {
+                    let reader = BufReader::new(stream.try_clone().unwrap());
+                    hub.serve(reader, Box::new(stream)).ok();
+                });
+            }
+        });
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
+        .arg("--connect")
+        .arg(&socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    write_message(&mut stdin, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "capabilities": {} } })).unwrap();
+    let answer = read_message(&mut stdout).unwrap().unwrap();
+    assert_eq!(
+        answer["result"]["serverInfo"]["name"], "native-osscode-lsp",
+        "{answer}"
+    );
+    write_message(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown" }),
+    )
+    .unwrap();
+    assert_eq!(
+        read_message(&mut stdout).unwrap().unwrap()["result"],
+        Value::Null
+    );
+    write_message(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "exit" })).unwrap();
+    // The hub ends the connection on exit; the relay follows.
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_file(&socket).ok();
+}
+
+#[test]
+fn a_relay_to_nothing_fails_instead_of_hanging() {
+    let status = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
+        .arg("--connect")
+        .arg("/nonexistent/hub.sock")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}

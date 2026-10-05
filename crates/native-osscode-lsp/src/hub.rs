@@ -1,0 +1,353 @@
+//! What sessions share: the running extensions, their commands and
+//! diagnostics. One [`Hub`] serves any number of LSP connections (an editor
+//! starts one language server per language), so the extensions run once.
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use native_osscode_api::workspace::language::Diagnostic;
+use native_osscode_api::workspace::Uri;
+use native_osscode_core::ExtensionHost;
+use serde_json::{json, Value};
+
+use crate::convert;
+use crate::framing::frame;
+use crate::server::Session;
+
+/// Messages waiting for the client to read them; a client further behind is
+/// not reading, and the messages are dropped.
+const OUTPUT_QUEUE: usize = 4096;
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What the writer thread is asked to do.
+enum Outgoing {
+    Bytes(Vec<u8>),
+    /// Reports back once everything before it is written.
+    Flush(mpsc::Sender<()>),
+}
+
+/// Where messages to the client go: a thread of its own writes them, so that
+/// a client that does not read cannot block the threads that talk (and hold
+/// locks while doing it).
+pub(crate) struct Output(mpsc::SyncSender<Outgoing>);
+
+impl Output {
+    pub(crate) fn new(mut writer: Box<dyn Write + Send>) -> Self {
+        let (sender, receiver) = mpsc::sync_channel(OUTPUT_QUEUE);
+        std::thread::spawn(move || {
+            for outgoing in receiver {
+                match outgoing {
+                    Outgoing::Bytes(bytes) => {
+                        if writer
+                            .write_all(&bytes)
+                            .and_then(|()| writer.flush())
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Outgoing::Flush(done) => {
+                        done.send(()).ok();
+                    }
+                }
+            }
+        });
+        Self(sender)
+    }
+
+    pub(crate) fn send(&self, message: &Value) {
+        match frame(message) {
+            Ok(bytes) => {
+                if self.0.try_send(Outgoing::Bytes(bytes)).is_err() {
+                    eprintln!(
+                        "native-osscode-lsp: the client is not reading; a message was dropped"
+                    );
+                }
+            }
+            Err(error) => eprintln!("native-osscode-lsp: cannot encode a message: {error}"),
+        }
+    }
+
+    pub(crate) fn notify(&self, method: &str, params: Value) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    /// Waits (a little) until what was sent is written.
+    pub(crate) fn flush(&self) {
+        let (done, wait) = mpsc::channel();
+        if self.0.send(Outgoing::Flush(done)).is_ok() {
+            wait.recv_timeout(Duration::from_secs(5)).ok();
+        }
+    }
+}
+
+/// The text the client used for each open document's uri, by normalized
+/// uri: diagnostics and locations must name documents the way the client
+/// does, or it finds no document for them.
+#[derive(Default)]
+pub(crate) struct ClientUris(Mutex<HashMap<String, String>>);
+
+impl ClientUris {
+    pub(crate) fn remember(&self, uri: &Uri, written: &str) {
+        lock(&self.0).insert(uri.to_string(), written.to_string());
+    }
+
+    pub(crate) fn forget(&self, uri: &Uri) {
+        lock(&self.0).remove(&uri.to_string());
+    }
+
+    pub(crate) fn is_open(&self, normalized: &str) -> bool {
+        lock(&self.0).contains_key(normalized)
+    }
+
+    pub(crate) fn text(&self, uri: &Uri) -> String {
+        let normalized = uri.to_string();
+        lock(&self.0)
+            .get(&normalized)
+            .cloned()
+            .unwrap_or(normalized)
+    }
+}
+
+/// One connected client, as the hub tells it about diagnostics.
+pub(crate) struct SessionHandle {
+    pub(crate) output: Arc<Output>,
+    pub(crate) client_uris: Arc<ClientUris>,
+}
+
+/// An extension's running host.
+pub struct Hosted {
+    pub(crate) id: String,
+    pub(crate) host: Arc<ExtensionHost>,
+    /// Activation is one request at a time (see `ExtensionHost::activate_on`).
+    pub(crate) activation: futures::lock::Mutex<()>,
+    /// `contributes.commands`, advertised to the clients.
+    pub(crate) commands: Vec<String>,
+}
+
+/// uri → (extension, collection) → diagnostics.
+type DiagnosticsByUri = HashMap<String, HashMap<(String, String), Vec<Diagnostic>>>;
+
+#[derive(Default)]
+pub struct Hub {
+    hosts: Mutex<Vec<Arc<Hosted>>>,
+    /// command → id of the extension that registered it.
+    commands: Mutex<HashMap<String, String>>,
+    diagnostics: Mutex<DiagnosticsByUri>,
+    sessions: Mutex<Vec<Weak<SessionHandle>>>,
+    /// How many sessions have each document open: the runtimes are told it
+    /// is closed when the last one closes it.
+    open_documents: Mutex<HashMap<String, usize>>,
+}
+
+impl Hub {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// An extension started: its language features are served from now on.
+    pub fn add_host(&self, id: &str, host: Arc<ExtensionHost>, declared_commands: Vec<String>) {
+        self.remove_host(id);
+        lock(&self.hosts).push(Arc::new(Hosted {
+            id: id.to_string(),
+            host,
+            activation: futures::lock::Mutex::new(()),
+            commands: declared_commands,
+        }));
+    }
+
+    /// An extension stopped: what it registered and reported goes with it.
+    pub fn remove_host(&self, id: &str) {
+        lock(&self.hosts).retain(|hosted| hosted.id != id);
+        lock(&self.commands).retain(|_, owner| owner != id);
+        let collections: Vec<String> = lock(&self.diagnostics)
+            .values()
+            .flat_map(|collections| collections.keys())
+            .filter(|(owner, _)| owner == id)
+            .map(|(_, collection)| collection.clone())
+            .collect();
+        for collection in collections {
+            self.clear_diagnostics(id, &collection, None);
+        }
+    }
+
+    pub(crate) fn hosts(&self) -> Vec<Arc<Hosted>> {
+        lock(&self.hosts).clone()
+    }
+
+    pub fn register_command(&self, id: &str, command: &str) {
+        lock(&self.commands).insert(command.to_string(), id.to_string());
+    }
+
+    pub(crate) fn host_for_command(&self, command: &str) -> Option<Arc<Hosted>> {
+        let owner = lock(&self.commands).get(command).cloned()?;
+        lock(&self.hosts)
+            .iter()
+            .find(|hosted| hosted.id == owner)
+            .cloned()
+    }
+
+    /// Whether any client has the document open (and so the runtimes have it).
+    pub fn is_open(&self, uri: &Uri) -> bool {
+        lock(&self.open_documents).contains_key(&uri.to_string())
+    }
+
+    /// A session opened `uri`.
+    pub(crate) fn document_opened(&self, uri: &Uri) {
+        *lock(&self.open_documents)
+            .entry(uri.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// A session closed `uri`: whether it was the last one, and the
+    /// runtimes should be told.
+    pub(crate) fn document_closed(&self, uri: &Uri) -> bool {
+        let mut open = lock(&self.open_documents);
+        match open.get_mut(&uri.to_string()) {
+            Some(count) if *count > 1 => {
+                *count -= 1;
+                false
+            }
+            Some(_) => {
+                open.remove(&uri.to_string());
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn attach(&self, session: &Arc<SessionHandle>) {
+        let mut sessions = lock(&self.sessions);
+        sessions.retain(|session| session.strong_count() > 0);
+        sessions.push(Arc::downgrade(session));
+    }
+
+    /// Sends `method` to every connected client.
+    pub fn broadcast(&self, method: &str, params: &Value) {
+        for session in lock(&self.sessions).iter().filter_map(Weak::upgrade) {
+            session.output.notify(method, params.clone());
+        }
+    }
+
+    /// The union of what every collection reports for `key`, to the clients
+    /// that have the document open (to all of them when none does: what an
+    /// extension reports about a closed file is still the person's to see).
+    fn publish(&self, key: &str, map: &DiagnosticsByUri) {
+        let diagnostics: Vec<Value> = map
+            .get(key)
+            .into_iter()
+            .flat_map(|collections| collections.values().flatten())
+            .take(convert::MAX_DIAGNOSTICS_PER_URI)
+            .map(convert::diagnostic_json)
+            .collect();
+        let sessions: Vec<Arc<SessionHandle>> = lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let having: Vec<&Arc<SessionHandle>> = sessions
+            .iter()
+            .filter(|session| session.client_uris.is_open(key))
+            .collect();
+        let targets: Vec<&Arc<SessionHandle>> = if having.is_empty() {
+            sessions.iter().collect()
+        } else {
+            having
+        };
+        for session in targets {
+            let shown = Uri::parse(key).map_or_else(
+                |_| key.to_string(),
+                |parsed| session.client_uris.text(&parsed),
+            );
+            session.output.notify(
+                "textDocument/publishDiagnostics",
+                json!({ "uri": shown, "diagnostics": diagnostics }),
+            );
+        }
+    }
+
+    /// Sends what is known for every document to a client that just
+    /// connected: diagnostics reported before it came are not lost.
+    pub(crate) fn publish_all_to(&self, session: &SessionHandle) {
+        let map = lock(&self.diagnostics);
+        for (key, collections) in map.iter() {
+            let diagnostics: Vec<Value> = collections
+                .values()
+                .flatten()
+                .take(convert::MAX_DIAGNOSTICS_PER_URI)
+                .map(convert::diagnostic_json)
+                .collect();
+            let shown = Uri::parse(key)
+                .map_or_else(|_| key.clone(), |parsed| session.client_uris.text(&parsed));
+            session.output.notify(
+                "textDocument/publishDiagnostics",
+                json!({ "uri": shown, "diagnostics": diagnostics }),
+            );
+        }
+    }
+
+    /// `DiagnosticCollection.set(uri, diagnostics)` of extension `id`.
+    pub fn set_diagnostics(
+        &self,
+        id: &str,
+        collection: &str,
+        uri: &Uri,
+        diagnostics: &[Diagnostic],
+    ) {
+        let key = uri.to_string();
+        let mut map = lock(&self.diagnostics);
+        if !map.contains_key(&key) && map.len() >= convert::MAX_URIS_WITH_DIAGNOSTICS {
+            return;
+        }
+        let collections = map.entry(key.clone()).or_default();
+        let owner = (id.to_string(), collection.to_string());
+        if diagnostics.is_empty() {
+            collections.remove(&owner);
+        } else {
+            collections.insert(owner, diagnostics.to_vec());
+        }
+        let empty = collections.is_empty();
+        self.publish(&key, &map);
+        if empty {
+            map.remove(&key);
+        }
+    }
+
+    /// `delete(uri)` when `uri` is given, `clear()` or `dispose()` otherwise.
+    pub fn clear_diagnostics(&self, id: &str, collection: &str, uri: Option<&Uri>) {
+        let owner = (id.to_string(), collection.to_string());
+        let mut map = lock(&self.diagnostics);
+        let keys: Vec<String> = match uri {
+            Some(uri) => vec![uri.to_string()],
+            None => map.keys().cloned().collect(),
+        };
+        for key in keys {
+            let removed = map
+                .get_mut(&key)
+                .is_some_and(|collections| collections.remove(&owner).is_some());
+            if removed {
+                self.publish(&key, &map);
+                if map.get(&key).is_some_and(HashMap::is_empty) {
+                    map.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// Serves one client until it says `exit` or closes the connection.
+    /// Like LSP says, that is a success only after `shutdown`.
+    pub fn serve(
+        self: &Arc<Self>,
+        reader: impl BufRead,
+        writer: Box<dyn Write + Send>,
+    ) -> io::Result<()> {
+        Session::run(self, reader, writer)
+    }
+}
