@@ -164,6 +164,17 @@ impl Hub {
         }));
     }
 
+    /// `host` stopped: like [`Hub::remove_host`], unless `id` has meanwhile
+    /// been started again (the newer host stays).
+    pub fn remove_host_of(&self, id: &str, host: &Arc<ExtensionHost>) {
+        let current = lock(&self.hosts)
+            .iter()
+            .any(|hosted| hosted.id == id && Arc::ptr_eq(&hosted.host, host));
+        if current {
+            self.remove_host(id);
+        }
+    }
+
     /// An extension stopped: what it registered and reported goes with it.
     pub fn remove_host(&self, id: &str) {
         lock(&self.hosts).retain(|hosted| hosted.id != id);
@@ -177,6 +188,11 @@ impl Hub {
         for collection in collections {
             self.clear_diagnostics(id, &collection, None);
         }
+    }
+
+    /// The ids of the extensions being served.
+    pub fn host_ids(&self) -> Vec<String> {
+        lock(&self.hosts).iter().map(|hosted| hosted.id.clone()).collect()
     }
 
     pub(crate) fn hosts(&self) -> Vec<Arc<Hosted>> {
