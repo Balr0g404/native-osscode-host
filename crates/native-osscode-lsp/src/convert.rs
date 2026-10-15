@@ -2,6 +2,11 @@
 //! sides (LSP's default, VS Code's only), so positions pass through as they
 //! are.
 
+use native_osscode_api::workspace::features::{
+    CodeLens, DocumentHighlight, DocumentLink, DocumentSymbol, FoldingRange, FoldingRangeKind,
+    HighlightKind, InlayHint, InlayHintKind, ParameterLabel, PrepareRename, SignatureHelp,
+    WorkspaceSymbol,
+};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionList, Diagnostic, DiagnosticSeverity, DiagnosticTag, Hover, Location,
     MarkupContent,
@@ -17,6 +22,16 @@ pub const MAX_EDITS: usize = 10_000;
 pub const MAX_DIAGNOSTICS_PER_URI: usize = 5_000;
 pub const MAX_URIS_WITH_DIAGNOSTICS: usize = 5_000;
 const MAX_HOVER_PARTS: usize = 100;
+pub const MAX_SYMBOLS: usize = 10_000;
+pub const MAX_SELECTION_POSITIONS: usize = 100;
+const MAX_SYMBOL_DEPTH: usize = 32;
+pub const MAX_FOLDING_RANGES: usize = 10_000;
+pub const MAX_LINKS: usize = 10_000;
+pub const MAX_INLAY_HINTS: usize = 10_000;
+pub const MAX_CODE_LENSES: usize = 5_000;
+const MAX_SIGNATURES: usize = 100;
+/// LSP's last symbol kind (TypeParameter).
+const MAX_SYMBOL_KIND: u32 = 26;
 /// LSP's last completion item kind (TypeParameter).
 const MAX_COMPLETION_KIND: u32 = 25;
 
@@ -132,6 +147,10 @@ pub fn completion_json(list: &CompletionList) -> Value {
             } else if let Some(text) = &item.insert_text {
                 entry.insert("insertText".into(), json!(text));
             }
+            if item.insert_text_is_snippet {
+                // LSP: 2 is a snippet, 1 (the default) plain text.
+                entry.insert("insertTextFormat".into(), json!(2));
+            }
             if let Some(text) = &item.filter_text {
                 entry.insert("filterText".into(), json!(text));
             }
@@ -229,6 +248,273 @@ pub fn code_action_json(action: &CodeAction, uri_text: UriText) -> Option<Value>
         entry.insert("isPreferred".into(), json!(true));
     }
     Some(Value::Object(entry))
+}
+
+pub fn highlights_json(highlights: &[DocumentHighlight]) -> Value {
+    Value::Array(
+        highlights
+            .iter()
+            .take(MAX_LOCATIONS)
+            .map(|highlight| {
+                json!({
+                    "range": range_json(highlight.range),
+                    "kind": match highlight.kind {
+                        HighlightKind::Text => 1,
+                        HighlightKind::Read => 2,
+                        HighlightKind::Write => 3,
+                    },
+                })
+            })
+            .collect(),
+    )
+}
+
+/// VS Code's symbol kinds start at 0 (File), LSP's at 1.
+fn symbol_kind(kind: u8) -> u32 {
+    (u32::from(kind) + 1).min(MAX_SYMBOL_KIND)
+}
+
+fn document_symbol_json(symbol: &DocumentSymbol, depth: usize, budget: &mut usize) -> Value {
+    *budget = budget.saturating_sub(1);
+    let mut entry = Map::new();
+    entry.insert("name".into(), json!(symbol.name));
+    if let Some(detail) = &symbol.detail {
+        entry.insert("detail".into(), json!(detail));
+    }
+    entry.insert("kind".into(), json!(symbol_kind(symbol.kind)));
+    if !symbol.tags.is_empty() {
+        entry.insert("tags".into(), json!(symbol.tags));
+    }
+    // LSP requires the selection range to be inside the range; clients
+    // reject the whole answer otherwise.
+    let inside = symbol.range.start <= symbol.selection_range.start
+        && symbol.selection_range.end <= symbol.range.end;
+    entry.insert("range".into(), range_json(symbol.range));
+    entry.insert(
+        "selectionRange".into(),
+        range_json(if inside {
+            symbol.selection_range
+        } else {
+            symbol.range
+        }),
+    );
+    let mut children = Vec::new();
+    if depth < MAX_SYMBOL_DEPTH {
+        for child in &symbol.children {
+            if *budget == 0 {
+                break;
+            }
+            children.push(document_symbol_json(child, depth + 1, budget));
+        }
+    }
+    entry.insert("children".into(), Value::Array(children));
+    Value::Object(entry)
+}
+
+/// A document's symbols as a tree, bounded in depth and in total.
+pub fn document_symbols_json(symbols: &[DocumentSymbol]) -> Value {
+    let mut budget = MAX_SYMBOLS;
+    let mut out = Vec::new();
+    for symbol in symbols {
+        if budget == 0 {
+            break;
+        }
+        out.push(document_symbol_json(symbol, 0, &mut budget));
+    }
+    Value::Array(out)
+}
+
+pub fn workspace_symbols_json(symbols: &[WorkspaceSymbol], uri_text: UriText) -> Value {
+    Value::Array(
+        symbols
+            .iter()
+            .take(MAX_SYMBOLS)
+            .map(|symbol| {
+                let mut entry = Map::new();
+                entry.insert("name".into(), json!(symbol.name));
+                entry.insert("kind".into(), json!(symbol_kind(symbol.kind)));
+                if !symbol.tags.is_empty() {
+                    entry.insert("tags".into(), json!(symbol.tags));
+                }
+                if let Some(container) = &symbol.container_name {
+                    entry.insert("containerName".into(), json!(container));
+                }
+                entry.insert(
+                    "location".into(),
+                    json!({ "uri": uri_text(&symbol.location.uri), "range": range_json(symbol.location.range) }),
+                );
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+pub fn folding_ranges_json(ranges: &[FoldingRange]) -> Value {
+    Value::Array(
+        ranges
+            .iter()
+            .take(MAX_FOLDING_RANGES)
+            .map(|range| {
+                let mut entry = Map::new();
+                entry.insert("startLine".into(), json!(range.start_line));
+                entry.insert("endLine".into(), json!(range.end_line));
+                if let Some(kind) = range.kind {
+                    entry.insert(
+                        "kind".into(),
+                        json!(match kind {
+                            FoldingRangeKind::Comment => "comment",
+                            FoldingRangeKind::Imports => "imports",
+                            FoldingRangeKind::Region => "region",
+                        }),
+                    );
+                }
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+/// The ranges around one position, innermost first, as LSP's chain of
+/// parents: each range's parent is the next, larger one. With none, the empty
+/// range at the position itself, which is what LSP asks for.
+pub fn selection_range_json(chain: &[Range], position: Position) -> Value {
+    let mut parent: Option<Value> = None;
+    for range in chain.iter().rev() {
+        let mut entry = Map::new();
+        entry.insert("range".into(), range_json(*range));
+        if let Some(parent) = parent.take() {
+            entry.insert("parent".into(), parent);
+        }
+        parent = Some(Value::Object(entry));
+    }
+    parent.unwrap_or_else(|| json!({ "range": range_json(Range::new(position, position)) }))
+}
+
+/// Links that have their target: LSP clients cannot resolve the others here.
+pub fn document_links_json(links: &[DocumentLink], uri_text: UriText) -> Value {
+    Value::Array(
+        links
+            .iter()
+            .filter_map(|link| {
+                let target = link.target.as_ref()?;
+                let mut entry = Map::new();
+                entry.insert("range".into(), range_json(link.range));
+                entry.insert("target".into(), json!(uri_text(target)));
+                if let Some(tooltip) = &link.tooltip {
+                    entry.insert("tooltip".into(), json!(tooltip));
+                }
+                Some(Value::Object(entry))
+            })
+            .take(MAX_LINKS)
+            .collect(),
+    )
+}
+
+pub fn prepare_rename_json(prepared: &PrepareRename) -> Value {
+    match &prepared.placeholder {
+        Some(placeholder) => {
+            json!({ "range": range_json(prepared.range), "placeholder": placeholder })
+        }
+        None => json!({ "range": range_json(prepared.range) }),
+    }
+}
+
+pub fn signature_help_json(help: &SignatureHelp) -> Value {
+    let signatures: Vec<Value> = help
+        .signatures
+        .iter()
+        .take(MAX_SIGNATURES)
+        .map(|signature| {
+            let mut entry = Map::new();
+            entry.insert("label".into(), json!(signature.label));
+            if let Some(documentation) = &signature.documentation {
+                entry.insert("documentation".into(), markup_json(documentation));
+            }
+            let parameters: Vec<Value> = signature
+                .parameters
+                .iter()
+                .take(MAX_SIGNATURES)
+                .map(|parameter| {
+                    let mut parameter_entry = Map::new();
+                    parameter_entry.insert(
+                        "label".into(),
+                        match &parameter.label {
+                            ParameterLabel::Text(text) => json!(text),
+                            ParameterLabel::Offsets(start, end) => json!([start, end]),
+                        },
+                    );
+                    if let Some(documentation) = &parameter.documentation {
+                        parameter_entry.insert("documentation".into(), markup_json(documentation));
+                    }
+                    Value::Object(parameter_entry)
+                })
+                .collect();
+            entry.insert("parameters".into(), Value::Array(parameters));
+            if let Some(active) = signature.active_parameter {
+                entry.insert("activeParameter".into(), json!(active));
+            }
+            Value::Object(entry)
+        })
+        .collect();
+    json!({
+        "signatures": signatures,
+        "activeSignature": help.active_signature,
+        "activeParameter": help.active_parameter,
+    })
+}
+
+/// Lenses that already carry their command: what LSP clients can show
+/// without a resolve step.
+pub fn code_lenses_json(lenses: &[CodeLens]) -> Value {
+    Value::Array(
+        lenses
+            .iter()
+            .filter_map(|lens| {
+                let command = lens.command.as_ref()?;
+                Some(json!({
+                    "range": range_json(lens.range),
+                    "command": { "title": command.title, "command": command.command, "arguments": command.arguments },
+                }))
+            })
+            .take(MAX_CODE_LENSES)
+            .collect(),
+    )
+}
+
+pub fn inlay_hints_json(hints: &[InlayHint]) -> Value {
+    Value::Array(
+        hints
+            .iter()
+            .take(MAX_INLAY_HINTS)
+            .map(|hint| {
+                let mut entry = Map::new();
+                entry.insert("position".into(), position_json(hint.position));
+                entry.insert("label".into(), json!(hint.label));
+                match hint.kind {
+                    Some(InlayHintKind::Type) => {
+                        entry.insert("kind".into(), json!(1));
+                    }
+                    Some(InlayHintKind::Parameter) => {
+                        entry.insert("kind".into(), json!(2));
+                    }
+                    None => {}
+                }
+                if let Some(tooltip) = &hint.tooltip {
+                    entry.insert("tooltip".into(), markup_json(tooltip));
+                }
+                if hint.padding_left {
+                    entry.insert("paddingLeft".into(), json!(true));
+                }
+                if hint.padding_right {
+                    entry.insert("paddingRight".into(), json!(true));
+                }
+                if !hint.text_edits.is_empty() {
+                    entry.insert("textEdits".into(), text_edits_json(&hint.text_edits));
+                }
+                Value::Object(entry)
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -351,5 +637,38 @@ mod tests {
                 MAX_EDITS + 1
             ];
         assert_eq!(text_edits_json(&edits).as_array().unwrap().len(), MAX_EDITS);
+    }
+
+    #[test]
+    fn an_empty_selection_chain_is_the_empty_range_at_the_position() {
+        let here = Position::new(3, 7);
+        let json = selection_range_json(&[], here);
+        assert_eq!(json["range"]["start"], json!({ "line": 3, "character": 7 }));
+        assert_eq!(json["range"]["end"], json!({ "line": 3, "character": 7 }));
+        let chain = [
+            Range::new(Position::new(3, 7), Position::new(3, 9)),
+            Range::new(Position::new(3, 0), Position::new(3, 80)),
+        ];
+        let json = selection_range_json(&chain, here);
+        assert_eq!(json["range"]["end"]["character"], 9);
+        assert_eq!(
+            json["parent"]["range"]["end"]["character"], 80,
+            "larger ranges are parents"
+        );
+    }
+
+    #[test]
+    fn a_symbol_whose_selection_is_outside_its_range_is_made_valid() {
+        let symbol = DocumentSymbol {
+            name: "s".into(),
+            detail: None,
+            kind: 4,
+            tags: Vec::new(),
+            range: Range::new(Position::new(1, 0), Position::new(2, 0)),
+            selection_range: Range::new(Position::new(5, 0), Position::new(5, 3)),
+            children: Vec::new(),
+        };
+        let json = document_symbols_json(&[symbol]);
+        assert_eq!(json[0]["selectionRange"], json[0]["range"]);
     }
 }

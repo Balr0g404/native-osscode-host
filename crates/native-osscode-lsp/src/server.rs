@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
@@ -26,6 +27,8 @@ use crate::hub::{lock, ClientUris, Hub, Output, SessionHandle};
 
 /// Requests answered at the same time; more are told the server is busy.
 const MAX_IN_FLIGHT: usize = 16;
+/// Messages waiting for the worker.
+const MAX_QUEUED: usize = 4096;
 
 /// JSON-RPC error codes.
 const INVALID_REQUEST: i64 = -32600;
@@ -35,6 +38,7 @@ const INTERNAL_ERROR: i64 = -32603;
 const SERVER_BUSY: i64 = -32001;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
 const CONTENT_MODIFIED: i64 = -32801;
+const REQUEST_FAILED: i64 = -32803;
 
 type Failure = (i64, String);
 
@@ -192,6 +196,18 @@ pub(crate) struct Session {
     initialized: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
+    /// What the client sent, in order, for the worker thread: activating an
+    /// extension can take seconds, and must not stop this server from reading
+    /// (`shutdown`, `initialize`) in the meantime.
+    queue: Mutex<Option<mpsc::SyncSender<Task>>>,
+    /// The client left: the worker drops what is left in the queue.
+    stopping: AtomicBool,
+}
+
+/// A message waiting for the worker.
+enum Task {
+    Notification(String, Value),
+    Request(String, Value, Value),
 }
 
 /// Gives back the room a request took, however it ended.
@@ -215,6 +231,8 @@ impl Session {
             client_uris: Arc::new(ClientUris::default()),
         });
         hub.attach(&handle);
+        // Bounded: a client that sends faster than the worker works waits.
+        let (queue, tasks) = mpsc::sync_channel(MAX_QUEUED);
         let session = Arc::new(Self {
             hub: hub.clone(),
             handle,
@@ -223,8 +241,18 @@ impl Session {
             initialized: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
+            queue: Mutex::new(Some(queue)),
+            stopping: AtomicBool::new(false),
         });
+        let worker = {
+            let session = Arc::clone(&session);
+            std::thread::spawn(move || session.work(tasks))
+        };
         let result = session.serve_messages(&mut reader);
+        // The worker finishes what it is doing and leaves the rest.
+        session.stopping.store(true, Ordering::SeqCst);
+        drop(lock(&session.queue).take());
+        worker.join().ok();
         session.close_documents();
         session.handle.output.flush();
         result?;
@@ -257,7 +285,9 @@ impl Session {
             match (method, id) {
                 (Some("exit"), _) => return Ok(()),
                 (Some(method), Some(id)) => self.handle_request(method, id, params),
-                (Some(method), None) => self.handle_notification(method, &params),
+                (Some(method), None) => {
+                    self.enqueue(Task::Notification(method.to_string(), params))
+                }
                 // Answers to requests: this server sends none (it cannot ask
                 // the client to apply an edit or to prompt yet).
                 _ => {}
@@ -299,12 +329,47 @@ impl Session {
                 Err((INVALID_REQUEST, "the server is shutting down".into())),
             );
         }
+        self.enqueue(Task::Request(method.to_string(), id, params));
+    }
+
+    fn enqueue(&self, task: Task) {
+        if let Some(queue) = lock(&self.queue).as_ref() {
+            queue.send(task).ok();
+        }
+    }
+
+    /// Does what the client sent, one message at a time and in order. A
+    /// request is started here (with the document as it is at that point in
+    /// the conversation) and answered by a thread of its own.
+    fn work(self: &Arc<Self>, tasks: mpsc::Receiver<Task>) {
+        for task in tasks {
+            if self.stopping.load(Ordering::SeqCst) {
+                break;
+            }
+            // A panic in one message must not end the worker: every later
+            // request would wait for an answer that never comes.
+            let failed_id = match &task {
+                Task::Request(_, id, _) => Some(id.clone()),
+                Task::Notification(..) => None,
+            };
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match task {
+                Task::Notification(method, params) => self.handle_notification(&method, &params),
+                Task::Request(method, id, params) => self.start_request(&method, id, params),
+            }));
+            if done.is_err() {
+                eprintln!("native-osscode-lsp: a message made the server panic; it is dropped");
+                if let Some(id) = failed_id {
+                    self.respond(id, Err((INTERNAL_ERROR, "the request panicked".into())));
+                }
+            }
+        }
+    }
+
+    fn start_request(self: &Arc<Self>, method: &str, id: Value, params: Value) {
         if self.in_flight.fetch_add(1, Ordering::SeqCst) >= MAX_IN_FLIGHT {
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             return self.respond(id, Err((SERVER_BUSY, "too many requests at once".into())));
         }
-        // The document the request is about is the one the client had when
-        // it asked: later changes are read after this, in order.
         let document = self.document(&params);
         let server = Arc::clone(self);
         let method = method.to_string();
@@ -369,6 +434,20 @@ impl Session {
                 "documentFormattingProvider": true,
                 "documentRangeFormattingProvider": true,
                 "codeActionProvider": true,
+                "declarationProvider": true,
+                "implementationProvider": true,
+                "typeDefinitionProvider": true,
+                "referencesProvider": true,
+                "documentHighlightProvider": true,
+                "documentSymbolProvider": true,
+                "workspaceSymbolProvider": true,
+                "foldingRangeProvider": true,
+                "selectionRangeProvider": true,
+                "documentLinkProvider": { "resolveProvider": false },
+                "renameProvider": { "prepareProvider": true },
+                "signatureHelpProvider": { "triggerCharacters": ["(", ","], "retriggerCharacters": [","] },
+                "codeLensProvider": { "resolveProvider": false },
+                "inlayHintProvider": true,
                 "executeCommandProvider": { "commands": commands },
             },
             "serverInfo": { "name": "native-osscode-lsp", "version": env!("CARGO_PKG_VERSION") },
@@ -713,6 +792,264 @@ impl Session {
                         .filter_map(|action| convert::code_action_json(action, &uri_text))
                         .collect(),
                 ))
+            }
+            "textDocument/declaration"
+            | "textDocument/implementation"
+            | "textDocument/typeDefinition"
+            | "textDocument/references" => {
+                let document = document.clone()?;
+                let position = position_of(params)?;
+                let include = params["context"]["includeDeclaration"]
+                    .as_bool()
+                    .unwrap_or(false);
+                let mut locations = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    let found = match method {
+                        "textDocument/declaration" => {
+                            hosted.host.provide_declaration(&document, position).await
+                        }
+                        "textDocument/implementation" => {
+                            hosted
+                                .host
+                                .provide_implementation(&document, position)
+                                .await
+                        }
+                        "textDocument/typeDefinition" => {
+                            hosted
+                                .host
+                                .provide_type_definition(&document, position)
+                                .await
+                        }
+                        _ => {
+                            hosted
+                                .host
+                                .provide_references(&document, position, include)
+                                .await
+                        }
+                    };
+                    match found {
+                        Ok(found) => locations.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: {method}: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(if locations.is_empty() {
+                    Value::Null
+                } else {
+                    convert::locations_json(&locations, &|uri| self.handle.client_uris.text(uri))
+                })
+            }
+            "textDocument/documentHighlight" => {
+                let document = document.clone()?;
+                let position = position_of(params)?;
+                let mut highlights = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted
+                        .host
+                        .provide_document_highlights(&document, position)
+                        .await
+                    {
+                        Ok(found) => highlights.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: highlights: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::highlights_json(&highlights))
+            }
+            "textDocument/documentSymbol" => {
+                let document = document.clone()?;
+                let mut symbols = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_document_symbols(&document).await {
+                        Ok(found) => symbols.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: symbols: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::document_symbols_json(&symbols))
+            }
+            "workspace/symbol" => {
+                let query = params["query"].as_str().unwrap_or_default();
+                let mut symbols = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_workspace_symbols(query).await {
+                        Ok(found) => symbols.extend(found),
+                        Err(error) => eprintln!(
+                            "native-osscode-lsp: {}: workspace symbols: {error}",
+                            hosted.id
+                        ),
+                    }
+                }
+                Ok(convert::workspace_symbols_json(&symbols, &|uri| {
+                    self.handle.client_uris.text(uri)
+                }))
+            }
+            "textDocument/foldingRange" => {
+                let document = document.clone()?;
+                let mut ranges = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_folding_ranges(&document).await {
+                        Ok(found) => ranges.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: folding: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::folding_ranges_json(&ranges))
+            }
+            "textDocument/selectionRange" => {
+                let document = document.clone()?;
+                let listed = params["positions"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice);
+                if listed.len() > convert::MAX_SELECTION_POSITIONS {
+                    return Err((INVALID_PARAMS, "too many positions".to_string()));
+                }
+                // One answer per position, in order: a malformed one is an error.
+                let mut positions = Vec::with_capacity(listed.len());
+                for position in listed {
+                    positions.push(
+                        convert::position_from(position)
+                            .ok_or((INVALID_PARAMS, "a position is malformed".to_string()))?,
+                    );
+                }
+                // For each position, the first host that has ranges for it.
+                let mut chains: Vec<Vec<native_osscode_api::workspace::Range>> =
+                    vec![Vec::new(); positions.len()];
+                for hosted in &self.hub.hosts() {
+                    match hosted
+                        .host
+                        .provide_selection_ranges(&document, &positions)
+                        .await
+                    {
+                        Ok(found) => {
+                            for (chain, found) in chains.iter_mut().zip(found) {
+                                if chain.is_empty() {
+                                    *chain = found;
+                                }
+                            }
+                        }
+                        Err(error) => eprintln!(
+                            "native-osscode-lsp: {}: selection ranges: {error}",
+                            hosted.id
+                        ),
+                    }
+                }
+                if chains.iter().all(Vec::is_empty) {
+                    return Ok(Value::Null);
+                }
+                Ok(Value::Array(
+                    chains
+                        .iter()
+                        .zip(&positions)
+                        .map(|(chain, position)| convert::selection_range_json(chain, *position))
+                        .collect(),
+                ))
+            }
+            "textDocument/documentLink" => {
+                let document = document.clone()?;
+                let mut links = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_document_links(&document).await {
+                        Ok(found) => links.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: links: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::document_links_json(&links, &|uri| {
+                    self.handle.client_uris.text(uri)
+                }))
+            }
+            "textDocument/prepareRename" => {
+                let document = document.clone()?;
+                let position = position_of(params)?;
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.prepare_rename(&document, position).await {
+                        Ok(Some(prepared)) => return Ok(convert::prepare_rename_json(&prepared)),
+                        Ok(None) => {}
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: prepare rename: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "textDocument/rename" => {
+                let document = document.clone()?;
+                let position = position_of(params)?;
+                let new_name = params["newName"]
+                    .as_str()
+                    .ok_or((INVALID_PARAMS, "newName is missing".to_string()))?;
+                for hosted in &self.hub.hosts() {
+                    match hosted
+                        .host
+                        .provide_rename(&document, position, new_name)
+                        .await
+                    {
+                        Ok(Some(edit)) => {
+                            let uri_text = |uri: &Uri| self.handle.client_uris.text(uri);
+                            return convert::workspace_edit_json(&edit, &uri_text)
+                                .ok_or((REQUEST_FAILED, "the rename also creates, renames or deletes files, which this server does not forward".to_string()));
+                        }
+                        Ok(None) => {}
+                        Err(error) => return Err(internal(&error)),
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "textDocument/signatureHelp" => {
+                let document = document.clone()?;
+                let position = position_of(params)?;
+                let trigger = params["context"]["triggerCharacter"].as_str();
+                let retrigger = params["context"]["isRetrigger"].as_bool().unwrap_or(false);
+                for hosted in &self.hub.hosts() {
+                    match hosted
+                        .host
+                        .provide_signature_help(&document, position, trigger, retrigger)
+                        .await
+                    {
+                        Ok(Some(help)) => return Ok(convert::signature_help_json(&help)),
+                        Ok(None) => {}
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: signature help: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "textDocument/codeLens" => {
+                let document = document.clone()?;
+                let mut lenses = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_code_lenses(&document).await {
+                        Ok(found) => lenses.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: code lenses: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::code_lenses_json(&lenses))
+            }
+            "textDocument/inlayHint" => {
+                let document = document.clone()?;
+                let range = params
+                    .get("range")
+                    .and_then(convert::range_from)
+                    .ok_or((INVALID_PARAMS, "range is missing".to_string()))?;
+                let mut hints = Vec::new();
+                for hosted in &self.hub.hosts() {
+                    match hosted.host.provide_inlay_hints(&document, range).await {
+                        Ok(found) => hints.extend(found),
+                        Err(error) => {
+                            eprintln!("native-osscode-lsp: {}: inlay hints: {error}", hosted.id)
+                        }
+                    }
+                }
+                Ok(convert::inlay_hints_json(&hints))
             }
             "workspace/executeCommand" => {
                 let command = params["command"]

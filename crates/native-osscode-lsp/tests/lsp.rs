@@ -14,11 +14,11 @@ fn host_root() -> PathBuf {
 }
 
 /// The fixture with `*` as its activation event, in a folder of its own.
-fn extension(tag: &str) -> PathBuf {
+fn extension_of(tag: &str, fixture: &str) -> PathBuf {
     let directory = std::env::temp_dir().join(format!("lsp-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&directory).ok();
     std::fs::create_dir_all(&directory).unwrap();
-    let source = host_root().join("fixtures/language-features");
+    let source = host_root().join("fixtures").join(fixture);
     for name in ["extension.js", "package.json"] {
         std::fs::copy(source.join(name), directory.join(name)).unwrap();
     }
@@ -41,7 +41,11 @@ struct Client {
 
 impl Client {
     fn start(tag: &str) -> Self {
-        let mut client = Self::start_uninitialized(tag);
+        Self::start_fixture(tag, "language-features")
+    }
+
+    fn start_fixture(tag: &str, fixture: &str) -> Self {
+        let mut client = Self::start_uninitialized_with(tag, fixture);
         let initialized = client.request(
             "initialize",
             json!({ "rootUri": "file:///w", "capabilities": {}, "workspaceFolders": [{ "uri": "file:///w", "name": "w" }] }),
@@ -56,7 +60,15 @@ impl Client {
     }
 
     fn start_uninitialized(tag: &str) -> Self {
-        let directory = extension(tag);
+        Self::start_uninitialized_with(tag, "language-features")
+    }
+
+    fn start_uninitialized_with(tag: &str, fixture: &str) -> Self {
+        Self::spawn(extension_of(tag, fixture))
+    }
+
+    /// The server, serving the extension in `directory`.
+    fn spawn(directory: PathBuf) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
             .arg("--runtime")
             .arg(host_root().join("runtimes/node/host.js"))
@@ -211,6 +223,14 @@ fn hover_completion_and_definition_come_from_the_extension() {
         .collect();
     assert_eq!(labels, ["alpha", "beta", "gamma"], "{completion}");
     assert_eq!(items[0]["kind"], 14, "Keyword");
+    assert_eq!(
+        items[0]["insertTextFormat"], 2,
+        "`alpha($1)` is a SnippetString: a snippet"
+    );
+    assert!(
+        items[1].get("insertTextFormat").is_none(),
+        "plain items stay plain"
+    );
     assert_eq!(
         items[0]["detail"], "kind 1:.",
         "VS Code's TriggerCharacter reached the provider"
@@ -390,5 +410,220 @@ fn documents_are_named_to_the_client_the_way_it_wrote_them() {
     assert_eq!(published["uri"], written, "{published}");
     let definition = client.request("textDocument/definition", Client::at(written, 0, 0));
     assert_eq!(definition["result"][0]["uri"], written, "{definition}");
+    client.finish();
+}
+
+#[test]
+fn navigation_symbols_rename_and_hints_come_from_the_extension() {
+    let mut client = Client::start_fixture("more", "language-more");
+    client.open(A, "plaintext", "word one\nsecond line\nthird");
+    let at = |line: u32, character: u32| Client::at(A, line, character);
+
+    let declaration = client.request("textDocument/declaration", at(1, 3));
+    assert_eq!(declaration["result"][0]["uri"], A, "{declaration}");
+    assert_eq!(
+        declaration["result"][0]["range"]["start"],
+        json!({ "line": 1, "character": 0 })
+    );
+    let implementation = client.request("textDocument/implementation", at(0, 0));
+    assert_eq!(
+        implementation["result"][0]["uri"], "file:///work/other.txt",
+        "{implementation}"
+    );
+    let type_definition = client.request("textDocument/typeDefinition", at(0, 0));
+    assert_eq!(
+        type_definition["result"][0]["uri"], "file:///work/other.txt",
+        "{type_definition}"
+    );
+
+    let with = client.request(
+        "textDocument/references",
+        json!({ "textDocument": { "uri": A }, "position": { "line": 0, "character": 0 }, "context": { "includeDeclaration": true } }),
+    );
+    let without = client.request(
+        "textDocument/references",
+        json!({ "textDocument": { "uri": A }, "position": { "line": 0, "character": 0 }, "context": { "includeDeclaration": false } }),
+    );
+    assert_eq!(with["result"].as_array().unwrap().len(), 2, "{with}");
+    assert_eq!(without["result"].as_array().unwrap().len(), 1, "{without}");
+
+    let highlights = client.request("textDocument/documentHighlight", at(0, 0));
+    assert_eq!(highlights["result"][0]["kind"], 1, "Text");
+    assert_eq!(highlights["result"][1]["kind"], 3, "Write");
+
+    let symbols = client.request(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": A } }),
+    );
+    assert_eq!(symbols["result"][0]["name"], "Outer", "{symbols}");
+    assert_eq!(
+        symbols["result"][0]["kind"], 5,
+        "Class is 4 in VS Code and 5 in LSP"
+    );
+    assert_eq!(symbols["result"][0]["children"][0]["name"], "inner");
+    let workspace = client.request("workspace/symbol", json!({ "query": "ab" }));
+    assert_eq!(workspace["result"][0]["name"], "match:ab", "{workspace}");
+    assert_eq!(
+        workspace["result"][0]["location"]["uri"],
+        "file:///work/other.txt"
+    );
+
+    let folding = client.request(
+        "textDocument/foldingRange",
+        json!({ "textDocument": { "uri": A } }),
+    );
+    let folds = folding["result"].as_array().unwrap();
+    assert_eq!(folds.len(), 2, "the inverted range is dropped: {folding}");
+    assert_eq!(folds[0]["kind"], "region");
+    let selection = client.request(
+        "textDocument/selectionRange",
+        json!({ "textDocument": { "uri": A }, "positions": [{ "line": 0, "character": 2 }] }),
+    );
+    assert_eq!(
+        selection["result"][0]["range"]["end"]["character"], 3,
+        "{selection}"
+    );
+    assert_eq!(
+        selection["result"][0]["parent"]["range"]["end"]["character"], 80,
+        "the wider range is the parent"
+    );
+    let links = client.request(
+        "textDocument/documentLink",
+        json!({ "textDocument": { "uri": A } }),
+    );
+    assert_eq!(
+        links["result"][0]["target"], "https://example.com/a",
+        "{links}"
+    );
+
+    let renamable = client.request("textDocument/prepareRename", at(0, 1));
+    assert_eq!(renamable["result"]["placeholder"], "word", "{renamable}");
+    let nothing = client.request("textDocument/prepareRename", at(1, 1));
+    assert_eq!(nothing["result"], Value::Null, "{nothing}");
+    let renamed = client.request(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": A }, "position": { "line": 0, "character": 1 }, "newName": "term" }),
+    );
+    assert_eq!(
+        renamed["result"]["changes"][A][0]["newText"], "term",
+        "{renamed}"
+    );
+
+    let help = client.request(
+        "textDocument/signatureHelp",
+        json!({ "textDocument": { "uri": A }, "position": { "line": 0, "character": 1 }, "context": { "triggerCharacter": ",", "isRetrigger": true } }),
+    );
+    assert_eq!(help["result"]["activeParameter"], 1, "{help}");
+    assert_eq!(
+        help["result"]["signatures"][0]["parameters"][1]["label"],
+        json!([5, 6])
+    );
+    let lenses = client.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": A } }),
+    );
+    assert_eq!(lenses["result"][0]["command"]["title"], "Run", "{lenses}");
+    let hints = client.request(
+        "textDocument/inlayHint",
+        json!({ "textDocument": { "uri": A }, "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 3, "character": 0 } } }),
+    );
+    assert_eq!(
+        hints["result"][0]["position"],
+        json!({ "line": 2, "character": 4 }),
+        "{hints}"
+    );
+    assert_eq!(hints["result"][0]["kind"], 1, "Type");
+    assert_eq!(hints["result"][0]["paddingLeft"], true);
+    client.finish();
+}
+
+/// An extension whose activation takes `delay_ms`.
+fn slow_extension(tag: &str, delay_ms: u32) -> PathBuf {
+    let directory = std::env::temp_dir().join(format!("lsp-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&directory).ok();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("package.json"),
+        r#"{ "name": "slow", "publisher": "acme", "version": "1.0.0", "main": "./extension.js",
+             "engines": { "vscode": "^1.80.0" }, "activationEvents": ["onLanguage:plaintext"] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("extension.js"),
+        format!(
+            "exports.activate = () => new Promise((resolve) => setTimeout(resolve, {delay_ms}));"
+        ),
+    )
+    .unwrap();
+    directory
+}
+
+#[test]
+fn a_slow_activation_does_not_stop_the_server_from_answering() {
+    let mut client = Client::spawn(slow_extension("slow", 3000));
+    let initialized = client.request("initialize", json!({ "capabilities": {} }));
+    assert!(initialized["result"]["capabilities"].is_object());
+    client.notify("initialized", json!({}));
+    // This activates the extension, which takes three seconds.
+    client.open(A, "plaintext", "x");
+    let started = std::time::Instant::now();
+    let shutdown = client.request("shutdown", Value::Null);
+    assert_eq!(shutdown["result"], Value::Null);
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "shutdown waited {:?} for the activation",
+        started.elapsed()
+    );
+    client.notify("exit", Value::Null);
+    assert!(client.child.wait().unwrap().success());
+    std::fs::remove_dir_all(&client.directory).ok();
+}
+
+#[test]
+fn requests_still_see_the_documents_in_the_order_the_client_sent_them() {
+    // The activation is slow, and the client does not wait for it: the
+    // document, a change, and a request come one after the other.
+    let mut client = Client::spawn(slow_extension("ordered", 1500));
+    client.request("initialize", json!({ "capabilities": {} }));
+    client.notify("initialized", json!({}));
+    client.open(A, "plaintext", "one");
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": A, "version": 2 }, "contentChanges": [{ "text": "two" }] }),
+    );
+    // Asked before the open was handled: answered once it is, about the text
+    // the client had then (no formatter here: null, not "not open").
+    let formatted = client.request("textDocument/formatting", format_params(A, 2));
+    assert_eq!(formatted["result"], Value::Null, "{formatted}");
+    assert!(formatted.get("error").is_none(), "{formatted}");
+    client.finish();
+}
+
+#[test]
+fn selection_range_positions_are_checked_not_skipped() {
+    let mut client = Client::start_fixture("selection", "language-more");
+    client.open(A, "plaintext", "word");
+    let malformed = client.request(
+        "textDocument/selectionRange",
+        json!({ "textDocument": { "uri": A }, "positions": [{ "line": 0, "character": 1 }, { "line": "x" }] }),
+    );
+    assert_eq!(malformed["error"]["code"], -32602, "{malformed}");
+    let many: Vec<Value> = (0..101)
+        .map(|n| json!({ "line": 0, "character": n }))
+        .collect();
+    let too_many = client.request(
+        "textDocument/selectionRange",
+        json!({ "textDocument": { "uri": A }, "positions": many }),
+    );
+    assert_eq!(too_many["error"]["code"], -32602, "{too_many}");
+    let two = client.request(
+        "textDocument/selectionRange",
+        json!({ "textDocument": { "uri": A }, "positions": [{ "line": 0, "character": 1 }, { "line": 0, "character": 3 }] }),
+    );
+    assert_eq!(
+        two["result"].as_array().unwrap().len(),
+        2,
+        "one answer per position: {two}"
+    );
     client.finish();
 }

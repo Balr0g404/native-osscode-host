@@ -88,6 +88,9 @@ pub struct CompletionItem {
     pub documentation: Option<MarkupContent>,
     /// Inserted instead of the label, when set.
     pub insert_text: Option<String>,
+    /// The text inserted (`insert_text`, or the text of `text_edit`) is a
+    /// snippet: `$1` and `${2:name}` are tab stops, not characters.
+    pub insert_text_is_snippet: bool,
     pub filter_text: Option<String>,
     pub sort_text: Option<String>,
     /// Replaces the word under the cursor, when set; wins over

@@ -263,6 +263,9 @@ pub struct WireCompletionItem {
     pub documentation: Option<WireMarkup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insert_text: Option<String>,
+    /// `insert_text` (and the text of `text_edit`) is a `SnippetString`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub insert_snippet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

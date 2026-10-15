@@ -272,6 +272,7 @@ pub(crate) fn completion_item(wire: &WireCompletionItem) -> CompletionItem {
         detail: wire.detail.clone(),
         documentation: wire.documentation.as_ref().map(markup),
         insert_text: wire.insert_text.clone(),
+        insert_text_is_snippet: wire.insert_snippet,
         filter_text: wire.filter_text.clone(),
         sort_text: wire.sort_text.clone(),
         text_edit: wire.text_edit.as_ref().map(text_edit),

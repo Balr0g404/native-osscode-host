@@ -620,6 +620,8 @@ function completionItemToWire(item) {
   }
   const insertText = item.insertText === undefined ? undefined : typeof item.insertText === 'string' ? item.insertText : item.insertText.value;
   if (insertText !== undefined) wire.insert_text = insertText;
+  // A `SnippetString` is a snippet (tab stops, placeholders), not literal text.
+  if (item.insertText && typeof item.insertText === 'object' && typeof item.insertText.value === 'string') wire.insert_snippet = true;
   if (item.filterText !== undefined) wire.filter_text = item.filterText;
   if (item.sortText !== undefined) wire.sort_text = item.sortText;
   // `range` is where the item goes: a Range, or { inserting, replacing }.
