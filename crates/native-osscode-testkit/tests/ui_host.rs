@@ -187,6 +187,17 @@ impl<T, E> Ignore for Result<T, E> {
     fn unwrap_err_or_ok(self) {}
 }
 
+fn color_theme_api(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let state = run(&mut host, "ui.colorTheme", vec![]);
+    let _ = state;
+    let reported = reports(&host);
+    assert_eq!(
+        reported[0],
+        json!({ "kind": "colorTheme", "dark": true, "names": ["Light", "Dark", "HighContrast", "HighContrastLight"], "disposable": true, "kind": 2 }),
+    );
+}
+
 fn visible_editors_and_tabs(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let a = uri("file:///work/a.js");
@@ -388,6 +399,7 @@ both_runtimes!(
     dialogs_and_links,
     show_document,
     deferred_answer,
+    color_theme_api,
     visible_editors_and_tabs,
     file_events,
     will_save,

@@ -103,6 +103,8 @@ class QuickPick {
 }
 
 const StatusBarAlignment = Object.freeze({ Left: 1, Right: 2 });
+// `vscode.ColorThemeKind`.
+const ColorThemeKind = Object.freeze({ Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 });
 
 class ThemeColor {
   constructor(id) {
@@ -146,6 +148,10 @@ module.exports = function createWindowApi(send, workspace) {
   let visibleUris = null; // null: the editor never said; only the active one is visible
   let tabGroupList = [];
   const activeEditorChanged = new EventEmitter();
+// The editor does not tell the runtime which theme is on yet: a dark one, and
+// the event that would announce a change, for the extensions that listen.
+const colorThemeChanged = new EventEmitter();
+const activeColorTheme = Object.freeze({ kind: ColorThemeKind.Dark });
   const visibleEditorsChanged = new EventEmitter();
   const tabsChanged = new EventEmitter();
   const tabGroupsChanged = new EventEmitter();
@@ -281,6 +287,10 @@ module.exports = function createWindowApi(send, workspace) {
       return visibleEditors();
     },
     onDidChangeActiveTextEditor: activeEditorChanged.event,
+    get activeColorTheme() {
+      return activeColorTheme;
+    },
+    onDidChangeActiveColorTheme: colorThemeChanged.event,
     onDidChangeVisibleTextEditors: visibleEditorsChanged.event,
     tabGroups,
 
@@ -437,7 +447,7 @@ module.exports = function createWindowApi(send, workspace) {
     }
   }
 
-  return { handle, asker, api: { window, StatusBarAlignment, ThemeColor, ThemeIcon, QuickPickItemKind, TabInputText } };
+  return { handle, asker, api: { window, StatusBarAlignment, ColorThemeKind, ThemeColor, ThemeIcon, QuickPickItemKind, TabInputText } };
 };
 
 module.exports.Disposable = Disposable;

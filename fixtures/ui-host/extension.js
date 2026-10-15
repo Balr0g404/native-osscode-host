@@ -93,6 +93,19 @@ function activate(context) {
       });
     }),
 
+    // The theme the editor shows: extensions (Catppuccin) ask for it when they
+    // activate, and listen for it to change.
+    commands.registerCommand('ui.colorTheme', () => {
+      const subscription = window.onDidChangeActiveColorTheme(() => {});
+      report('colorTheme', {
+        kind: window.activeColorTheme.kind,
+        dark: window.activeColorTheme.kind === vscode.ColorThemeKind.Dark,
+        names: Object.keys(vscode.ColorThemeKind),
+        disposable: typeof subscription.dispose === 'function',
+      });
+      subscription.dispose();
+    }),
+
     window.onDidChangeVisibleTextEditors((editors) => report('visible', { visible: editors.map((e) => e.document.uri.toString()) })),
     window.tabGroups.onDidChangeTabs((e) => report('tabs', { opened: e.opened.map((t) => t.label), closed: e.closed.map((t) => t.label), changed: e.changed.map((t) => t.label) })),
 
