@@ -87,6 +87,13 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger_character: Option<String>,
     },
+    /// Request: the provider's `resolveCompletionItem` for the item that
+    /// carried `token`. Answered by [`RuntimeMessage::CompletionResolved`].
+    ResolveCompletion {
+        id: RequestId,
+        provider_id: u64,
+        token: u64,
+    },
     /// Request: hover from provider `provider_id`. Answered by
     /// [`RuntimeMessage::HoverResult`].
     ProvideHover {
@@ -272,6 +279,14 @@ pub struct WireCompletionItem {
     pub sort_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_edit: Option<WireTextEdit>,
+    /// `additionalTextEdits`: applied with the item (auto-imports).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_edits: Vec<WireTextEdit>,
+    /// Set when the provider can complete the item later
+    /// (`resolveCompletionItem`): [`HostMessage::ResolveCompletion`] takes it
+    /// back. Valid for a while, not forever.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_token: Option<u64>,
 }
 
 /// A `Hover` on the wire.
@@ -1010,6 +1025,13 @@ pub enum RuntimeMessage {
         #[serde(default)]
         is_incomplete: bool,
     },
+    /// Response to [`HostMessage::ResolveCompletion`]: the completed item, or
+    /// `None` when the token is no longer known.
+    CompletionResolved {
+        id: RequestId,
+        #[serde(default)]
+        item: Option<WireCompletionItem>,
+    },
     /// Response to [`HostMessage::ProvideHover`]: `None` is "nothing to
     /// show".
     HoverResult {
@@ -1042,6 +1064,7 @@ impl RuntimeMessage {
             RuntimeMessage::Activated { id }
             | RuntimeMessage::CommandExecuted { id }
             | RuntimeMessage::Completions { id, .. }
+            | RuntimeMessage::CompletionResolved { id, .. }
             | RuntimeMessage::HoverResult { id, .. }
             | RuntimeMessage::Definitions { id, .. }
             | RuntimeMessage::CodeActions { id, .. }

@@ -79,7 +79,29 @@ fn completion(runtime: &dyn ExtensionRuntime) {
     let edit = alpha.text_edit.as_ref().unwrap();
     assert_eq!(edit.new_text, "alpha($1)");
     assert_eq!(edit.range.start, Position::new(0, 1));
+    let resolved = host.resolve_completion(alpha).expect("resolve");
+    assert_eq!(resolved.documentation.as_ref().unwrap().value, "*resolved*");
+    assert_eq!(resolved.additional_text_edits.len(), 1);
+    assert_eq!(resolved.additional_text_edits[0].new_text, "import alpha\n");
+    assert_eq!(
+        resolved.text_edit, alpha.text_edit,
+        "the first answer's edit is kept"
+    );
+    assert!(resolved.insert_text_is_snippet);
+    assert!(alpha.resolve.is_some() && list.items[2].resolve.is_none());
     let beta = &list.items[1];
+    let gamma = &list.items[2];
+    assert_eq!(
+        &host.resolve_completion(gamma).unwrap(),
+        gamma,
+        "nothing to resolve"
+    );
+    let beta_resolved = host.resolve_completion(beta).unwrap();
+    assert_eq!(
+        beta_resolved.label, beta.label,
+        "a provider that adds nothing"
+    );
+    assert!(beta_resolved.additional_text_edits.is_empty());
     assert_eq!(beta.detail.as_deref(), Some(" (label detail)"));
     assert_eq!(beta.sort_text.as_deref(), Some("b"));
 

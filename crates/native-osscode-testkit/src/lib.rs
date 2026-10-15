@@ -12,7 +12,8 @@ use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
 use native_osscode_api::workspace::language::{
-    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
+    CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
+    ProviderKind,
 };
 use native_osscode_api::workspace::store::ContentChange;
 use native_osscode_api::workspace::{
@@ -616,6 +617,15 @@ impl TestHost {
         let request = self
             .host
             .provide_completion(&document, position, trigger_character);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
+    /// What the provider that offered `item` adds to it.
+    pub fn resolve_completion(
+        &mut self,
+        item: &CompletionItem,
+    ) -> Result<CompletionItem, HostError> {
+        let request = self.host.resolve_completion(item);
         serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 

@@ -237,6 +237,35 @@ fn hover_completion_and_definition_come_from_the_extension() {
     );
     assert_eq!(completion["result"]["isIncomplete"], true);
 
+    // alpha and beta come from a provider that can complete them later,
+    // gamma's provider has no resolve.
+    assert!(items[0]["data"]["t"].is_u64(), "{completion}");
+    assert!(items[1]["data"]["t"].is_u64());
+    assert!(items[2].get("data").is_none());
+    let resolved = client.request("completionItem/resolve", items[0].clone());
+    assert_eq!(resolved["result"]["label"], "alpha", "{resolved}");
+    assert_eq!(resolved["result"]["documentation"]["value"], "*resolved*");
+    assert_eq!(
+        resolved["result"]["additionalTextEdits"][0]["newText"],
+        "import alpha\n"
+    );
+    assert_eq!(
+        resolved["result"]["insertTextFormat"], 2,
+        "what the client already had is kept"
+    );
+    // An item that is not ours, or whose token is unknown, comes back as it was.
+    let foreign = json!({ "label": "x", "data": { "h": "nobody", "p": 1, "t": 1 } });
+    assert_eq!(
+        client.request("completionItem/resolve", foreign.clone())["result"],
+        foreign
+    );
+    let mut stale = items[0].clone();
+    stale["data"]["t"] = json!(999_999);
+    assert_eq!(
+        client.request("completionItem/resolve", stale.clone())["result"]["label"],
+        "alpha"
+    );
+
     let definition = client.request("textDocument/definition", Client::at(A, 0, 0));
     let locations = definition["result"].as_array().unwrap();
     assert_eq!(locations[0]["uri"], A);

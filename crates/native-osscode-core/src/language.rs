@@ -276,6 +276,8 @@ pub(crate) fn completion_item(wire: &WireCompletionItem) -> CompletionItem {
         filter_text: wire.filter_text.clone(),
         sort_text: wire.sort_text.clone(),
         text_edit: wire.text_edit.as_ref().map(text_edit),
+        additional_text_edits: wire.additional_edits.iter().map(text_edit).collect(),
+        resolve: None,
     }
 }
 

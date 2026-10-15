@@ -8,8 +8,8 @@ use native_osscode_api::workspace::features::{
     WorkspaceSymbol,
 };
 use native_osscode_api::workspace::language::{
-    CodeAction, CompletionList, Diagnostic, DiagnosticSeverity, DiagnosticTag, Hover, Location,
-    MarkupContent,
+    CodeAction, CompletionItem, CompletionList, Diagnostic, DiagnosticSeverity, DiagnosticTag,
+    Hover, Location, MarkupContent,
 };
 use native_osscode_api::workspace::{Position, Range, TextEdit, Uri, WorkspaceEdit};
 use serde_json::{json, Map, Value};
@@ -157,10 +157,63 @@ pub fn completion_json(list: &CompletionList) -> Value {
             if let Some(text) = &item.sort_text {
                 entry.insert("sortText".into(), json!(text));
             }
+            if !item.additional_text_edits.is_empty() {
+                entry.insert(
+                    "additionalTextEdits".into(),
+                    text_edits_json(&item.additional_text_edits),
+                );
+            }
+            if let Some((provider, token)) = item.resolve {
+                // The client sends it back with `completionItem/resolve`;
+                // the server adds the extension it belongs to.
+                entry.insert("data".into(), json!({ "p": provider, "t": token }));
+            }
             Value::Object(entry)
         })
         .collect();
     json!({ "isIncomplete": list.is_incomplete || list.items.len() > MAX_COMPLETION_ITEMS, "items": items })
+}
+
+/// The `(extension, provider, token)` a completion item of ours carries in
+/// its `data`.
+pub fn completion_handle(item: &Value) -> Option<(String, u64, u64)> {
+    let data = item.get("data")?;
+    Some((
+        data.get("h")?.as_str()?.to_string(),
+        data.get("p")?.as_u64()?,
+        data.get("t")?.as_u64()?,
+    ))
+}
+
+/// `item` (as the client sent it back) with what the resolve added.
+pub fn merge_resolved_completion(item: &Value, resolved: &CompletionItem) -> Value {
+    let mut merged = item.clone();
+    let list = CompletionList {
+        items: vec![CompletionItem {
+            resolve: None,
+            ..resolved.clone()
+        }],
+        is_incomplete: false,
+    };
+    let json = completion_json(&list);
+    let (Some(target), Some(source)) = (merged.as_object_mut(), json["items"][0].as_object())
+    else {
+        return merged;
+    };
+    for key in ["detail", "documentation", "additionalTextEdits"] {
+        if let Some(value) = source.get(key) {
+            target.insert(key.to_string(), value.clone());
+        }
+    }
+    // An item resolved into an edit it did not have keeps the client's.
+    for key in ["textEdit", "insertText", "insertTextFormat"] {
+        if !target.contains_key(key) {
+            if let Some(value) = source.get(key) {
+                target.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    merged
 }
 
 pub fn locations_json(locations: &[Location], uri_text: UriText) -> Value {

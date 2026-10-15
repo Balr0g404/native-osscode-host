@@ -96,6 +96,11 @@ pub struct CompletionItem {
     /// Replaces the word under the cursor, when set; wins over
     /// `insert_text`.
     pub text_edit: Option<TextEdit>,
+    /// Applied with the item, elsewhere in the document (an auto-import).
+    pub additional_text_edits: Vec<TextEdit>,
+    /// `(provider, token)` of the extension's `resolveCompletionItem`, when it
+    /// has one: pass the item to `ExtensionHost::resolve_completion`.
+    pub resolve: Option<(u64, u64)>,
 }
 
 /// What a completion provider answered, all providers merged.

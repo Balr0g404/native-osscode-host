@@ -1847,7 +1847,7 @@ mod tests {
         );
         assert_eq!(
             (report.api_coverage.supported, report.api_coverage.total),
-            (11, 13)
+            (13, 13)
         );
         assert_eq!(report.status, Status::Partial);
         assert!(!report.blocked, "{:?}", report.blockers);

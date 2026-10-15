@@ -30,7 +30,8 @@ use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::workspace::language::{
-    CodeAction, CompletionList, Diagnostic, FormattingOptions, Hover, Location, ProviderKind,
+    CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
+    ProviderKind,
 };
 use native_osscode_api::workspace::store::WorkspaceFolder;
 use native_osscode_api::workspace::{
@@ -623,6 +624,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             response @ (RuntimeMessage::Activated { .. }
             | RuntimeMessage::CommandExecuted { .. }
             | RuntimeMessage::Completions { .. }
+            | RuntimeMessage::CompletionResolved { .. }
             | RuntimeMessage::HoverResult { .. }
             | RuntimeMessage::Definitions { .. }
             | RuntimeMessage::CodeActions { .. }
@@ -984,13 +986,66 @@ impl ExtensionHost {
                     ..
                 } = reply
                 {
-                    list.items
-                        .extend(items.iter().map(language::completion_item));
+                    list.items.extend(items.iter().map(|wire| {
+                        let mut item = language::completion_item(wire);
+                        item.resolve = wire.resolve_token.map(|token| (provider_id, token));
+                        item
+                    }));
                     list.is_incomplete |= is_incomplete;
                 }
             });
         }
         outcome.finish(list)
+    }
+
+    /// `resolveCompletionItem`: what the provider that offered `item` adds
+    /// to it when it is chosen or shown (documentation, details, the edits
+    /// of an auto-import). `item` itself when it cannot be resolved (it
+    /// carries no token, the token expired, the provider is gone or fails).
+    pub async fn resolve_completion(
+        &self,
+        item: &CompletionItem,
+    ) -> Result<CompletionItem, HostError> {
+        let Some((provider_id, token)) = item.resolve else {
+            return Ok(item.clone());
+        };
+        if self.shared.providers.kind_of(provider_id) != Some(ProviderKind::Completion) {
+            return Ok(item.clone());
+        }
+        let reply = self
+            .request_message("completion resolve", |id| HostMessage::ResolveCompletion {
+                id,
+                provider_id,
+                token,
+            })
+            .await?;
+        Ok(match reply {
+            RuntimeMessage::CompletionResolved {
+                item: Some(wire), ..
+            } => {
+                let mut resolved = language::completion_item(&wire);
+                // What the first answer had stays unless the resolve gave
+                // something better.
+                resolved.text_edit = resolved.text_edit.or_else(|| item.text_edit.clone());
+                resolved.insert_text = resolved.insert_text.or_else(|| item.insert_text.clone());
+                resolved.insert_text_is_snippet = if wire.insert_text.is_some() {
+                    wire.insert_snippet
+                } else {
+                    item.insert_text_is_snippet
+                };
+                resolved.detail = resolved.detail.or_else(|| item.detail.clone());
+                resolved.documentation = resolved
+                    .documentation
+                    .or_else(|| item.documentation.clone());
+                resolved.filter_text = resolved.filter_text.or_else(|| item.filter_text.clone());
+                resolved.sort_text = resolved.sort_text.or_else(|| item.sort_text.clone());
+                resolved.kind = resolved.kind.or(item.kind);
+                resolved.label = item.label.clone();
+                resolved.resolve = None;
+                resolved
+            }
+            _ => item.clone(),
+        })
     }
 
     /// `HoverProvider`s: every provider's answer, in registration order.

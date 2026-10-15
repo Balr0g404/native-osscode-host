@@ -428,7 +428,7 @@ module.exports = function createLanguagesApi(send, workspace) {
     getLanguages: () => Promise.resolve([...new Set(workspace.textDocuments.map((d) => d.languageId))]),
   };
 
-  const requestTypes = [...features.requestTypes, 'provide_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
+  const requestTypes = [...features.requestTypes, 'provide_completion', 'resolve_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
 
   // Answers a `provide_*` request with the response message (without its
   // id), or returns undefined for any other message.
@@ -446,7 +446,28 @@ module.exports = function createLanguagesApi(send, workspace) {
             : { triggerKind: CompletionTriggerKind.TriggerCharacter, triggerCharacter: message.trigger_character };
           const result = await provider.provideCompletionItems(document, position, NEVER_CANCELLED, context);
           const list = Array.isArray(result) ? { items: result, isIncomplete: false } : result || { items: [], isIncomplete: false };
-          return { type: 'completions', items: list.items.map(completionItemToWire), is_incomplete: !!list.isIncomplete };
+          const canResolve = typeof provider.resolveCompletionItem === 'function';
+          const items = list.items.slice(0, MAX_COMPLETION_ITEMS).map((item) => {
+            const wire = completionItemToWire(item);
+            if (canResolve) wire.resolve_token = rememberCompletion(message.provider_id, item);
+            return wire;
+          });
+          return { type: 'completions', items, is_incomplete: !!list.isIncomplete };
+        })();
+      case 'resolve_completion':
+        return (async () => {
+          const provider = providerFor(message.provider_id, 'completion');
+          const remembered = completionsToResolve.get(message.token);
+          if (!remembered || remembered.providerId !== message.provider_id || typeof provider.resolveCompletionItem !== 'function') {
+            return { type: 'completion_resolved', item: null };
+          }
+          let item = remembered.item;
+          try {
+            item = (await provider.resolveCompletionItem(item, NEVER_CANCELLED)) || item;
+          } catch {
+            // A resolve that throws leaves the item as it was offered.
+          }
+          return { type: 'completion_resolved', item: completionItemToWire(item) };
         })();
       case 'provide_hover':
         return (async () => {
@@ -609,6 +630,22 @@ module.exports = function createLanguagesApi(send, workspace) {
   };
 };
 
+// The items a provider offered, kept for `resolveCompletionItem`: the editor
+// resolves the ones it shows, soon after, so a bounded window is enough.
+const MAX_COMPLETION_ITEMS = 10000;
+const MAX_REMEMBERED_COMPLETIONS = 2000;
+const completionsToResolve = new Map();
+let nextCompletionToken = 1;
+function rememberCompletion(providerId, item) {
+  const token = nextCompletionToken++;
+  completionsToResolve.set(token, { providerId, item });
+  // Maps iterate in insertion order: the oldest go first.
+  while (completionsToResolve.size > MAX_REMEMBERED_COMPLETIONS) {
+    completionsToResolve.delete(completionsToResolve.keys().next().value);
+  }
+  return token;
+}
+
 function completionItemToWire(item) {
   const label = typeof item.label === 'string' ? item.label : item.label.label;
   const wire = { label };
@@ -628,6 +665,9 @@ function completionItemToWire(item) {
   const range = item.range && (item.range.replacing || item.range);
   if (range) {
     wire.text_edit = { range: rangeToWire(range), new_text: insertText === undefined ? label : insertText };
+  }
+  if (Array.isArray(item.additionalTextEdits) && item.additionalTextEdits.length) {
+    wire.additional_edits = item.additionalTextEdits.slice(0, 100).map((edit) => ({ range: rangeToWire(edit.range), new_text: String(edit.newText) }));
   }
   return wire;
 }

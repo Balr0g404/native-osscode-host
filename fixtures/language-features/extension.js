@@ -34,6 +34,13 @@ function activate(context) {
           item.range = new vscode.Range(position.translate(0, -1), position);
           return [item, { label: { label: 'beta', detail: ' (label detail)' }, sortText: 'b' }];
         },
+        // Filled in when the editor shows or picks the item.
+        resolveCompletionItem(item) {
+          if (item.label !== 'alpha') return item;
+          item.documentation = new vscode.MarkdownString('*resolved*');
+          item.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(0, 0), 'import alpha\n')];
+          return item;
+        },
       },
       '.',
       ':',

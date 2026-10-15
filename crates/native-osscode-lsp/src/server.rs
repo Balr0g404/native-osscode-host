@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use futures::executor::block_on;
 use futures::StreamExt as _;
 use native_osscode_api::workspace::language::{
-    CompletionList, Diagnostic, FormattingOptions, ProviderKind,
+    CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
 };
 use native_osscode_api::workspace::store::{ContentChange, WorkspaceFolder};
 use native_osscode_api::workspace::{DocumentEvent, DocumentStore, TextDocument, Uri};
@@ -428,7 +428,7 @@ impl Session {
         json!({
             "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
-                "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": false },
+                "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "documentFormattingProvider": true,
@@ -707,7 +707,8 @@ impl Session {
                 let document = document.clone()?;
                 let position = position_of(params)?;
                 let trigger = params["context"]["triggerCharacter"].as_str();
-                let mut merged = CompletionList::default();
+                let mut incomplete = false;
+                let mut items: Vec<Value> = Vec::new();
                 for hosted in &self.hub.hosts() {
                     if hosted
                         .host
@@ -719,8 +720,16 @@ impl Session {
                             .await
                         {
                             Ok(list) => {
-                                merged.is_incomplete |= list.is_incomplete;
-                                merged.items.extend(list.items);
+                                let mut json = convert::completion_json(&list);
+                                incomplete |= json["isIncomplete"].as_bool().unwrap_or(false);
+                                if let Some(found) = json["items"].as_array_mut() {
+                                    for item in found.iter_mut() {
+                                        if let Some(data) = item.get_mut("data") {
+                                            data["h"] = json!(hosted.id);
+                                        }
+                                    }
+                                    items.append(found);
+                                }
                             }
                             Err(error) => {
                                 eprintln!("native-osscode-lsp: {}: completion: {error}", hosted.id)
@@ -728,7 +737,33 @@ impl Session {
                         }
                     }
                 }
-                Ok(convert::completion_json(&merged))
+                incomplete |= items.len() > convert::MAX_COMPLETION_ITEMS;
+                items.truncate(convert::MAX_COMPLETION_ITEMS);
+                Ok(json!({ "isIncomplete": incomplete, "items": items }))
+            }
+            "completionItem/resolve" => {
+                // Whatever goes wrong, the client keeps the item it had.
+                let Some((extension, provider, token)) = convert::completion_handle(params) else {
+                    return Ok(params.clone());
+                };
+                let Some(hosted) = self.hub.hosts().into_iter().find(|h| h.id == extension) else {
+                    return Ok(params.clone());
+                };
+                let item = CompletionItem {
+                    label: params["label"].as_str().unwrap_or_default().to_string(),
+                    resolve: Some((provider, token)),
+                    ..Default::default()
+                };
+                match hosted.host.resolve_completion(&item).await {
+                    Ok(resolved) => Ok(convert::merge_resolved_completion(params, &resolved)),
+                    Err(error) => {
+                        eprintln!(
+                            "native-osscode-lsp: {}: completion resolve: {error}",
+                            hosted.id
+                        );
+                        Ok(params.clone())
+                    }
+                }
             }
             "textDocument/definition" => {
                 let document = document.clone()?;
