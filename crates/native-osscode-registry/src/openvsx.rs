@@ -233,6 +233,21 @@ impl OpenVsx {
         })
     }
 
+    /// Whether `url` is on the registry's own host. A page that shows images
+    /// the registry points to (icons) loads only those: the registry could
+    /// otherwise make the application fetch any address.
+    pub fn is_own_url(&self, url: &str) -> bool {
+        fn authority(url: &str) -> Option<String> {
+            let rest = url.split_once("://")?.1;
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            Some(rest[..end].to_ascii_lowercase())
+        }
+        match (authority(&self.endpoint), authority(url)) {
+            (Some(own), Some(other)) => own == other && !other.contains('@'),
+            _ => false,
+        }
+    }
+
     /// What the registry says about the latest version of an extension: what
     /// its page shows (description, categories, links, rating, where its
     /// README is). Links that would not pass the same checks as a download
