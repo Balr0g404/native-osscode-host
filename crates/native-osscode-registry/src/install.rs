@@ -180,7 +180,10 @@ pub fn install(
 
 /// The digest the registry publishes for the release.
 fn expected_checksum(registry: &OpenVsx, release: &Release) -> Result<String, InstallError> {
-    let url = release.sha256_url.as_deref().ok_or(InstallError::NoChecksum)?;
+    let url = release
+        .sha256_url
+        .as_deref()
+        .ok_or(InstallError::NoChecksum)?;
     let body = registry.fetch_checked(url, 1024, Vec::new())?;
     let text = String::from_utf8_lossy(&body);
     // `<digest>` or `<digest>  <file name>`.
@@ -227,7 +230,10 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
     }
     #[cfg(not(unix))]
     {

@@ -32,9 +32,9 @@ mod model;
 mod openvsx;
 
 pub use http::{HttpError, HttpGet};
-pub use install::{install, Installed, InstallError};
+pub use install::{install, InstallError, Installed};
 pub use model::{
-    ExtensionRef, ExtensionSummary, Platform, Release, ReleaseQuery, SearchPage, SearchQuery,
-    VersionSelector,
+    ExtensionDetails, ExtensionRef, ExtensionSummary, Platform, Release, ReleaseQuery, SearchPage,
+    SearchQuery, VersionSelector,
 };
 pub use openvsx::{Limits, OpenVsx, RegistryError, DEFAULT_ENDPOINT};

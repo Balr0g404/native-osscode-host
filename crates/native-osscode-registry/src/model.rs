@@ -138,6 +138,39 @@ pub struct ExtensionSummary {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ExtensionDetails {
+    pub extension: ExtensionRef,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub version: String,
+    pub license: Option<String>,
+    pub categories: Vec<String>,
+    pub tags: Vec<String>,
+    pub homepage: Option<String>,
+    pub repository: Option<String>,
+    pub bugs: Option<String>,
+    /// The publisher's display name.
+    pub publisher: Option<String>,
+    pub published_at: Option<String>,
+    pub download_count: u64,
+    pub review_count: u64,
+    pub average_rating: Option<f64>,
+    pub deprecated: bool,
+    pub pre_release: bool,
+    pub verified: bool,
+    /// `engines.vscode`.
+    pub engine: Option<String>,
+    pub icon_url: Option<String>,
+    pub readme_url: Option<String>,
+    pub changelog_url: Option<String>,
+    pub license_url: Option<String>,
+    /// As `publisher.name`.
+    pub dependencies: Vec<String>,
+    pub bundled_extensions: Vec<String>,
+}
+
+/// A page of search results.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SearchPage {
     /// How many extensions match in all.
     pub total: u64,

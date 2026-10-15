@@ -8,8 +8,8 @@ use serde::Deserialize;
 
 use crate::http::{fetch, HttpError, HttpGet};
 use crate::model::{
-    check_segment, ExtensionRef, ExtensionSummary, Platform, Release, ReleaseQuery, SearchPage,
-    SearchQuery, VersionSelector,
+    check_segment, ExtensionDetails, ExtensionRef, ExtensionSummary, Platform, Release,
+    ReleaseQuery, SearchPage, SearchQuery, VersionSelector,
 };
 
 pub const DEFAULT_ENDPOINT: &str = "https://open-vsx.org";
@@ -41,7 +41,10 @@ impl Default for Limits {
 pub enum RegistryError {
     /// The request or an identifier is not acceptable.
     Invalid(String),
-    Http { url: String, error: HttpError },
+    Http {
+        url: String,
+        error: HttpError,
+    },
     /// No such extension (or version).
     NotFound(String),
     /// The registry's answer is not what its API says.
@@ -50,10 +53,15 @@ pub enum RegistryError {
     Registry(String),
     /// The extension has no build for this platform, nor a universal one
     /// (or there is no such extension).
-    NoBuild { extension: String, platform: String },
+    NoBuild {
+        extension: String,
+        platform: String,
+    },
     /// No version can be installed here (pre-release, or a newer VS Code
     /// than this product).
-    NoCompatibleVersion { tried: Vec<String> },
+    NoCompatibleVersion {
+        tried: Vec<String>,
+    },
 }
 
 impl fmt::Display for RegistryError {
@@ -106,6 +114,13 @@ struct ExtensionJson {
     verified: bool,
     download_count: u64,
     average_rating: Option<f64>,
+    review_count: u64,
+    categories: Vec<String>,
+    tags: Vec<String>,
+    homepage: Option<String>,
+    repository: Option<String>,
+    bugs: Option<String>,
+    namespace_display_name: Option<String>,
     engines: HashMap<String, String>,
     files: FilesJson,
     downloads: HashMap<String, String>,
@@ -122,6 +137,9 @@ struct FilesJson {
     sha256: Option<String>,
     signature: Option<String>,
     icon: Option<String>,
+    readme: Option<String>,
+    changelog: Option<String>,
+    license: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -213,6 +231,65 @@ impl OpenVsx {
         serde_json::from_slice(&body).map_err(|error| {
             RegistryError::Malformed(format!("{url}: not the JSON the API describes: {error}"))
         })
+    }
+
+    /// What the registry says about the latest version of an extension: what
+    /// its page shows (description, categories, links, rating, where its
+    /// README is). Links that would not pass the same checks as a download
+    /// are left out.
+    pub fn details(&self, extension: &ExtensionRef) -> Result<ExtensionDetails, RegistryError> {
+        let url = format!(
+            "{}/api/{}/{}",
+            self.endpoint,
+            extension.namespace(),
+            extension.name()
+        );
+        let found: ExtensionJson = self.json(&url)?;
+        check_answer(&found, extension)?;
+        let checked = |link: Option<String>| {
+            link.filter(|link| check_url(link, self.allow_loopback_http).is_ok())
+        };
+        let references = |list: Vec<RefJson>| {
+            list.into_iter()
+                .map(|reference| format!("{}.{}", reference.namespace, reference.extension))
+                .collect()
+        };
+        Ok(ExtensionDetails {
+            extension: extension.clone(),
+            display_name: found.display_name,
+            description: found.description,
+            version: found.version,
+            license: found.license,
+            categories: found.categories,
+            tags: found.tags,
+            homepage: found.homepage,
+            repository: found.repository,
+            bugs: found.bugs,
+            publisher: found.namespace_display_name,
+            published_at: found.timestamp,
+            download_count: found.download_count,
+            review_count: found.review_count,
+            average_rating: found.average_rating,
+            deprecated: found.deprecated,
+            pre_release: found.pre_release,
+            verified: found.verified,
+            engine: found.engines.get("vscode").cloned(),
+            icon_url: checked(found.files.icon),
+            readme_url: checked(found.files.readme),
+            changelog_url: checked(found.files.changelog),
+            license_url: checked(found.files.license),
+            dependencies: references(found.dependencies),
+            bundled_extensions: references(found.bundled_extensions),
+        })
+    }
+
+    /// A text the registry serves (a README, a changelog), read as UTF-8
+    /// (invalid bytes become U+FFFD). Longer than `max_bytes` is an error, as
+    /// for any download. The link goes through the same checks as every download.
+    pub fn text(&self, url: &str, max_bytes: u64) -> Result<String, RegistryError> {
+        let mut body = Vec::new();
+        self.fetch_checked(url, max_bytes, &mut body)?;
+        Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, RegistryError> {
@@ -308,9 +385,19 @@ impl OpenVsx {
         let mut tried = Vec::new();
         // A registry could repeat one version for ever: builds are bounded
         // too, not only distinct versions.
-        let mut builds_left = self.limits.max_versions_tried.saturating_mul(BUILDS_PER_VERSION);
+        let mut builds_left = self
+            .limits
+            .max_versions_tried
+            .saturating_mul(BUILDS_PER_VERSION);
         while seen.len() < self.limits.max_versions_tried && builds_left > 0 {
-            let take_own = match (own.peek()?, universal.as_mut().map(BuildList::peek).transpose()?.flatten()) {
+            let take_own = match (
+                own.peek()?,
+                universal
+                    .as_mut()
+                    .map(BuildList::peek)
+                    .transpose()?
+                    .flatten(),
+            ) {
                 (None, None) => break,
                 (Some(_), None) => true,
                 (None, Some(_)) => false,
@@ -377,7 +464,10 @@ impl OpenVsx {
 
         // Which builds this version has: the `downloads` map, or just the
         // one the answer describes.
-        let described = first.target_platform.clone().unwrap_or_else(|| "universal".into());
+        let described = first
+            .target_platform
+            .clone()
+            .unwrap_or_else(|| "universal".into());
         let available: Vec<&str> = if first.downloads.is_empty() {
             vec![described.as_str()]
         } else {
@@ -573,13 +663,15 @@ pub(crate) fn check_url(url: &str, allow_loopback_http: bool) -> Result<(), Stri
     if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
         return Err(format!("{url:.80?} has no host, or has credentials"));
     }
-    let host = authority.rsplit_once(':').map_or(authority, |(host, port)| {
-        if port.bytes().all(|b| b.is_ascii_digit()) {
-            host
-        } else {
-            authority
-        }
-    });
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) {
+                host
+            } else {
+                authority
+            }
+        });
     match scheme {
         "https" => Ok(()),
         "http" if allow_loopback_http && matches!(host, "localhost" | "127.0.0.1" | "[::1]") => {

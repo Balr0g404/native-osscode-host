@@ -20,7 +20,9 @@ pub enum HttpError {
     /// The server answered with this status.
     Status(u16),
     /// The body is longer than the limit.
-    TooLarge { limit: u64 },
+    TooLarge {
+        limit: u64,
+    },
     Io(io::Error),
     Other(String),
 }

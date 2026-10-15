@@ -18,7 +18,20 @@ struct Curl;
 impl HttpGet for Curl {
     fn get(&self, url: &str, max_bytes: u64, sink: &mut dyn Write) -> Result<(), HttpError> {
         let mut child = Command::new("curl")
-            .args(["-sS", "--fail", "-L", "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https", "--max-time", "120", url])
+            .args([
+                "-sS",
+                "--fail",
+                "-L",
+                "--max-redirs",
+                "5",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "120",
+                url,
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -56,7 +69,10 @@ fn open_vsx() -> OpenVsx {
 fn search_finds_catppuccin() {
     let page = open_vsx().search(&SearchQuery::new("catppuccin")).unwrap();
     assert!(page.total > 5, "{} hits", page.total);
-    assert!(page.results.iter().any(|hit| hit.extension.key() == "catppuccin.catppuccin-vsc"));
+    assert!(page
+        .results
+        .iter()
+        .any(|hit| hit.extension.key() == "catppuccin.catppuccin-vsc"));
 }
 
 #[test]
@@ -66,11 +82,20 @@ fn a_platform_specific_extension_gets_its_own_build() {
     query.platform = Platform::new("linux-x64").unwrap();
     // rust-analyzer publishes pre-releases daily and no stable version in
     // the recent past: without opting in, nothing is installable.
-    eprintln!("without pre-releases: {:?}", open_vsx().release(&query).map(|r| (r.version, r.target_platform)));
+    eprintln!(
+        "without pre-releases: {:?}",
+        open_vsx()
+            .release(&query)
+            .map(|r| (r.version, r.target_platform))
+    );
     query.allow_pre_release = true;
     let release = open_vsx().release(&query).unwrap();
     assert_eq!(release.target_platform, "linux-x64");
-    assert!(release.download_url.contains("linux-x64"), "{}", release.download_url);
+    assert!(
+        release.download_url.contains("linux-x64"),
+        "{}",
+        release.download_url
+    );
     assert!(release.sha256_url.is_some());
 }
 
@@ -85,8 +110,21 @@ fn catppuccin_is_downloaded_verified_and_installed() {
     let dir = std::env::temp_dir().join(format!("registry-live-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let installer = Installer::new(dir.join("extensions"));
-    let installed = install(&registry, &installer, &dir.join("downloads"), &release, IfInstalled::Replace).unwrap();
-    eprintln!("installed {} {} ({} bytes' sha256 {})", release.extension, release.version, installed.extension.location.display(), installed.sha256);
+    let installed = install(
+        &registry,
+        &installer,
+        &dir.join("downloads"),
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap();
+    eprintln!(
+        "installed {} {} ({} bytes' sha256 {})",
+        release.extension,
+        release.version,
+        installed.extension.location.display(),
+        installed.sha256
+    );
     assert_eq!(installed.sha256.len(), 64);
     assert!(installed.extension.location.join("package.json").is_file());
     assert_eq!(std::fs::read_dir(dir.join("downloads")).unwrap().count(), 0);

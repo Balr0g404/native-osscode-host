@@ -10,27 +10,33 @@ use std::sync::{Arc, Mutex};
 
 use native_osscode_manifest::ProductVersion;
 use native_osscode_registry::{
-    install, ExtensionRef, HttpError, HttpGet, InstallError, Limits, OpenVsx, Platform,
-    RegistryError, ReleaseQuery, SearchQuery, VersionSelector,
+    install, ExtensionDetails, ExtensionRef, HttpError, HttpGet, InstallError, Limits, OpenVsx,
+    Platform, RegistryError, ReleaseQuery, SearchQuery, VersionSelector,
 };
 use native_osscode_vsix::{IfInstalled, Installer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vsix").join(name);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/vsix")
+        .join(name);
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("registry-test-{label}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("registry-test-{label}-{}", std::process::id()));
         std::fs::remove_dir_all(&path).ok();
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -51,16 +57,25 @@ struct Routes(Arc<Mutex<Answers>>, Arc<AtomicUsize>);
 
 impl Routes {
     fn json(&self, path: &str, value: Value) {
-        self.0.lock().unwrap().insert(path.into(), (200, value.to_string().into_bytes(), None));
+        self.0
+            .lock()
+            .unwrap()
+            .insert(path.into(), (200, value.to_string().into_bytes(), None));
     }
     fn bytes(&self, path: &str, body: Vec<u8>) {
-        self.0.lock().unwrap().insert(path.into(), (200, body, None));
+        self.0
+            .lock()
+            .unwrap()
+            .insert(path.into(), (200, body, None));
     }
     fn requests(&self) -> usize {
         self.1.load(Ordering::Relaxed)
     }
     fn redirect(&self, path: &str, to: &str) {
-        self.0.lock().unwrap().insert(path.into(), (302, Vec::new(), Some(to.into())));
+        self.0
+            .lock()
+            .unwrap()
+            .insert(path.into(), (302, Vec::new(), Some(to.into())));
     }
 }
 
@@ -90,7 +105,10 @@ fn answer(mut stream: TcpStream, routes: Routes) {
     let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
     let found = routes.0.lock().unwrap().get(&path).cloned();
     let (status, body, location) = found.unwrap_or((404, b"{\"error\":\"nope\"}".to_vec(), None));
-    let mut head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    let mut head = format!(
+        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
     if let Some(location) = location {
         head.push_str(&format!("Location: {location}\r\n"));
     }
@@ -106,18 +124,40 @@ impl HttpGet for Loopback {
     fn get(&self, url: &str, max_bytes: u64, sink: &mut dyn Write) -> Result<(), HttpError> {
         let mut url = url.to_string();
         for _ in 0..5 {
-            let rest = url.strip_prefix("http://").ok_or_else(|| HttpError::Other(format!("not http: {url}")))?;
-            let (host, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
+            let rest = url
+                .strip_prefix("http://")
+                .ok_or_else(|| HttpError::Other(format!("not http: {url}")))?;
+            let (host, path) = rest
+                .split_once('/')
+                .map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
             let mut stream = TcpStream::connect(host).map_err(HttpError::Io)?;
-            write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").map_err(HttpError::Io)?;
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+            )
+            .map_err(HttpError::Io)?;
             let mut response = Vec::new();
             stream.read_to_end(&mut response).map_err(HttpError::Io)?;
-            let split = response.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| HttpError::Other("no headers".into()))?;
+            let split = response
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .ok_or_else(|| HttpError::Other("no headers".into()))?;
             let head = String::from_utf8_lossy(&response[..split]).to_string();
-            let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let status: u16 = head
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
             if status == 302 {
-                let location = head.lines().find_map(|l| l.strip_prefix("Location: ")).unwrap_or("");
-                url = if location.starts_with("http") { location.to_string() } else { format!("http://{host}{location}") };
+                let location = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Location: "))
+                    .unwrap_or("");
+                url = if location.starts_with("http") {
+                    location.to_string()
+                } else {
+                    format!("http://{host}{location}")
+                };
                 continue;
             }
             if !(200..300).contains(&status) {
@@ -137,11 +177,21 @@ impl HttpGet for Loopback {
 
 fn registry(routes: &Routes) -> (OpenVsx, String) {
     let base = serve(routes.clone());
-    (OpenVsx::new_allowing_loopback_http(&base, Arc::new(Loopback)).unwrap(), base)
+    (
+        OpenVsx::new_allowing_loopback_http(&base, Arc::new(Loopback)).unwrap(),
+        base,
+    )
 }
 
 /// An Open VSX extension document.
-fn extension(base: &str, ns: &str, name: &str, version: &str, platform: &str, extra: Value) -> Value {
+fn extension(
+    base: &str,
+    ns: &str,
+    name: &str,
+    version: &str,
+    platform: &str,
+    extra: Value,
+) -> Value {
     let mut value = json!({
         "namespace": ns, "name": name, "version": version, "targetPlatform": platform,
         "displayName": name, "engines": { "vscode": "^1.0.0" },
@@ -152,12 +202,23 @@ fn extension(base: &str, ns: &str, name: &str, version: &str, platform: &str, ex
         },
         "allVersions": {}, "downloads": {},
     });
-    value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    value
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
     value
 }
 
 /// One page of Open VSX's query API, newest version first.
-fn versions_page(routes: &Routes, ns: &str, name: &str, platform: &str, offset: u32, total: u32, docs: Vec<Value>) {
+fn versions_page(
+    routes: &Routes,
+    ns: &str,
+    name: &str,
+    platform: &str,
+    offset: u32,
+    total: u32,
+    docs: Vec<Value>,
+) {
     routes.json(
         &format!("/api/-/query?namespaceName={ns}&extensionName={name}&includeAllVersions=true&targetPlatform={platform}&size=50&offset={offset}"),
         json!({ "offset": offset, "totalSize": total, "extensions": docs }),
@@ -166,7 +227,15 @@ fn versions_page(routes: &Routes, ns: &str, name: &str, platform: &str, offset: 
 
 fn catppuccin_release_routes(routes: &Routes, base: &str) -> Vec<u8> {
     let vsix = fixture("Catppuccin.catppuccin-vsc-3.19.0.vsix");
-    versions_page(routes, "Catppuccin", "catppuccin-vsc", "linux-x64", 0, 0, vec![]);
+    versions_page(
+        routes,
+        "Catppuccin",
+        "catppuccin-vsc",
+        "linux-x64",
+        0,
+        0,
+        vec![],
+    );
     versions_page(
         routes,
         "Catppuccin",
@@ -174,12 +243,25 @@ fn catppuccin_release_routes(routes: &Routes, base: &str) -> Vec<u8> {
         "universal",
         0,
         1,
-        vec![extension(base, "Catppuccin", "catppuccin-vsc", "3.19.0", "universal", json!({}))],
+        vec![extension(
+            base,
+            "Catppuccin",
+            "catppuccin-vsc",
+            "3.19.0",
+            "universal",
+            json!({}),
+        )],
     );
     // The download goes through a redirect, as Open VSX's does.
-    routes.redirect("/files/Catppuccin.catppuccin-vsc-3.19.0.vsix", &format!("{base}/cdn/c.vsix"));
+    routes.redirect(
+        "/files/Catppuccin.catppuccin-vsc-3.19.0.vsix",
+        &format!("{base}/cdn/c.vsix"),
+    );
     routes.bytes("/cdn/c.vsix", vsix.clone());
-    routes.bytes("/files/Catppuccin.catppuccin-vsc-3.19.0.sha256", format!("{}\n", sha256(&vsix)).into_bytes());
+    routes.bytes(
+        "/files/Catppuccin.catppuccin-vsc-3.19.0.sha256",
+        format!("{}\n", sha256(&vsix)).into_bytes(),
+    );
     vsix
 }
 
@@ -205,20 +287,41 @@ fn search_returns_hits_and_drops_those_with_unusable_identifiers() {
     search.size = 2;
     let page = registry.search(&search).unwrap();
     assert_eq!((page.total, page.results.len()), (29, 1));
-    assert_eq!(page.results[0].extension.to_string(), "Catppuccin.catppuccin-vsc");
+    assert_eq!(
+        page.results[0].extension.to_string(),
+        "Catppuccin.catppuccin-vsc"
+    );
     assert!(page.results[0].verified && page.results[0].download_count == 5);
 
     search.size = 101;
-    assert!(matches!(registry.search(&search), Err(RegistryError::Invalid(_))));
+    assert!(matches!(
+        registry.search(&search),
+        Err(RegistryError::Invalid(_))
+    ));
 }
 
 #[test]
 fn identifiers_that_could_escape_a_url_or_a_path_are_refused() {
-    for (namespace, name) in [("..", "x"), ("a", ".."), ("a/b", "c"), ("a", "b?c"), ("a b", "c"), ("", "c"), (".hidden", "c"), ("a", "b%2e")] {
-        assert!(ExtensionRef::new(namespace, name).is_err(), "{namespace}.{name}");
+    for (namespace, name) in [
+        ("..", "x"),
+        ("a", ".."),
+        ("a/b", "c"),
+        ("a", "b?c"),
+        ("a b", "c"),
+        ("", "c"),
+        (".hidden", "c"),
+        ("a", "b%2e"),
+    ] {
+        assert!(
+            ExtensionRef::new(namespace, name).is_err(),
+            "{namespace}.{name}"
+        );
     }
     assert!(ExtensionRef::parse("no-dot").is_err());
-    assert_eq!(ExtensionRef::parse("ms-python.python").unwrap().key(), "ms-python.python");
+    assert_eq!(
+        ExtensionRef::parse("ms-python.python").unwrap().key(),
+        "ms-python.python"
+    );
 }
 
 #[test]
@@ -229,7 +332,22 @@ fn a_platform_build_is_preferred_to_the_universal_one() {
     linux["files"]["download"] = json!(format!("{base}/files/linux.vsix"));
     versions_page(&routes, "ns", "ext", "linux-x64", 0, 1, vec![linux]);
     versions_page(&routes, "ns", "ext", "win32-x64", 0, 0, vec![]);
-    versions_page(&routes, "ns", "ext", "universal", 0, 1, vec![extension(&base, "ns", "ext", "2.0.0", "universal", json!({}))]);
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "universal",
+        0,
+        1,
+        vec![extension(
+            &base,
+            "ns",
+            "ext",
+            "2.0.0",
+            "universal",
+            json!({}),
+        )],
+    );
 
     let release = registry.release(&query("ns.ext")).unwrap();
     assert_eq!(release.target_platform, "linux-x64");
@@ -238,7 +356,10 @@ fn a_platform_build_is_preferred_to_the_universal_one() {
     // A platform without its own build gets the universal one.
     let mut other = query("ns.ext");
     other.platform = Platform::new("win32-x64").unwrap();
-    assert_eq!(registry.release(&other).unwrap().target_platform, "universal");
+    assert_eq!(
+        registry.release(&other).unwrap().target_platform,
+        "universal"
+    );
 }
 
 #[test]
@@ -247,7 +368,10 @@ fn an_extension_with_no_build_for_the_platform_is_reported() {
     let (registry, _base) = registry(&routes);
     versions_page(&routes, "ns", "ext", "linux-x64", 0, 0, vec![]);
     versions_page(&routes, "ns", "ext", "universal", 0, 0, vec![]);
-    assert!(matches!(registry.release(&query("ns.ext")), Err(RegistryError::NoBuild { .. })));
+    assert!(matches!(
+        registry.release(&query("ns.ext")),
+        Err(RegistryError::NoBuild { .. })
+    ));
 }
 
 #[test]
@@ -256,11 +380,40 @@ fn latest_skips_pre_releases_and_versions_needing_a_newer_vs_code() {
     let (registry, base) = registry(&routes);
     versions_page(&routes, "ns", "ext", "linux-x64", 0, 0, vec![]);
     // 3.0.0 is a pre-release, 2.1.0 wants VS Code 1.95, 2.0.0 is fine.
-    versions_page(&routes, "ns", "ext", "universal", 0, 3, vec![
-        extension(&base, "ns", "ext", "3.0.0", "universal", json!({"preRelease": true})),
-        extension(&base, "ns", "ext", "2.1.0", "universal", json!({"engines": {"vscode": "^1.95.0"}})),
-        extension(&base, "ns", "ext", "2.0.0", "universal", json!({"engines": {"vscode": "^1.80.0"}})),
-    ]);
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "universal",
+        0,
+        3,
+        vec![
+            extension(
+                &base,
+                "ns",
+                "ext",
+                "3.0.0",
+                "universal",
+                json!({"preRelease": true}),
+            ),
+            extension(
+                &base,
+                "ns",
+                "ext",
+                "2.1.0",
+                "universal",
+                json!({"engines": {"vscode": "^1.95.0"}}),
+            ),
+            extension(
+                &base,
+                "ns",
+                "ext",
+                "2.0.0",
+                "universal",
+                json!({"engines": {"vscode": "^1.80.0"}}),
+            ),
+        ],
+    );
 
     let mut wanted = query("ns.ext");
     wanted.product = ProductVersion::parse("1.90.0");
@@ -275,10 +428,23 @@ fn latest_skips_pre_releases_and_versions_needing_a_newer_vs_code() {
     assert_eq!(registry.release(&wanted).unwrap().version, "3.0.0");
 
     // By version: the pre-release needs to be allowed.
-    routes.json("/api/ns/ext/3.0.0", extension(&base, "ns", "ext", "3.0.0", "universal", json!({"preRelease": true})));
+    routes.json(
+        "/api/ns/ext/3.0.0",
+        extension(
+            &base,
+            "ns",
+            "ext",
+            "3.0.0",
+            "universal",
+            json!({"preRelease": true}),
+        ),
+    );
     let mut exact = query("ns.ext");
     exact.version = VersionSelector::Exact("3.0.0".into());
-    assert!(matches!(registry.release(&exact), Err(RegistryError::NoCompatibleVersion { .. })));
+    assert!(matches!(
+        registry.release(&exact),
+        Err(RegistryError::NoCompatibleVersion { .. })
+    ));
     exact.allow_pre_release = true;
     assert_eq!(registry.release(&exact).unwrap().version, "3.0.0");
 }
@@ -289,31 +455,79 @@ fn the_newest_version_wins_and_for_one_version_the_platform_build() {
     let (registry, base) = registry(&routes);
     let at = |month: &str| json!({ "timestamp": format!("2026-{month}-01T00:00:00Z") });
     // The platform has 1.0.0 only; the universal list has the newer 2.0.0.
-    versions_page(&routes, "ns", "ext", "linux-x64", 0, 1, vec![extension(&base, "ns", "ext", "1.0.0", "linux-x64", at("01"))]);
-    versions_page(&routes, "ns", "ext", "universal", 0, 2, vec![
-        extension(&base, "ns", "ext", "2.0.0", "universal", at("06")),
-        extension(&base, "ns", "ext", "1.0.0", "universal", at("01")),
-    ]);
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "linux-x64",
+        0,
+        1,
+        vec![extension(
+            &base,
+            "ns",
+            "ext",
+            "1.0.0",
+            "linux-x64",
+            at("01"),
+        )],
+    );
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "universal",
+        0,
+        2,
+        vec![
+            extension(&base, "ns", "ext", "2.0.0", "universal", at("06")),
+            extension(&base, "ns", "ext", "1.0.0", "universal", at("01")),
+        ],
+    );
     let release = registry.release(&query("ns.ext")).unwrap();
-    assert_eq!((release.version.as_str(), release.target_platform.as_str()), ("2.0.0", "universal"));
+    assert_eq!(
+        (release.version.as_str(), release.target_platform.as_str()),
+        ("2.0.0", "universal")
+    );
 
     // Once the platform has 2.0.0 too, its build is the one.
-    versions_page(&routes, "ns", "ext", "linux-x64", 0, 2, vec![
-        extension(&base, "ns", "ext", "2.0.0", "linux-x64", at("06")),
-        extension(&base, "ns", "ext", "1.0.0", "linux-x64", at("01")),
-    ]);
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "linux-x64",
+        0,
+        2,
+        vec![
+            extension(&base, "ns", "ext", "2.0.0", "linux-x64", at("06")),
+            extension(&base, "ns", "ext", "1.0.0", "linux-x64", at("01")),
+        ],
+    );
     let release = registry.release(&query("ns.ext")).unwrap();
-    assert_eq!((release.version.as_str(), release.target_platform.as_str()), ("2.0.0", "linux-x64"));
+    assert_eq!(
+        (release.version.as_str(), release.target_platform.as_str()),
+        ("2.0.0", "linux-x64")
+    );
 
     // A pre-release platform build does not hide an older stable universal one
     // when it is the platform's only recent build.
-    versions_page(&routes, "ns", "ext", "linux-x64", 0, 1, vec![extension(&base, "ns", "ext", "3.0.0", "linux-x64", {
-        let mut v = at("09");
-        v["preRelease"] = json!(true);
-        v
-    })]);
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "linux-x64",
+        0,
+        1,
+        vec![extension(&base, "ns", "ext", "3.0.0", "linux-x64", {
+            let mut v = at("09");
+            v["preRelease"] = json!(true);
+            v
+        })],
+    );
     let release = registry.release(&query("ns.ext")).unwrap();
-    assert_eq!((release.version.as_str(), release.target_platform.as_str()), ("2.0.0", "universal"));
+    assert_eq!(
+        (release.version.as_str(), release.target_platform.as_str()),
+        ("2.0.0", "universal")
+    );
 }
 
 #[test]
@@ -321,13 +535,29 @@ fn the_search_for_an_installable_version_goes_through_pages_and_stops_at_the_lim
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
     // 120 pre-releases, then one stable version: pages of 50.
-    let nightly = |n: u32| extension(&base, "ns", "ext", &format!("1.0.{n}"), "universal", json!({"preRelease": true}));
+    let nightly = |n: u32| {
+        extension(
+            &base,
+            "ns",
+            "ext",
+            &format!("1.0.{n}"),
+            "universal",
+            json!({"preRelease": true}),
+        )
+    };
     let page = |from: u32, to: u32| (from..to).map(nightly).collect::<Vec<_>>();
     versions_page(&routes, "ns", "ext", "linux-x64", 0, 0, vec![]);
     versions_page(&routes, "ns", "ext", "universal", 0, 121, page(0, 50));
     versions_page(&routes, "ns", "ext", "universal", 50, 121, page(50, 100));
     let mut last = page(100, 120);
-    last.push(extension(&base, "ns", "ext", "0.9.0", "universal", json!({})));
+    last.push(extension(
+        &base,
+        "ns",
+        "ext",
+        "0.9.0",
+        "universal",
+        json!({}),
+    ));
     versions_page(&routes, "ns", "ext", "universal", 100, 121, last);
 
     assert_eq!(registry.release(&query("ns.ext")).unwrap().version, "0.9.0");
@@ -335,7 +565,10 @@ fn the_search_for_an_installable_version_goes_through_pages_and_stops_at_the_lim
     // Told not to look further than two pages, it does not find the stable one.
     let limited = OpenVsx::new_allowing_loopback_http(&base, Arc::new(Loopback))
         .unwrap()
-        .with_limits(Limits { max_versions_tried: 100, ..Limits::default() });
+        .with_limits(Limits {
+            max_versions_tried: 100,
+            ..Limits::default()
+        });
     match limited.release(&query("ns.ext")) {
         Err(RegistryError::NoCompatibleVersion { tried }) => assert_eq!(tried.len(), 100),
         other => panic!("{other:?}"),
@@ -346,46 +579,117 @@ fn the_search_for_an_installable_version_goes_through_pages_and_stops_at_the_lim
 fn an_answer_about_another_extension_or_with_unusable_urls_is_refused() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
-    versions_page(&routes, "ns", "ext", "linux-x64", 0, 1, vec![extension(&base, "other", "thing", "1.0.0", "linux-x64", json!({}))]);
-    assert!(matches!(registry.release(&query("ns.ext")), Err(RegistryError::Malformed(_))));
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "linux-x64",
+        0,
+        1,
+        vec![extension(
+            &base,
+            "other",
+            "thing",
+            "1.0.0",
+            "linux-x64",
+            json!({}),
+        )],
+    );
+    assert!(matches!(
+        registry.release(&query("ns.ext")),
+        Err(RegistryError::Malformed(_))
+    ));
 
-    for bad in ["file:///etc/passwd", "ftp://host/x.vsix", "https://user:pw@host/x", "javascript:alert(1)"] {
+    for bad in [
+        "file:///etc/passwd",
+        "ftp://host/x.vsix",
+        "https://user:pw@host/x",
+        "javascript:alert(1)",
+    ] {
         let mut document = extension(&base, "ns", "ext2", "1.0.0", "linux-x64", json!({}));
         document["files"]["download"] = json!(bad);
         versions_page(&routes, "ns", "ext2", "linux-x64", 0, 1, vec![document]);
-        assert!(matches!(registry.release(&query("ns.ext2")), Err(RegistryError::Malformed(_))), "{bad}");
+        assert!(
+            matches!(
+                registry.release(&query("ns.ext2")),
+                Err(RegistryError::Malformed(_))
+            ),
+            "{bad}"
+        );
     }
     // A version number that could escape its path segment.
     let evil = extension(&base, "ns", "ext3", "../../etc", "linux-x64", json!({}));
     versions_page(&routes, "ns", "ext3", "linux-x64", 0, 1, vec![evil]);
-    assert!(matches!(registry.release(&query("ns.ext3")), Err(RegistryError::Malformed(_))));
+    assert!(matches!(
+        registry.release(&query("ns.ext3")),
+        Err(RegistryError::Malformed(_))
+    ));
 
     // An error from the registry is reported as such.
     routes.json(
         "/api/-/query?namespaceName=ns&extensionName=gone&includeAllVersions=true&targetPlatform=linux-x64&size=50&offset=0",
         json!({"error": "Extension not found: ns.gone"}),
     );
-    assert!(matches!(registry.release(&query("ns.gone")), Err(RegistryError::Registry(_))));
+    assert!(matches!(
+        registry.release(&query("ns.gone")),
+        Err(RegistryError::Registry(_))
+    ));
     // By exact version, an unknown one is just not found.
     let mut exact = query("ns.unknown");
     exact.version = VersionSelector::Exact("1.0.0".into());
-    assert!(matches!(registry.release(&exact), Err(RegistryError::NotFound(_))));
+    assert!(matches!(
+        registry.release(&exact),
+        Err(RegistryError::NotFound(_))
+    ));
 }
 
 #[test]
 fn a_registry_that_repeats_one_version_for_ever_is_cut_short() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
-    let registry = registry.with_limits(Limits { max_versions_tried: 10, ..Limits::default() });
+    let registry = registry.with_limits(Limits {
+        max_versions_tried: 10,
+        ..Limits::default()
+    });
     // Every page: the same 50 builds of one pre-release, and a total that never ends.
     let page = |platform: &str| -> Vec<Value> {
-        (0..50).map(|_| extension(&base, "ns", "ext", "1.0.0", platform, json!({"preRelease": true}))).collect()
+        (0..50)
+            .map(|_| {
+                extension(
+                    &base,
+                    "ns",
+                    "ext",
+                    "1.0.0",
+                    platform,
+                    json!({"preRelease": true}),
+                )
+            })
+            .collect()
     };
     for offset in (0..2000).step_by(50) {
-        versions_page(&routes, "ns", "ext", "linux-x64", offset, u32::MAX, page("linux-x64"));
-        versions_page(&routes, "ns", "ext", "universal", offset, u32::MAX, page("universal"));
+        versions_page(
+            &routes,
+            "ns",
+            "ext",
+            "linux-x64",
+            offset,
+            u32::MAX,
+            page("linux-x64"),
+        );
+        versions_page(
+            &routes,
+            "ns",
+            "ext",
+            "universal",
+            offset,
+            u32::MAX,
+            page("universal"),
+        );
     }
-    assert!(matches!(registry.release(&query("ns.ext")), Err(RegistryError::NoCompatibleVersion { .. })));
+    assert!(matches!(
+        registry.release(&query("ns.ext")),
+        Err(RegistryError::NoCompatibleVersion { .. })
+    ));
     assert!(routes.requests() <= 6, "{} requests", routes.requests());
 }
 
@@ -394,21 +698,46 @@ fn an_exact_version_must_be_the_one_the_registry_answers_for() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
     // Asked for 1.0.0, the registry offers 9.9.9.
-    routes.json("/api/a/b/1.0.0", extension(&base, "a", "b", "9.9.9", "universal", json!({})));
+    routes.json(
+        "/api/a/b/1.0.0",
+        extension(&base, "a", "b", "9.9.9", "universal", json!({})),
+    );
     let mut exact = query("a.b");
     exact.version = VersionSelector::Exact("1.0.0".into());
-    assert!(matches!(registry.release(&exact), Err(RegistryError::Malformed(_))));
+    assert!(matches!(
+        registry.release(&exact),
+        Err(RegistryError::Malformed(_))
+    ));
 
     // Same through the platform's own build.
-    routes.json("/api/a/c/1.0.0", extension(&base, "a", "c", "1.0.0", "universal", json!({"downloads": {"linux-x64": "x", "universal": "x"}})));
-    routes.json("/api/a/c/linux-x64/1.0.0", extension(&base, "a", "c", "2.0.0", "linux-x64", json!({})));
+    routes.json(
+        "/api/a/c/1.0.0",
+        extension(
+            &base,
+            "a",
+            "c",
+            "1.0.0",
+            "universal",
+            json!({"downloads": {"linux-x64": "x", "universal": "x"}}),
+        ),
+    );
+    routes.json(
+        "/api/a/c/linux-x64/1.0.0",
+        extension(&base, "a", "c", "2.0.0", "linux-x64", json!({})),
+    );
     exact.extension = ExtensionRef::parse("a.c").unwrap();
-    assert!(matches!(registry.release(&exact), Err(RegistryError::Malformed(_))));
+    assert!(matches!(
+        registry.release(&exact),
+        Err(RegistryError::Malformed(_))
+    ));
 
     // An alias is not a version.
     for alias in ["latest", "pre-release"] {
         exact.version = VersionSelector::Exact(alias.into());
-        assert!(matches!(registry.release(&exact), Err(RegistryError::Invalid(_))), "{alias}");
+        assert!(
+            matches!(registry.release(&exact), Err(RegistryError::Invalid(_))),
+            "{alias}"
+        );
     }
 }
 
@@ -417,15 +746,56 @@ fn the_platform_build_wins_for_a_version_even_if_published_before_the_universal_
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
     let at = |time: &str| json!({ "timestamp": format!("2026-06-01T00:00:{time}Z") });
-    versions_page(&routes, "ns", "ext", "linux-x64", 0, 1, vec![extension(&base, "ns", "ext", "2.0.0", "linux-x64", at("01"))]);
-    versions_page(&routes, "ns", "ext", "universal", 0, 1, vec![extension(&base, "ns", "ext", "2.0.0", "universal", at("05"))]);
-    assert_eq!(registry.release(&query("ns.ext")).unwrap().target_platform, "linux-x64");
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "linux-x64",
+        0,
+        1,
+        vec![extension(
+            &base,
+            "ns",
+            "ext",
+            "2.0.0",
+            "linux-x64",
+            at("01"),
+        )],
+    );
+    versions_page(
+        &routes,
+        "ns",
+        "ext",
+        "universal",
+        0,
+        1,
+        vec![extension(
+            &base,
+            "ns",
+            "ext",
+            "2.0.0",
+            "universal",
+            at("05"),
+        )],
+    );
+    assert_eq!(
+        registry.release(&query("ns.ext")).unwrap().target_platform,
+        "linux-x64"
+    );
 }
 
 #[test]
 fn an_endpoint_must_be_https() {
-    for endpoint in ["http://open-vsx.org", "ftp://x", "open-vsx.org", "https://user@host"] {
-        assert!(OpenVsx::new(endpoint, Arc::new(Loopback)).is_err(), "{endpoint}");
+    for endpoint in [
+        "http://open-vsx.org",
+        "ftp://x",
+        "open-vsx.org",
+        "https://user@host",
+    ] {
+        assert!(
+            OpenVsx::new(endpoint, Arc::new(Loopback)).is_err(),
+            "{endpoint}"
+        );
     }
     assert!(OpenVsx::new("https://open-vsx.org/", Arc::new(Loopback)).is_ok());
     assert!(OpenVsx::new("http://127.0.0.1:1", Arc::new(Loopback)).is_err());
@@ -438,7 +808,9 @@ fn installer(dir: &TempDir) -> (Installer, PathBuf, PathBuf) {
 }
 
 fn leftovers(dir: &Path) -> usize {
-    std::fs::read_dir(dir).map(|entries| entries.count()).unwrap_or(0)
+    std::fs::read_dir(dir)
+        .map(|entries| entries.count())
+        .unwrap_or(0)
 }
 
 #[test]
@@ -449,8 +821,17 @@ fn a_release_is_downloaded_verified_and_installed() {
     let dir = TempDir::new("install");
     let (installer, extensions, scratch) = installer(&dir);
 
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
-    let installed = install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap();
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
+    let installed = install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap();
     assert_eq!(installed.sha256, sha256(&vsix));
     assert!(!installed.signature_checked);
     assert_eq!(installed.extension.manifest.version, "3.19.0");
@@ -464,15 +845,27 @@ fn a_download_that_does_not_match_its_checksum_installs_nothing() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
     let mut vsix = catppuccin_release_routes(&routes, &base);
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
     // Tampered in transit: the file changes, the published checksum does not.
     *vsix.last_mut().unwrap() ^= 1;
     routes.bytes("/cdn/c.vsix", vsix);
     let dir = TempDir::new("tampered");
     let (installer, extensions, scratch) = installer(&dir);
 
-    let error = install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap_err();
-    assert!(matches!(error, InstallError::ChecksumMismatch { .. }), "{error}");
+    let error = install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, InstallError::ChecksumMismatch { .. }),
+        "{error}"
+    );
     assert_eq!(leftovers(&extensions), 0, "nothing was installed");
     assert_eq!(leftovers(&scratch), 0, "the download does not stay");
 }
@@ -485,13 +878,28 @@ fn a_package_that_is_not_the_one_asked_for_is_refused() {
     // The registry serves Prettier's VSIX, with a matching checksum, under Catppuccin's name.
     let other = fixture("esbenp.prettier-vscode-12.4.0.vsix");
     routes.bytes("/cdn/c.vsix", other.clone());
-    routes.bytes("/files/Catppuccin.catppuccin-vsc-3.19.0.sha256", sha256(&other).into_bytes());
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
+    routes.bytes(
+        "/files/Catppuccin.catppuccin-vsc-3.19.0.sha256",
+        sha256(&other).into_bytes(),
+    );
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
     let dir = TempDir::new("wrong");
     let (installer, extensions, scratch) = installer(&dir);
 
-    let error = install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap_err();
-    assert!(matches!(error, InstallError::WrongPackage { .. }), "{error}");
+    let error = install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, InstallError::WrongPackage { .. }),
+        "{error}"
+    );
     assert_eq!(leftovers(&extensions), 0);
     assert_eq!(leftovers(&scratch), 0);
 }
@@ -503,16 +911,40 @@ fn a_missing_or_malformed_checksum_refuses_the_install() {
     catppuccin_release_routes(&routes, &base);
     let dir = TempDir::new("nochecksum");
     let (installer, extensions, scratch) = installer(&dir);
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
 
     let mut without = release.clone();
     without.sha256_url = None;
-    assert!(matches!(install(&registry, &installer, &scratch, &without, IfInstalled::Replace), Err(InstallError::NoChecksum)));
+    assert!(matches!(
+        install(
+            &registry,
+            &installer,
+            &scratch,
+            &without,
+            IfInstalled::Replace
+        ),
+        Err(InstallError::NoChecksum)
+    ));
 
     for garbage in ["", "not a digest", "abc123", &"z".repeat(64)] {
-        routes.bytes("/files/Catppuccin.catppuccin-vsc-3.19.0.sha256", garbage.as_bytes().to_vec());
-        let error = install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap_err();
-        assert!(matches!(error, InstallError::BadChecksum(_)), "{garbage:?}: {error}");
+        routes.bytes(
+            "/files/Catppuccin.catppuccin-vsc-3.19.0.sha256",
+            garbage.as_bytes().to_vec(),
+        );
+        let error = install(
+            &registry,
+            &installer,
+            &scratch,
+            &release,
+            IfInstalled::Replace,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, InstallError::BadChecksum(_)),
+            "{garbage:?}: {error}"
+        );
     }
     assert_eq!(leftovers(&extensions), 0);
 }
@@ -522,13 +954,34 @@ fn a_download_over_the_limit_is_stopped_and_removed() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
     catppuccin_release_routes(&routes, &base);
-    let registry = registry.with_limits(Limits { max_download_bytes: 1000, ..Limits::default() });
+    let registry = registry.with_limits(Limits {
+        max_download_bytes: 1000,
+        ..Limits::default()
+    });
     let dir = TempDir::new("toolarge");
     let (installer, extensions, scratch) = installer(&dir);
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
 
-    let error = install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap_err();
-    assert!(matches!(error, InstallError::Registry(RegistryError::Http { error: HttpError::TooLarge { .. }, .. })), "{error}");
+    let error = install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            InstallError::Registry(RegistryError::Http {
+                error: HttpError::TooLarge { .. },
+                ..
+            })
+        ),
+        "{error}"
+    );
     assert_eq!(leftovers(&extensions), 0);
     assert_eq!(leftovers(&scratch), 0);
 }
@@ -537,7 +990,10 @@ fn a_download_over_the_limit_is_stopped_and_removed() {
 fn a_json_answer_over_the_limit_is_refused() {
     let routes = Routes::default();
     let (registry, base) = registry(&routes);
-    let registry = registry.with_limits(Limits { max_json_bytes: 200, ..Limits::default() });
+    let registry = registry.with_limits(Limits {
+        max_json_bytes: 200,
+        ..Limits::default()
+    });
     versions_page(
         &routes,
         "ns",
@@ -545,11 +1001,21 @@ fn a_json_answer_over_the_limit_is_refused() {
         "linux-x64",
         0,
         1,
-        vec![extension(&base, "ns", "ext", "1.0.0", "linux-x64", json!({"description": "x".repeat(500)}))],
+        vec![extension(
+            &base,
+            "ns",
+            "ext",
+            "1.0.0",
+            "linux-x64",
+            json!({"description": "x".repeat(500)}),
+        )],
     );
     assert!(matches!(
         registry.release(&query("ns.ext")),
-        Err(RegistryError::Http { error: HttpError::TooLarge { .. }, .. })
+        Err(RegistryError::Http {
+            error: HttpError::TooLarge { .. },
+            ..
+        })
     ));
 }
 
@@ -568,12 +1034,87 @@ fn downloads_a_crash_left_behind_are_removed_but_recent_ones_are_not() {
         std::fs::write(file, b"x").unwrap();
     }
     let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
-    std::fs::File::options().write(true).open(&old).unwrap().set_modified(two_days_ago).unwrap();
-    std::fs::File::options().write(true).open(&other).unwrap().set_modified(two_days_ago).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_days_ago)
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(two_days_ago)
+        .unwrap();
 
-    let release = registry.release(&query("Catppuccin.catppuccin-vsc")).unwrap();
-    install(&registry, &installer, &scratch, &release, IfInstalled::Replace).unwrap();
+    let release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
+    install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap();
     assert!(!old.exists(), "a day-old unfinished download is removed");
     assert!(recent.exists(), "a recent one may be another install's");
     assert!(other.exists(), "only .vsix.part files are touched");
+}
+
+#[test]
+fn the_details_of_an_extension_and_its_readme_come_from_the_registry() {
+    let routes = Routes::default();
+    let (registry, base) = registry(&routes);
+    routes.json(
+        "/api/acme/pack",
+        json!({
+            "namespace": "acme", "name": "pack", "version": "2.1.0", "displayName": "Pack",
+            "description": "A pack", "license": "MIT", "categories": ["Themes", "Formatters"],
+            "tags": ["color-theme"], "homepage": "https://example.com", "repository": "https://github.com/acme/pack",
+            "namespaceDisplayName": "Acme Inc", "timestamp": "2026-01-02T03:04:05Z",
+            "downloadCount": 1234, "reviewCount": 7, "averageRating": 4.5, "verified": true,
+            "engines": { "vscode": "^1.80.0" },
+            "files": {
+                "readme": format!("{base}/files/README.md"),
+                "changelog": format!("{base}/files/CHANGELOG.md"),
+                "icon": "http://10.0.0.1/icon.png",
+            },
+            "dependencies": [{ "namespace": "acme", "extension": "base" }],
+        }),
+    );
+    routes.bytes(
+        "/files/README.md",
+        "# Pack\nHello \u{e9}".as_bytes().to_vec(),
+    );
+    let details: ExtensionDetails = registry
+        .details(&ExtensionRef::parse("acme.pack").unwrap())
+        .unwrap();
+    assert_eq!(details.display_name.as_deref(), Some("Pack"));
+    assert_eq!(details.categories, ["Themes", "Formatters"]);
+    assert_eq!(details.publisher.as_deref(), Some("Acme Inc"));
+    assert_eq!((details.download_count, details.review_count), (1234, 7));
+    assert_eq!(details.engine.as_deref(), Some("^1.80.0"));
+    assert_eq!(details.dependencies, ["acme.base"]);
+    assert!(
+        details.icon_url.is_none(),
+        "a link that fails the checks is left out"
+    );
+    let readme = registry
+        .text(details.readme_url.as_deref().unwrap(), 1024)
+        .unwrap();
+    assert_eq!(readme, "# Pack\nHello \u{e9}");
+    // Too long is an error, like any download.
+    assert!(registry
+        .text(details.readme_url.as_deref().unwrap(), 4)
+        .is_err());
+    // A registry that answers about another extension is not believed.
+    routes.json(
+        "/api/acme/other",
+        json!({ "namespace": "evil", "name": "other", "version": "1" }),
+    );
+    assert!(registry
+        .details(&ExtensionRef::parse("acme.other").unwrap())
+        .is_err());
 }
