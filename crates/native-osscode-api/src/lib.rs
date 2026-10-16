@@ -281,6 +281,14 @@ pub enum Ask {
     },
     /// `languages.setTextDocumentLanguage`. Answered by [`Answer::Done`].
     SetLanguage { uri: Uri, language_id: String },
+    /// `commands.executeCommand` of a command the extension did not register:
+    /// one of the editor's own (`workbench.action.files.save`...). Answered by
+    /// [`Answer::Text`]: the JSON of what it returned (`null` for nothing), or
+    /// `None` when the editor has no such command.
+    ExecuteCommand {
+        command: String,
+        arguments: Vec<serde_json::Value>,
+    },
 }
 
 /// The answer to an [`Ask`].
@@ -311,7 +319,9 @@ impl Ask {
             | Ask::SaveDocuments { .. }
             | Ask::UpdateWorkspaceFolders { .. }
             | Ask::SetLanguage { .. } => Answer::Done(false),
-            Ask::InputBox { .. } | Ask::ClipboardRead => Answer::Text(None),
+            Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. } => {
+                Answer::Text(None)
+            }
         }
     }
 }

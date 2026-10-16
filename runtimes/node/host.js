@@ -38,8 +38,10 @@ process.on('uncaughtException', (error) => {
 
 const commands = new Map();
 
+const writeProtocol = require('../shared/stdio.cjs')();
+
 function send(message) {
-  process.stdout.write(JSON.stringify(message) + '\n');
+  writeProtocol(JSON.stringify(message) + '\n');
 }
 
 const commandResult = require('../shared/command-result.cjs');

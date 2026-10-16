@@ -405,15 +405,22 @@ dependencies = [
  "native-osscode-languages",
  "native-osscode-theme",
  "native-osscode-workspace",
+ "serde_json",
 ]
 
 [[package]]
 name = "native-osscode-benchmarks"
 version = "0.0.1"
 dependencies = [
+ "native-osscode-api",
+ "native-osscode-compat",
+ "native-osscode-core",
+ "native-osscode-manifest",
  "native-osscode-platform",
  "native-osscode-runtime",
  "native-osscode-testkit",
+ "native-osscode-vsix",
+ "serde_json",
 ]
 
 [[package]]

@@ -159,6 +159,10 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
             uri: uri(target)?,
             language_id: language_id.clone(),
         },
+        WireAsk::ExecuteCommand { command, arguments } => Ask::ExecuteCommand {
+            command: command.clone(),
+            arguments: arguments.clone(),
+        },
     })
 }
 
@@ -197,7 +201,7 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
             | Ask::SetLanguage { .. },
             Answer::Done(done),
         ) => WireAnswer::Done { done: *done },
-        (Ask::InputBox { .. } | Ask::ClipboardRead, Answer::Text(text)) => {
+        (Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. }, Answer::Text(text)) => {
             WireAnswer::Text { text: text.clone() }
         }
         _ => wire_dismissed(question),

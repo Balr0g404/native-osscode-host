@@ -47,8 +47,10 @@ process.on('uncaughtException', (error) => {
 
 const commands = new Map();
 
+const writeProtocol = createRequire(import.meta.url)('../shared/stdio.cjs')();
+
 function send(message) {
-  process.stdout.write(JSON.stringify(message) + '\n');
+  writeProtocol(JSON.stringify(message) + '\n');
 }
 
 const commandResult = createRequire(import.meta.url)('../shared/command-result.cjs');

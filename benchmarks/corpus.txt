@@ -1,0 +1,63 @@
+# Popular extensions that Open VSX carries, by kind. One publisher.name per line.
+
+# Formatters, linters, language clients
+esbenp.prettier-vscode
+dbaeumer.vscode-eslint
+redhat.vscode-yaml
+redhat.vscode-xml
+tamasfe.even-better-toml
+editorconfig.editorconfig
+davidanson.vscode-markdownlint
+stylelint.vscode-stylelint
+streetsidesoftware.code-spell-checker
+bradlc.vscode-tailwindcss
+vue.volar
+svelte.svelte-vscode
+rust-lang.rust-analyzer
+golang.go
+llvm-vs-code-extensions.vscode-clangd
+sumneko.lua
+hashicorp.terraform
+redhat.ansible
+jnoortheen.nix-ide
+bmewburn.vscode-intelephense-client
+ziglang.vscode-zig
+haskell.haskell
+timonwong.shellcheck
+foxundermoon.shell-format
+mads-hartmann.bash-ide-vscode
+redhat.java
+vscjava.vscode-java-debug
+ms-pyright.pyright
+charliermarsh.ruff
+ms-python.black-formatter
+ms-python.isort
+
+# Editing helpers
+vscodevim.vim
+usernamehw.errorlens
+gruntfuggly.todo-tree
+aaron-bond.better-comments
+oderwat.indent-rainbow
+christian-kohler.path-intellisense
+formulahendry.auto-rename-tag
+yzhang.markdown-all-in-one
+bierner.markdown-mermaid
+mikestead.dotenv
+humao.rest-client
+alefragnani.bookmarks
+wayou.vscode-todo-highlight
+
+# Git and tooling
+eamodio.gitlens
+mhutchie.git-graph
+donjayamanne.githistory
+ritwickdey.liveserver
+
+# Themes and icons (declarative)
+catppuccin.catppuccin-vsc
+catppuccin.catppuccin-vsc-icons
+dracula-theme.theme-dracula
+pkief.material-icon-theme
+zhuangtongfa.material-theme
+vscode-icons-team.vscode-icons

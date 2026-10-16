@@ -10,18 +10,16 @@
 // extension's view of it. Columns are UTF-16 code units, as in JavaScript
 // strings, so offsets from the host index `text` directly.
 //
-// Also here (M12): `workspace.getConfiguration` (the extension's declared
-// defaults under the editor's settings), `workspace.fs` over the local
-// filesystem, and file system watchers.
-//
-// Not supported, and said so rather than faked: opening a document the
-// editor has not opened (`openTextDocument` rejects), saving from the
-// extension (`save()` resolves `false`), file system watchers that fire
-// (they are created and disposed but never see a change), and updating
-// settings (`update()` rejects).
+// Also here (M12): `workspace.getConfiguration` (VS Code's built-in defaults,
+// the extension's declared ones and `configurationDefaults`, under the
+// editor's settings, under what the extension wrote with `update()`, which
+// stays in the runtime) and `workspace.fs` over the local filesystem. File
+// watchers, `findFiles` and opening files from disk are in `files.cjs`;
+// saving and the workspace folders go through the editor (`complete.cjs`).
 
 const nodeFs = require('fs');
 const nodePath = require('path');
+const builtinDefaults = require('./settings-defaults.cjs');
 
 
 class Disposable {
@@ -260,8 +258,31 @@ class TextDocument {
 
 const FileType = Object.freeze({ Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 });
 
+// What a declared setting with no `default` has, by its type, as in VS Code
+// (`configurationRegistry.ts`): a string is '', an array is [], an unknown
+// type is null.
+function implicitDefault(type) {
+  switch (Array.isArray(type) ? type[0] : type) {
+    case 'boolean':
+      return false;
+    case 'integer':
+    case 'number':
+      return 0;
+    case 'string':
+      return '';
+    case 'array':
+      return [];
+    case 'object':
+      return {};
+    default:
+      return null;
+  }
+}
+
 // `contributes.configuration` is one object or an array of them; each has
-// `properties` keyed by the full setting name.
+// `properties` keyed by the full setting name. `contributes.
+// configurationDefaults` sets values of other settings, language overrides
+// (`"[xml]": { ... }`) included.
 function declaredDefaults(extensionDir) {
   const defaults = {};
   try {
@@ -269,9 +290,15 @@ function declaredDefaults(extensionDir) {
     const configuration = manifest.contributes && manifest.contributes.configuration;
     for (const section of [].concat(configuration || [])) {
       for (const [key, schema] of Object.entries(section.properties || {})) {
-        if (schema && schema.default !== undefined) {
-          defaults[key] = schema.default;
+        if (schema && typeof schema === 'object') {
+          defaults[key] = schema.default !== undefined ? schema.default : implicitDefault(schema.type);
         }
+      }
+    }
+    const overrides = manifest.contributes && manifest.contributes.configurationDefaults;
+    if (overrides && typeof overrides === 'object') {
+      for (const [key, value] of Object.entries(overrides)) {
+        defaults[key] = value;
       }
     }
   } catch {
@@ -331,8 +358,11 @@ function mergeWireEdits(edits) {
 }
 
 function createWorkspace(send, options) {
-  const defaults = options.extensionDir ? declaredDefaults(options.extensionDir) : {};
+  // VS Code's own settings underneath the extension's declared ones.
+  const defaults = { ...builtinDefaults, ...(options.extensionDir ? declaredDefaults(options.extensionDir) : {}) };
   let settings = {};
+  // What the extension wrote with `update()`: the highest layer, kept here.
+  const written = {};
   const configurationChanged = new EventEmitter();
   const documents = new Map(); // uri string -> TextDocument
   let folders = [];
@@ -370,6 +400,9 @@ function createWorkspace(send, options) {
   // `yaml` is `{ format: { enable } }`), as VS Code's is. The editor's
   // settings win over the declared defaults.
   function valueAt(path) {
+    if (path in written) {
+      return written[path];
+    }
     if (path in settings) {
       return settings[path];
     }
@@ -379,7 +412,7 @@ function createWorkspace(send, options) {
     const prefix = path + '.';
     const nested = {};
     let found = false;
-    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings)])) {
+    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings), ...Object.keys(written)])) {
       if (!key.startsWith(prefix)) {
         continue;
       }
@@ -397,13 +430,28 @@ function createWorkspace(send, options) {
     return found ? nested : undefined;
   }
 
-  function getConfiguration(section) {
+  // `getConfiguration(section, scope)`; a scope with a language id (a
+  // document, or `{ languageId }`) reads that language's `[lang]` overrides
+  // first.
+  function getConfiguration(section, scope) {
     const prefix = section ? section + '.' : '';
     const full = (key) => prefix + key;
+    const language = scope && (scope.languageId || (scope.document && scope.document.languageId));
+    const overridden = (name) => {
+      if (!language) {
+        return undefined;
+      }
+      const table = valueAt('[' + language + ']');
+      return table && typeof table === 'object' ? table[name] : undefined;
+    };
+    const read = (name) => {
+      const override = overridden(name);
+      return override !== undefined ? override : valueAt(name);
+    };
     const configuration = {};
     // Own properties, like VS Code's: `{ ...configuration }` copies the
     // values (an extension does this to override a few of them).
-    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings)])) {
+    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings), ...Object.keys(written)])) {
       if (key.startsWith(prefix)) {
         const [head] = key.slice(prefix.length).split('.');
         configuration[head] = valueAt(full(head));
@@ -411,19 +459,30 @@ function createWorkspace(send, options) {
     }
     Object.assign(configuration, {
       get: (key, defaultValue) => {
-        const value = valueAt(full(key));
+        const value = read(full(key));
         return value === undefined ? defaultValue : value;
       },
-      has: (key) => valueAt(full(key)) !== undefined,
+      has: (key) => read(full(key)) !== undefined,
       inspect: (key) => {
         const name = full(key);
-        return {
-          key: name,
-          defaultValue: defaults[name],
-          globalValue: name in settings ? settings[name] : undefined,
-        };
+        const user = name in written ? written[name] : name in settings ? settings[name] : undefined;
+        return { key: name, defaultValue: defaults[name], globalValue: user };
       },
-      update: () => Promise.reject(new Error('updating settings is not supported')),
+      // Kept in the runtime, over the editor's settings and the declared
+      // defaults: the extension reads back what it wrote, and listeners hear
+      // of it. The editor's own settings file is not rewritten.
+      update: (key, value) => {
+        const name = full(key);
+        if (value === undefined) {
+          delete written[name];
+        } else {
+          written[name] = value;
+        }
+        configurationChanged.fire({
+          affectsConfiguration: (asked) => name === asked || name.startsWith(asked + '.') || asked.startsWith(name + '.'),
+        });
+        return Promise.resolve();
+      },
     });
     return configuration;
   }

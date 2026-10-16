@@ -20,6 +20,8 @@
     "onCommand:apiSurface.classes",
     "onCommand:apiSurface.commands",
     "onCommand:apiSurface.missing",
-    "onCommand:apiSurface.prompts"
+    "onCommand:apiSurface.prompts",
+    "onCommand:apiSurface.noise",
+    "onCommand:apiSurface.builtins"
   ]
 }

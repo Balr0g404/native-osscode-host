@@ -503,6 +503,14 @@ pub enum WireAsk {
     },
     /// `languages.setTextDocumentLanguage`. Answered by [`WireAnswer::Done`].
     SetLanguage { uri: String, language_id: String },
+    /// `commands.executeCommand` of one of the editor's own commands.
+    /// Answered by [`WireAnswer::Text`]: the JSON of the result, or none when
+    /// the editor has no such command.
+    ExecuteCommand {
+        command: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        arguments: Vec<serde_json::Value>,
+    },
 }
 
 /// A folder `updateWorkspaceFolders` adds.

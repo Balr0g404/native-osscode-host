@@ -315,6 +315,48 @@ fn prompts(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn what_an_extension_prints_does_not_break_the_protocol(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    assert_eq!(run(&mut host, "apiSurface.noise"), "fine");
+    // A second round trip after the noise: the channel still works.
+    assert_eq!(run(&mut host, "apiSurface.noise"), "fine");
+    let errors: Vec<_> = host
+        .editor()
+        .messages()
+        .into_iter()
+        .filter(|(severity, _)| *severity == MessageSeverity::Error)
+        .collect();
+    assert!(errors.is_empty(), "unreadable messages: {errors:?}");
+}
+
+fn the_editors_own_commands_are_asked_of_the_editor(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let editor = host.editor();
+    editor.queue_answer(Answer::Text(Some("42".into()))); // workbench.action.files.save
+    editor.queue_answer(Answer::Text(None)); // not.a.command
+    editor.queue_answer(Answer::Done(true)); // vscode.open
+    let result = run(&mut host, "apiSurface.builtins");
+    assert_eq!(result["setContext"], Value::Null, "kept in the runtime");
+    assert_eq!(result["editorCommand"], 42);
+    assert_eq!(result["unknown"], "command 'not.a.command' not found");
+    assert_eq!(
+        result["own"], "fine",
+        "its own commands never reach the editor"
+    );
+    let asks = host.editor().asks();
+    assert!(
+        matches!(&asks[0], Ask::ExecuteCommand { command, arguments } if command == "workbench.action.files.save" && arguments == &[json!({"a": 1})]),
+        "{:?}",
+        asks[0]
+    );
+    assert!(
+        matches!(&asks[2], Ask::ShowDocument { .. }),
+        "{:?}",
+        asks[2]
+    );
+    assert_eq!(asks.len(), 3, "setContext asked nothing: {asks:?}");
+}
+
 /// Everything the host declares as supported must exist in the runtime.
 fn declared_apis_exist(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
@@ -351,5 +393,7 @@ both_runtimes!(
     classes,
     commands,
     prompts,
+    what_an_extension_prints_does_not_break_the_protocol,
+    the_editors_own_commands_are_asked_of_the_editor,
     declared_apis_exist
 );

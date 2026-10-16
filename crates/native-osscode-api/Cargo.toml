@@ -10,3 +10,4 @@ description = "EditorHost API: the editor-agnostic surface an IDE implements to 
 native-osscode-languages = { path = "../native-osscode-languages" }
 native-osscode-theme = { path = "../native-osscode-theme" }
 native-osscode-workspace = { path = "../native-osscode-workspace" }
+serde_json = "1"

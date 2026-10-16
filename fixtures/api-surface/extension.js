@@ -304,6 +304,30 @@ function activate(context) {
       return result;
     }),
 
+    // What an extension prints must not break the protocol.
+    commands.registerCommand('apiSurface.noise', () => {
+      console.log('noise on console.log');
+      console.info('noise on console.info');
+      process.stdout.write('noise on stdout\n');
+      return 'fine';
+    }),
+
+    // Commands that are the editor's own.
+    commands.registerCommand('apiSurface.builtins', async () => {
+      const result = {};
+      result.setContext = await vscode.commands.executeCommand('setContext', 'fixture.on', true);
+      result.editorCommand = await vscode.commands.executeCommand('workbench.action.files.save', { a: 1 });
+      try {
+        await vscode.commands.executeCommand('not.a.command');
+        result.unknown = 'ran';
+      } catch (error) {
+        result.unknown = error.message;
+      }
+      result.own = await vscode.commands.executeCommand('apiSurface.noise');
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.file('/w/a.txt'));
+      return result;
+    }),
+
     // Which of the given API paths ("window.createTerminal") the shim lacks.
     commands.registerCommand('apiSurface.missing', (paths) =>
       paths.filter((dotted) => {

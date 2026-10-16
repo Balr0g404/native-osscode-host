@@ -23,6 +23,7 @@ const createL10n = require('./l10n.cjs');
 const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
 const addFiles = require('./files.cjs');
+const commandResult = require('./command-result.cjs');
 
 const MAX_TERMINALS = 32;
 const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: new EventEmitter().event });
@@ -288,6 +289,37 @@ module.exports.install = function install(api, internals) {
   });
 
   // -------------------------------------------------------------- commands
+  // The editor's own commands: `setContext` is kept here (`getContext`-style
+  // reads are the extension's own business), `vscode.open` shows a document,
+  // the rest is the editor's to run, or to say it has not got.
+  const contextKeys = new Map();
+  const runOwn = api.commands.executeCommand.bind(api.commands);
+  api.commands.executeCommand = async (command, ...args) => {
+    if (commands.has(command)) {
+      return runOwn(command, ...args);
+    }
+    switch (command) {
+      case 'setContext':
+        contextKeys.set(String(args[0]), args[1]);
+        return undefined;
+      case 'vscode.open': {
+        const target = args[0];
+        const uri = typeof target === 'string' ? Uri.parse(target) : target;
+        const answer = await asker.ask({ kind: 'show_document', uri: uri.toString(), preserve_focus: false, preview: true });
+        if (!answer || !answer.done) {
+          throw new Error(`the editor could not open ${uri.toString()}`);
+        }
+        return undefined;
+      }
+      default: {
+        const answer = await asker.ask({ kind: 'execute_command', command: String(command), arguments: args.map((arg) => commandResult(arg)) });
+        if (!answer || typeof answer.text !== 'string') {
+          throw new Error(`command '${command}' not found`);
+        }
+        return JSON.parse(answer.text);
+      }
+    }
+  };
   Object.assign(api.commands, {
     // The commands this runtime knows: the extension's own. The editor's are
     // not reachable from here.
