@@ -41,7 +41,11 @@ crates/
 ├── native-osscode-vsix       VSIX: validate, safely extract, install, classify
 └── native-osscode-workspace  Uri, Position, Range, TextDocument, WorkspaceEdit, DocumentStore, diagnostics and provider data (M10–M11)
 
-benchmarks/                   Node vs Deno startup/RAM comparison (M4)
+benchmarks/                   `compare`: Node vs Deno startup and memory (M4);
+                              `corpus`: ~55 real extensions through the host (fetch them with
+                              `script/fetch-corpus.py`); `lsp_latency`: what the LSP bridge adds per request
+
+script/fetch-corpus.py        Downloads the latest VSIX of each extension in benchmarks/corpus.txt from Open VSX
 
 runtimes/
 ├── node/host.js                Node mini-host: shims `vscode`, speaks JSON Lines
@@ -51,6 +55,10 @@ runtimes/
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
+├── shared/complete.cjs         The rest of the surface: terminals as headless shells, tasks, l10n, authentication, the editor's own
+│                               commands, and the subsystems the editor shows nothing of (tree views, webviews, SCM, tests,
+│                               debug, notebooks, chat) as working objects no one sees. Uses files.cjs, tasks.cjs, l10n.cjs,
+│                               authentication.cjs, classes.cjs, glob.cjs, settings-defaults.cjs, command-result.cjs, stdio.cjs
 ├── shared/vendor/vscode-uri/   `vscode.Uri`: vscode-uri 3.2.0, unmodified (M13)
 ├── shared/vendor/vscode-types/ Position, Range, TextEdit, WorkspaceEdit, Diagnostic, ... from VS Code 1.140.0's
 │                               extHostTypes, esbuild-bundled by `build.mjs` (M13). Kept to 41 KB on purpose:
@@ -75,6 +83,8 @@ fixtures/
 ├── declarative-language/        A language, grammars and snippets, with VS Code's edge cases
 ├── eslint-project/              A workspace with ESLint installed, for the real ESLint extension (`npm ci` first)
 ├── workspace-docs/              Reports vscode.workspace documents, events and applyEdit (M10)
+├── api-surface/                 findFiles, watchers, tasks, terminals, l10n, authentication, prompts, accepted subsystems
+├── workspace-contains/          Activates on `workspaceContains:**/*.marker`
 ├── language-features/           Diagnostics and completion/hover/definition/formatting providers (M11)
 ├── language-ini/                VS Code's Ini language extension (see its README)
 ├── file-icon-theme/             VS Code's Seti file icon theme (see its README)

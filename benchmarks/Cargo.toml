@@ -24,3 +24,7 @@ path = "src/main.rs"
 [[bin]]
 name = "corpus"
 path = "src/corpus.rs"
+
+[[bin]]
+name = "lsp_latency"
+path = "src/lsp_latency.rs"
