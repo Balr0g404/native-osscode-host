@@ -929,8 +929,13 @@ pub enum RuntimeMessage {
     /// resolved).
     Activated { id: RequestId },
     /// Response to [`HostMessage::ExecuteCommand`]: the callback returned
-    /// (or its promise resolved).
-    CommandExecuted { id: RequestId },
+    /// (or its promise resolved). `result` is what it returned, when that
+    /// is JSON data and not too long.
+    CommandExecuted {
+        id: RequestId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<serde_json::Value>,
+    },
     /// Error response to request `id`, or — with no id — an error not tied
     /// to any request (e.g. an unparseable line).
     Error {
@@ -1062,7 +1067,7 @@ impl RuntimeMessage {
     pub fn response_to(&self) -> Option<RequestId> {
         match self {
             RuntimeMessage::Activated { id }
-            | RuntimeMessage::CommandExecuted { id }
+            | RuntimeMessage::CommandExecuted { id, .. }
             | RuntimeMessage::Completions { id, .. }
             | RuntimeMessage::CompletionResolved { id, .. }
             | RuntimeMessage::HoverResult { id, .. }
@@ -1656,7 +1661,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             transport.recv().unwrap(),
-            Some(RuntimeMessage::CommandExecuted { id: RequestId(1) })
+            Some(RuntimeMessage::CommandExecuted { id: RequestId(1), result: None })
         );
         assert_eq!(transport.recv().unwrap(), None);
         written.wait_for(b"{\"type\":\"activate\",\"id\":1}\n");

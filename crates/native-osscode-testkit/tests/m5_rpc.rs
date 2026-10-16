@@ -79,7 +79,7 @@ fn cancelled_request_never_gets_a_response(runtime: &dyn ExtensionRuntime) {
 
     assert_eq!(
         next_response(&mut session, wait),
-        Some(RuntimeMessage::CommandExecuted { id: RequestId(3) })
+        Some(RuntimeMessage::CommandExecuted { id: RequestId(3), result: None })
     );
     // Well past request 2's 300ms: its response must have been suppressed.
     assert_eq!(

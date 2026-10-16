@@ -129,6 +129,32 @@ fn completion(runtime: &dyn ExtensionRuntime) {
     host.shutdown().expect("shutdown");
 }
 
+fn command_results(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let answer = host
+        .execute_command_returning("languageFeatures.answer", vec![serde_json::json!("x")])
+        .unwrap();
+    assert_eq!(
+        answer,
+        Some(serde_json::json!({ "answer": 42, "list": [1, 2], "extra": "x" })),
+        "functions are dropped, data is kept"
+    );
+    let nothing = host
+        .execute_command_returning("languageFeatures.nothing", vec![])
+        .unwrap();
+    assert_eq!(nothing, None);
+}
+
+#[test]
+fn node_command_results() {
+    command_results(&node_runtime());
+}
+
+#[test]
+fn deno_command_results() {
+    command_results(&deno_runtime());
+}
+
 fn host_document(host: &TestHost, uri: &Uri) -> TextDocument {
     host.editor().document(uri).expect("open")
 }

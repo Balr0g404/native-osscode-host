@@ -13,8 +13,12 @@ use native_osscode_api::workspace::language::{
     CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
 };
 use native_osscode_api::workspace::store::{ContentChange, WorkspaceFolder};
-use native_osscode_api::workspace::{DocumentEvent, DocumentStore, TextDocument, Uri};
-use native_osscode_api::{CommandHost, EditorHost, LanguageHost, MessageSeverity, WindowHost};
+use native_osscode_api::workspace::{
+    DocumentEvent, DocumentStore, TextDocument, Uri, WorkspaceEdit,
+};
+use native_osscode_api::{
+    CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, WindowHost, WorkspaceHost,
+};
 use native_osscode_core::{ExtensionHost, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::NativePlatform;
@@ -23,7 +27,7 @@ use serde_json::{json, Value};
 
 use crate::convert;
 use crate::framing::read_message;
-use crate::hub::{lock, ClientUris, Hub, Output, SessionHandle};
+use crate::hub::{lock, Hub, Output, SessionHandle};
 
 /// Requests answered at the same time; more are told the server is busy.
 const MAX_IN_FLIGHT: usize = 16;
@@ -95,7 +99,16 @@ impl LanguageHost for HubEditor {
     }
 }
 
+impl WorkspaceHost for HubEditor {
+    fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+        self.hub.apply_edit(edit)
+    }
+}
+
 impl EditorHost for HubEditor {
+    fn workspace(&self) -> &dyn WorkspaceHost {
+        self
+    }
     fn commands(&self) -> &dyn CommandHost {
         self
     }
@@ -226,10 +239,7 @@ impl Session {
         mut reader: impl BufRead,
         writer: Box<dyn Write + Send>,
     ) -> io::Result<()> {
-        let handle = Arc::new(SessionHandle {
-            output: Arc::new(Output::new(writer)),
-            client_uris: Arc::new(ClientUris::default()),
-        });
+        let handle = Arc::new(SessionHandle::new(Arc::new(Output::new(writer))));
         hub.attach(&handle);
         // Bounded: a client that sends faster than the worker works waits.
         let (queue, tasks) = mpsc::sync_channel(MAX_QUEUED);
@@ -288,8 +298,10 @@ impl Session {
                 (Some(method), None) => {
                     self.enqueue(Task::Notification(method.to_string(), params))
                 }
-                // Answers to requests: this server sends none (it cannot ask
-                // the client to apply an edit or to prompt yet).
+                // The client's answer to a request of ours (an edit it was
+                // asked to apply). Read here, not by the worker: the worker
+                // may be waiting for it.
+                (None, Some(id)) => self.handle.answered(&id, message),
                 _ => {}
             }
         }
@@ -385,6 +397,10 @@ impl Session {
     }
 
     fn initialize(&self, params: &Value) -> Value {
+        self.handle.can_apply_edit.store(
+            params["capabilities"]["workspace"]["applyEdit"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         let mut folders = Vec::new();
         let listed = params.get("workspaceFolders").and_then(Value::as_array);
         for (index, folder) in listed.into_iter().flatten().enumerate() {
@@ -1103,12 +1119,13 @@ impl Session {
                     .hub
                     .host_for_command(command)
                     .ok_or((INVALID_PARAMS, format!("no extension registered {command}")))?;
-                hosted
+                // What the command returned is the request's result.
+                let result = hosted
                     .host
-                    .execute_command_with(command, arguments)
+                    .execute_command_returning(command, arguments)
                     .await
                     .map_err(|error| internal(&error))?;
-                Ok(Value::Null)
+                Ok(result.unwrap_or(Value::Null))
             }
             other => Err((METHOD_NOT_FOUND, format!("{other} is not supported"))),
         }

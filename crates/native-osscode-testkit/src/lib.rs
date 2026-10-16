@@ -720,6 +720,24 @@ impl TestHost {
         serve(request, &self.host, &mut self.notifications, &self.editor)
     }
 
+    /// Runs a command and gives back what it returned (JSON data only).
+    pub fn execute_command_returning(
+        &mut self,
+        command: &str,
+        arguments: Vec<serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>, HostError> {
+        let event = ActivationEvent::OnCommand(command.to_owned());
+        let activation = self.host.activate_on(&event);
+        serve(
+            activation,
+            &self.host,
+            &mut self.notifications,
+            &self.editor,
+        )?;
+        let request = self.host.execute_command_returning(command, arguments);
+        serve(request, &self.host, &mut self.notifications, &self.editor)
+    }
+
     pub fn execute_command(&mut self, command: &str) -> Result<(), HostError> {
         let event = ActivationEvent::OnCommand(command.to_owned());
         let activation = self.host.activate_on(&event);

@@ -37,6 +37,10 @@ struct Client {
     /// Notifications that arrived while waiting for something else.
     pending: Vec<Value>,
     directory: PathBuf,
+    /// What this client answers to `workspace/applyEdit`, and what it was
+    /// asked.
+    apply_edits: bool,
+    asked_to_apply: Vec<Value>,
 }
 
 impl Client {
@@ -45,10 +49,25 @@ impl Client {
     }
 
     fn start_fixture(tag: &str, fixture: &str) -> Self {
+        Self::start_with_capabilities(tag, fixture, json!({}))
+    }
+
+    /// A client that applies the edits the server asks it to.
+    fn start_applying_edits(tag: &str) -> Self {
+        let mut client = Self::start_with_capabilities(
+            tag,
+            "language-features",
+            json!({ "workspace": { "applyEdit": true } }),
+        );
+        client.apply_edits = true;
+        client
+    }
+
+    fn start_with_capabilities(tag: &str, fixture: &str, capabilities: Value) -> Self {
         let mut client = Self::start_uninitialized_with(tag, fixture);
         let initialized = client.request(
             "initialize",
-            json!({ "rootUri": "file:///w", "capabilities": {}, "workspaceFolders": [{ "uri": "file:///w", "name": "w" }] }),
+            json!({ "rootUri": "file:///w", "capabilities": capabilities, "workspaceFolders": [{ "uri": "file:///w", "name": "w" }] }),
         );
         assert!(
             initialized["result"]["capabilities"]["documentFormattingProvider"]
@@ -96,6 +115,8 @@ impl Client {
             next_id: 0,
             pending: Vec::new(),
             directory,
+            apply_edits: false,
+            asked_to_apply: Vec::new(),
         }
     }
 
@@ -117,8 +138,14 @@ impl Client {
                 .messages
                 .recv_timeout(Duration::from_secs(30))
                 .expect("the server answers");
-            if message.get("id") == Some(&json!(id)) {
+            if message.get("id") == Some(&json!(id)) && message.get("method").is_none() {
                 return message;
+            }
+            if message["method"] == "workspace/applyEdit" && message.get("id").is_some() {
+                self.asked_to_apply.push(message["params"].clone());
+                let answer = json!({ "jsonrpc": "2.0", "id": message["id"], "result": { "applied": self.apply_edits } });
+                self.send(answer);
+                continue;
             }
             self.pending.push(message);
         }
@@ -654,5 +681,77 @@ fn selection_range_positions_are_checked_not_skipped() {
         2,
         "one answer per position: {two}"
     );
+    client.finish();
+}
+
+#[test]
+fn what_a_command_returns_is_the_result_of_execute_command() {
+    let mut client = Client::start("command-result");
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.answer", "arguments": ["x"] }),
+    );
+    // JSON data goes back; a function in it does not.
+    assert_eq!(
+        response["result"],
+        json!({ "answer": 42, "list": [1, 2], "extra": "x" }),
+        "{response}"
+    );
+    let nothing = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.nothing" }),
+    );
+    assert_eq!(nothing["result"], Value::Null, "{nothing}");
+    client.finish();
+}
+
+#[test]
+fn an_extension_edits_documents_through_the_client() {
+    let mut client = Client::start_applying_edits("apply-edit");
+    client.open(A, "plaintext", "body");
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.insertHeader", "arguments": ["// hi\n"] }),
+    );
+    assert_eq!(response["result"], json!({ "applied": true }), "{response}");
+    assert_eq!(client.asked_to_apply.len(), 1);
+    let edit = &client.asked_to_apply[0]["edit"]["changes"][A][0];
+    assert_eq!(edit["newText"], "// hi\n");
+    assert_eq!(edit["range"]["start"], json!({ "line": 0, "character": 0 }));
+    client.finish();
+}
+
+#[test]
+fn without_a_client_that_applies_edits_an_extension_is_told_no() {
+    let mut client = Client::start("apply-edit-refused");
+    client.open(A, "plaintext", "body");
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.insertHeader", "arguments": ["// hi\n"] }),
+    );
+    assert_eq!(
+        response["result"],
+        json!({ "applied": false }),
+        "{response}"
+    );
+    assert!(client.asked_to_apply.is_empty(), "it was never asked");
+    client.finish();
+}
+
+#[test]
+fn a_client_that_refuses_the_edit_makes_it_fail_for_the_extension() {
+    let mut client = Client::start_applying_edits("apply-edit-declined");
+    client.apply_edits = false;
+    client.open(A, "plaintext", "body");
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.insertHeader", "arguments": ["x"] }),
+    );
+    assert_eq!(
+        response["result"],
+        json!({ "applied": false }),
+        "{response}"
+    );
+    assert_eq!(client.asked_to_apply.len(), 1);
     client.finish();
 }

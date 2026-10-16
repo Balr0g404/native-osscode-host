@@ -806,6 +806,30 @@ impl ExtensionHost {
         })
     }
 
+    /// Like [`ExtensionHost::execute_command_with`], and gives back what the
+    /// command returned: `vscode.commands.executeCommand`'s value, when it is
+    /// JSON data (not a function, not too long), else `None`.
+    pub async fn execute_command_returning(
+        &self,
+        command: &str,
+        arguments: Vec<serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>, HostError> {
+        let command = command.to_string();
+        let reply = self
+            .request_message("command completion", move |id| {
+                HostMessage::ExecuteCommand {
+                    id,
+                    command,
+                    arguments,
+                }
+            })
+            .await?;
+        Ok(match reply {
+            RuntimeMessage::CommandExecuted { result, .. } => result,
+            _ => None,
+        })
+    }
+
     /// Tells the runtime about a change in the editor's documents.
     /// Delivered in order with the other messages; never waits for the
     /// runtime. Fails only when the runtime is gone.
@@ -1508,7 +1532,7 @@ mod tests {
                     RuntimeMessage::ShowInformationMessage {
                         message: "hi".into(),
                     },
-                    RuntimeMessage::CommandExecuted { id: RequestId(2) },
+                    RuntimeMessage::CommandExecuted { id: RequestId(2), result: None },
                 ],
             ),
         ]);
@@ -1626,12 +1650,12 @@ mod tests {
         let (host, _, _) = host(vec![(
             execute(1, "a.run"),
             vec![
-                RuntimeMessage::CommandExecuted { id: RequestId(41) },
+                RuntimeMessage::CommandExecuted { id: RequestId(41), result: None },
                 RuntimeMessage::Error {
                     id: Some(RequestId(42)),
                     message: "stale".into(),
                 },
-                RuntimeMessage::CommandExecuted { id: RequestId(1) },
+                RuntimeMessage::CommandExecuted { id: RequestId(1), result: None },
             ],
         )]);
         block_on(host.execute_command("a.run")).unwrap();
@@ -1646,11 +1670,11 @@ mod tests {
             ),
             (
                 execute(2, "a"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(2) }],
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(2), result: None }],
             ),
             (
                 execute(3, "a"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(3) }],
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(3), result: None }],
             ),
         ]);
         block_on(host.activate()).unwrap();
@@ -1666,7 +1690,7 @@ mod tests {
             (execute(1, "slow"), vec![]),
             (
                 execute(2, "fast"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(2) }],
+                vec![RuntimeMessage::CommandExecuted { id: RequestId(2), result: None }],
             ),
         ]);
         let slow = host.execute_command("slow");
@@ -1699,7 +1723,7 @@ mod tests {
     fn a_completed_request_is_not_cancelled() {
         let (host, _, sent) = host(vec![(
             execute(1, "a"),
-            vec![RuntimeMessage::CommandExecuted { id: RequestId(1) }],
+            vec![RuntimeMessage::CommandExecuted { id: RequestId(1), result: None }],
         )]);
         block_on(host.execute_command("a")).unwrap();
         assert_eq!(*sent.lock().unwrap(), vec![execute(1, "a")]);

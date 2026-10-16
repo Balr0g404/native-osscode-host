@@ -9,6 +9,9 @@
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onCommand:languageFeatures.lint"
+    "onCommand:languageFeatures.lint",
+    "onCommand:languageFeatures.answer",
+    "onCommand:languageFeatures.nothing",
+    "onCommand:languageFeatures.insertHeader"
   ]
 }

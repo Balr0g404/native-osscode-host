@@ -104,6 +104,16 @@ function activate(context) {
       diagnostics.delete(workspace.textDocuments[0].uri);
     }),
     commands.registerCommand('languageFeatures.clear', () => diagnostics.clear()),
+    // A command's value goes back to whoever ran it.
+    commands.registerCommand('languageFeatures.answer', (extra) => ({ answer: 42, list: [1, 2], extra, skipped: () => 0 })),
+    commands.registerCommand('languageFeatures.nothing', () => {}),
+    // Edits the document the way an extension does: through the editor.
+    commands.registerCommand('languageFeatures.insertHeader', async (text) => {
+      const document = workspace.textDocuments[0];
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(document.uri, new vscode.Position(0, 0), String(text));
+      return { applied: await workspace.applyEdit(edit) };
+    }),
     commands.registerCommand('languageFeatures.disposeHover', () => hover.dispose()),
   );
 }

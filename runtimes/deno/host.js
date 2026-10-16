@@ -51,6 +51,7 @@ function send(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
 }
 
+const commandResult = createRequire(import.meta.url)('../shared/command-result.cjs');
 const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
@@ -228,8 +229,9 @@ async function handleMessage(message) {
         respond(message.id, { type: 'error', message: `unknown command: ${message.command}` });
         break;
       }
-      await callback(...(message.arguments || []));
-      respond(message.id, { type: 'command_executed' });
+      const returned = await callback(...(message.arguments || []));
+      const result = commandResult(returned);
+      respond(message.id, result === undefined ? { type: 'command_executed' } : { type: 'command_executed', result });
       break;
     }
     case 'cancel': {

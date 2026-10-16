@@ -4,12 +4,14 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::workspace::language::Diagnostic;
-use native_osscode_api::workspace::{DocumentEvent, Uri};
+use native_osscode_api::workspace::{DocumentEvent, Uri, WorkspaceEdit};
+use native_osscode_api::EditOutcome;
 use native_osscode_core::ExtensionHost;
 use serde_json::{json, Value};
 
@@ -117,11 +119,65 @@ impl ClientUris {
     }
 }
 
+/// How long an extension waits for the client to apply an edit.
+const APPLY_EDIT_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// One connected client, as the hub tells it about diagnostics.
 pub(crate) struct SessionHandle {
     pub(crate) output: Arc<Output>,
     pub(crate) client_uris: Arc<ClientUris>,
+    /// The client said it applies the edits a server sends it
+    /// (`workspace.applyEdit` in its capabilities).
+    pub(crate) can_apply_edit: AtomicBool,
+    next_request: AtomicU64,
+    /// Requests this server sent and the client has not answered yet.
+    waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
 }
+
+impl SessionHandle {
+    pub(crate) fn new(output: Arc<Output>) -> Self {
+        Self {
+            output,
+            client_uris: Arc::new(ClientUris::default()),
+            can_apply_edit: AtomicBool::new(false),
+            next_request: AtomicU64::new(1),
+            waiting: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Asks the client something and waits for the answer's `result`; `None`
+    /// when it fails, says no, or does not answer in time.
+    fn request(&self, method: &str, params: Value, timeout: Duration) -> Option<Value> {
+        let number = self.next_request.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = mpsc::channel();
+        lock(&self.waiting).insert(number, reply);
+        self.output.send(&json!({
+            "jsonrpc": "2.0",
+            "id": format!("{REQUEST_PREFIX}{number}"),
+            "method": method,
+            "params": params,
+        }));
+        let message = answer.recv_timeout(timeout).ok();
+        lock(&self.waiting).remove(&number);
+        message?.get("result").cloned()
+    }
+
+    /// A message with an `id` and no method: the client's answer to a request
+    /// of ours, if that is what it is.
+    pub(crate) fn answered(&self, id: &Value, message: Value) {
+        let number = id
+            .as_str()
+            .and_then(|id| id.strip_prefix(REQUEST_PREFIX))
+            .and_then(|number| number.parse::<u64>().ok());
+        if let Some(reply) = number.and_then(|number| lock(&self.waiting).remove(&number)) {
+            reply.send(message).ok();
+        }
+    }
+}
+
+/// The ids of the requests this server sends start with this, so that its
+/// answers are told from anything else a client might send.
+const REQUEST_PREFIX: &str = "osscode-";
 
 /// An extension's running host.
 pub struct Hosted {
@@ -293,6 +349,43 @@ impl Hub {
         let mut sessions = lock(&self.sessions);
         sessions.retain(|session| session.strong_count() > 0);
         sessions.push(Arc::downgrade(session));
+    }
+
+    /// `workspace.applyEdit` of an extension: asks a client to apply `edit`
+    /// (one that has the edited documents open, else any that applies edits)
+    /// and says whether it did. Edits that create, rename or delete files are
+    /// refused, as are all of them when no client applies edits.
+    pub(crate) fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+        let sessions: Vec<Arc<SessionHandle>> = lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|session| session.can_apply_edit.load(Ordering::SeqCst))
+            .collect();
+        let target = sessions
+            .iter()
+            .find(|session| {
+                edit.entries()
+                    .iter()
+                    .any(|(uri, _)| session.client_uris.is_open(&uri.to_string()))
+            })
+            .or_else(|| sessions.first());
+        let Some(session) = target else {
+            return EditOutcome::refused();
+        };
+        let Some(json) = convert::workspace_edit_json(edit, &|uri| session.client_uris.text(uri))
+        else {
+            return EditOutcome::refused();
+        };
+        let result = session.request(
+            "workspace/applyEdit",
+            json!({ "label": "Extension edit", "edit": json }),
+            APPLY_EDIT_TIMEOUT,
+        );
+        EditOutcome {
+            applied: result.is_some_and(|result| result["applied"].as_bool() == Some(true)),
+            // The client reports the new text with didChange.
+            events: Vec::new(),
+        }
     }
 
     /// Sends `method` to every connected client.
