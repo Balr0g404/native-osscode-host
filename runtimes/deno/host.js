@@ -93,6 +93,7 @@ const vscodeShim = {
 createRequire(import.meta.url)('../shared/accepted.cjs')(vscodeShim);
 
 // Data classes and enums the shim has no hand-written version of.
+createRequire(import.meta.url)('../shared/complete.cjs').install(vscodeShim, { send, commands, asker: windowApi.asker });
 createRequire(import.meta.url)('../shared/types.cjs').install(vscodeShim);
 
 // Extensions do `require('vscode')`; there is no real `vscode` package

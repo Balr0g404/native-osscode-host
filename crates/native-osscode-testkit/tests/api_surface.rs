@@ -1,0 +1,284 @@
+//! The `vscode` API beyond documents and language features, end to end
+//! against real runtimes, using fixtures/api-surface: files and watchers,
+//! `openTextDocument` from disk, tasks, terminals, `l10n`, `authentication`,
+//! and the accepted subsystems (tree views, webviews, SCM, tests...).
+
+use native_osscode_runtime::ExtensionRuntime;
+use native_osscode_testkit::{deno_runtime, launch_fixture_with_runtime, node_runtime, TestHost};
+use serde_json::{json, Value};
+
+fn launch(runtime: &dyn ExtensionRuntime) -> TestHost {
+    let mut host = launch_fixture_with_runtime(runtime, "api-surface").expect("launch");
+    host.activate().expect("activate");
+    host
+}
+
+fn run(host: &mut TestHost, command: &str) -> Value {
+    host.execute_command_returning(command, vec![])
+        .unwrap_or_else(|error| panic!("{command}: {error}"))
+        .unwrap_or_else(|| panic!("{command} returned nothing"))
+}
+
+fn l10n(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    assert_eq!(
+        run(&mut host, "apiSurface.l10n"),
+        json!([
+            "Hello Ada, you are 36",
+            "Named record",
+            "Object form",
+            "Unknown {7} stays",
+            true
+        ])
+    );
+}
+
+fn authentication(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.authentication");
+    assert_eq!(result["noProvider"], Value::Null);
+    assert_eq!(
+        result["insisting"],
+        "No authentication provider 'nobody' is currently registered."
+    );
+    assert_eq!(
+        result["silent"],
+        Value::Null,
+        "no session until one is created"
+    );
+    assert_eq!(result["created"], "s1");
+    assert_eq!(result["again"], "s1", "the session is reused");
+    assert_eq!(result["accounts"], json!(["Ada"]));
+    assert_eq!(result["notified"], 1);
+    assert_eq!(
+        result["duplicate"],
+        "An authentication provider with id 'fixture' is already registered."
+    );
+    assert_eq!(result["afterDispose"], Value::Null);
+}
+
+fn files(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.files");
+    // The default exclude is `files.exclude`: `.git` goes, `node_modules` stays.
+    assert_eq!(
+        result["allTs"],
+        json!(["a.ts", "node_modules/dep/f.ts", "src/c.ts", "src/deep/d.ts"])
+    );
+    assert_eq!(
+        result["noExclude"],
+        json!([
+            ".git/g.ts",
+            "a.ts",
+            "node_modules/dep/f.ts",
+            "src/c.ts",
+            "src/deep/d.ts"
+        ])
+    );
+    assert_eq!(
+        result["excludeNodeModules"],
+        json!([".git/g.ts", "a.ts", "src/c.ts", "src/deep/d.ts"]),
+        "an exclude pattern replaces the default one"
+    );
+    assert_eq!(
+        result["braces"],
+        json!(["src/c.ts", "src/deep/d.ts", "src/deep/e.md"])
+    );
+    assert_eq!(
+        result["name"],
+        json!(["src/deep/d.ts"]),
+        "a bare name matches at any depth"
+    );
+    assert_eq!(result["limited"], 2);
+    assert_eq!(result["encoded"], json!([104, 195, 169]));
+    assert_eq!(result["decoded"], "hé");
+}
+
+fn watch(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.watch");
+    assert_eq!(
+        result["created"],
+        json!(["one.txt", "sub/two.txt"]),
+        "{result}"
+    );
+    assert_eq!(result["changed"], true, "{result}");
+    assert_eq!(result["deleted"], json!(["one.txt"]), "{result}");
+    assert_eq!(
+        result["ignoredLog"], false,
+        "only the pattern's files: {result}"
+    );
+}
+
+fn open(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.open");
+    assert_eq!(result["languageId"], "python");
+    assert_eq!(result["lineCount"], 3);
+    assert_eq!(result["same"], true);
+    assert_eq!(result["listed"], true);
+    assert_eq!(result["untitled"], json!([true, "markdown", "# hi"]));
+    assert_eq!(
+        result["opened"],
+        json!(["file", "untitled"]),
+        "opened once each"
+    );
+    assert!(
+        result["blob.bin"]
+            .as_str()
+            .unwrap()
+            .ends_with("it is a binary file"),
+        "{result}"
+    );
+    assert!(
+        result["missing.txt"]
+            .as_str()
+            .unwrap()
+            .ends_with("file not found"),
+        "{result}"
+    );
+}
+
+fn tasks(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.task");
+    assert_eq!(
+        result["log"],
+        json!([
+            "start shell",
+            "process shell exit 0",
+            "end shell",
+            "start failing",
+            "process failing exit 3",
+            "end failing",
+            "start process",
+            "process process exit 0",
+            "end process",
+            "start missing",
+            "process missing exit undefined",
+            "end missing"
+        ]),
+        "{result}"
+    );
+    assert_eq!(result["fetched"], json!(["provided"]));
+    assert_eq!(result["none"], 0);
+    assert_eq!(result["running"], 0);
+    let outputs = host.editor().outputs();
+    let text = |channel: &str| {
+        outputs
+            .iter()
+            .filter(|(name, _)| name == channel)
+            .map(|(_, text)| text.as_str())
+            .collect::<String>()
+    };
+    assert_eq!(
+        text("Task - shell"),
+        "it works quote'd\n",
+        "arguments are quoted"
+    );
+    assert_eq!(text("Task - process"), "from node\n");
+}
+
+fn terminals(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.terminal");
+    assert_eq!(
+        result["events"],
+        json!(["open fixture", "close fixture", "open pty", "close pty"]),
+        "{result}"
+    );
+    assert_eq!(result["closed"], 0);
+    assert_eq!(result["ptyClosed"], 0);
+    assert_eq!(result["remaining"], 0);
+    let outputs = host.editor().outputs();
+    let text = |channel: &str| {
+        outputs
+            .iter()
+            .filter(|(name, _)| name == channel)
+            .map(|(_, text)| text.as_str())
+            .collect::<String>()
+    };
+    assert_eq!(text("Terminal: fixture"), "from-terminal\n");
+    assert_eq!(text("Terminal: pty"), "pty says hi\r\n");
+}
+
+fn accepted(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.accepted");
+    assert_eq!(result["treeSelection"], 0);
+    assert_eq!(result["webviewHtml"], "<p>x</p>");
+    assert_eq!(
+        result["posted"], false,
+        "nothing shows it, so nothing receives the message"
+    );
+    assert_eq!(result["scm"], json!(["git2", "changes", ""]));
+    assert_eq!(result["tests"], json!([1, 1, "i", true]));
+    assert_eq!(result["decoration"], "string");
+    assert_eq!(result["participants"], json!(["p"]));
+    assert_eq!(result["debug"], json!([true, 0, false]));
+    assert_eq!(result["lm"], json!([0, 0]));
+    assert_eq!(result["window"], json!([true, 0, 0]));
+    assert_eq!(result["env"], json!([3, false, true, false]));
+    assert_eq!(result["notebookError"], "notebooks are not supported");
+}
+
+fn classes(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.classes");
+    assert_eq!(result["shell"], json!(["ls", ["-l"], "/tmp", null]));
+    assert_eq!(result["line"], json!(["ls -l", null]));
+    assert_eq!(result["proc"], json!(["node", ["-v"]]));
+    assert_eq!(result["task"], json!(["n", "s", 1, true, ["$tsc"]]));
+    assert_eq!(result["groups"], json!(["build", "Test"]));
+    assert_eq!(result["item"], json!(["label", 1, "/a/b", null]));
+    assert_eq!(
+        result["error"],
+        json!([true, "FileNotFound", "FileNotFound (FileSystemError)", "/x"])
+    );
+    assert_eq!(result["message"], json!(["e", "a"]));
+    assert_eq!(result["relative"], json!(["/base", "/base"]));
+}
+
+fn commands(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.commands");
+    assert_eq!(result["listed"], true);
+}
+
+/// Everything the host declares as supported must exist in the runtime.
+fn declared_apis_exist(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let declared: Vec<&str> = native_osscode_runtime::SHIM_APIS.to_vec();
+    let missing = host
+        .execute_command_returning("apiSurface.missing", vec![json!(declared)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing, json!([]), "declared as supported but absent");
+}
+
+macro_rules! both_runtimes {
+    ($($name:ident),*) => {
+        mod node {
+            use super::*;
+            $(#[test] fn $name() { super::$name(&node_runtime()); })*
+        }
+        mod deno {
+            use super::*;
+            $(#[test] fn $name() { super::$name(&deno_runtime()); })*
+        }
+    };
+}
+
+both_runtimes!(
+    l10n,
+    authentication,
+    files,
+    watch,
+    open,
+    tasks,
+    terminals,
+    accepted,
+    classes,
+    commands,
+    declared_apis_exist
+);

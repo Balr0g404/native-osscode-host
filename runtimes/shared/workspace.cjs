@@ -674,7 +674,7 @@ function createWorkspace(send, options) {
   Object.defineProperty(workspace, '_virtualDocuments', {
     enumerable: false,
     value: {
-      open(uri, text) {
+      open(uri, text, languageId = 'plaintext') {
         const key = uri.toString();
         const known = documents.get(key);
         if (known) {
@@ -691,7 +691,7 @@ function createWorkspace(send, options) {
           gone.isClosed = true;
           closed.fire(gone);
         }
-        const document = new TextDocument(uri, 'plaintext', 1, text);
+        const document = new TextDocument(uri, languageId, 1, text);
         documents.set(key, document);
         virtual.set(key, document);
         opened.fire(document);

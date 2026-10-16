@@ -1582,7 +1582,10 @@ mod tests {
                 "v.window.createWebviewPanel('p', 't', 1, {})",
                 Capability::WebView,
             ),
-            ("v.window.createTerminal({})", Capability::Terminal),
+            (
+                "v.tests.createTestController('c', 'l')",
+                Capability::Testing,
+            ),
             (
                 "v.debug.registerDebugConfigurationProvider('x', {})",
                 Capability::Debug,
@@ -1614,7 +1617,7 @@ mod tests {
         for api in [
             "v.window.showInputBox()",
             "v.window.createTextEditorDecorationType({})",
-            "v.window.showWorkspaceFolderPick()",
+            "v.window.createInputBox()",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Partial, "{api}");

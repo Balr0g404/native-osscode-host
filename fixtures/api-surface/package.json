@@ -1,0 +1,24 @@
+{
+  "name": "api-surface",
+  "displayName": "API surface",
+  "description": "Fixture: the parts of the vscode API beyond documents and language features (files, watchers, tasks, terminals, l10n, authentication, accepted subsystems).",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:apiSurface.l10n",
+    "onCommand:apiSurface.authentication",
+    "onCommand:apiSurface.files",
+    "onCommand:apiSurface.watch",
+    "onCommand:apiSurface.open",
+    "onCommand:apiSurface.task",
+    "onCommand:apiSurface.terminal",
+    "onCommand:apiSurface.accepted",
+    "onCommand:apiSurface.classes",
+    "onCommand:apiSurface.commands",
+    "onCommand:apiSurface.missing"
+  ]
+}

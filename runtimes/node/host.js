@@ -83,6 +83,9 @@ const vscodeShim = {
 // Calls that start an extension but are not routed to the editor yet.
 require('../shared/accepted.cjs')(vscodeShim);
 
+// Files, tasks, terminals, l10n, authentication and the accepted subsystems.
+require('../shared/complete.cjs').install(vscodeShim, { send, commands, asker: windowApi.asker });
+
 // Data classes and enums the shim has no hand-written version of.
 require('../shared/types.cjs').install(vscodeShim);
 

@@ -421,7 +421,7 @@ mod tests {
             })
             .filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
             .collect();
-        assert!(quoted.len() > 10, "found {} names", quoted.len());
+        assert!(quoted.len() > 5, "found {} names", quoted.len());
         for name in quoted {
             let found = ["languages", "workspace", "window", "tasks"]
                 .iter()

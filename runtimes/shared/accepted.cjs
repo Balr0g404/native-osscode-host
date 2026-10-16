@@ -21,14 +21,11 @@ const PROVIDERS = [
 
 const EVENTS = {
   workspace: [
-    'onDidOpenNotebookDocument',
-    'onDidCloseNotebookDocument', 'onDidChangeNotebookDocument', 'onDidSaveNotebookDocument',
     'onDidGrantWorkspaceTrust',
   ],
   window: [
     'onDidChangeTextEditorSelection',
-    'onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState', 'onDidOpenTerminal',
-    'onDidCloseTerminal',
+    'onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState',
   ],
 };
 
@@ -92,9 +89,7 @@ module.exports = function addAccepted(api) {
     }
   }
   define('workspace', 'registerFileSystemProvider', () => new Disposable(() => {}));
-  define('workspace', 'notebookDocuments', []);
   api.tasks = api.tasks || {};
-  define('tasks', 'registerTaskProvider', () => new Disposable(() => {}));
 
   // Runs the task now; progress is not shown. Resolves with its result, as
   // VS Code's does.

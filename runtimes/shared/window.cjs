@@ -150,8 +150,8 @@ module.exports = function createWindowApi(send, workspace) {
   const activeEditorChanged = new EventEmitter();
 // The editor does not tell the runtime which theme is on yet: a dark one, and
 // the event that would announce a change, for the extensions that listen.
-const colorThemeChanged = new EventEmitter();
-const activeColorTheme = Object.freeze({ kind: ColorThemeKind.Dark });
+  const colorThemeChanged = new EventEmitter();
+  const activeColorTheme = Object.freeze({ kind: ColorThemeKind.Dark });
   const visibleEditorsChanged = new EventEmitter();
   const tabsChanged = new EventEmitter();
   const tabGroupsChanged = new EventEmitter();

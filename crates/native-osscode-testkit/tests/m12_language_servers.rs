@@ -172,9 +172,9 @@ fn eslint_server_reports_diagnostics_and_quick_fixes() {
     );
     let scratch = TempDir::new("eslint");
     let (mut host, report) = launch("dbaeumer.vscode-eslint-3.0.34.vsix", &project, &scratch);
-    // What the host cannot do for it is named, not hidden: a terminal and a
-    // task provider are not routed to the editor.
-    assert!(report.blocked, "{}", report.to_text());
+    // Terminals and task providers are hosted since the API-surface work, so
+    // nothing blocks ESLint any more; what is still missing is named.
+    assert!(!report.blocked, "{}", report.to_text());
     assert_eq!(report.id, "dbaeumer.vscode-eslint");
 
     // ESLint activates when the editor has started.

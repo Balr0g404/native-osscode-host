@@ -1,0 +1,282 @@
+const vscode = require('vscode');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { commands } = vscode;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (condition, ms = 5000) => {
+  const deadline = Date.now() + ms;
+  while (!condition() && Date.now() < deadline) await sleep(20);
+  return condition();
+};
+const scratch = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `api-surface-${name}-`));
+
+function activate(context) {
+  context.subscriptions.push(
+    commands.registerCommand('apiSurface.l10n', () => [
+      vscode.l10n.t('Hello {0}, you are {1}', 'Ada', 36),
+      vscode.l10n.t('Named {who}', { who: 'record' }),
+      vscode.l10n.t({ message: 'Object {0}', args: ['form'], comment: ['c'] }),
+      vscode.l10n.t('Unknown {7} stays'),
+      vscode.l10n.bundle === undefined && vscode.l10n.uri === undefined,
+    ]),
+
+    commands.registerCommand('apiSurface.authentication', async () => {
+      const result = {};
+      result.noProvider = await vscode.authentication.getSession('nobody', ['s']);
+      try {
+        await vscode.authentication.getSession('nobody', ['s'], { createIfNone: true });
+        result.insisting = 'resolved';
+      } catch (error) {
+        result.insisting = error.message;
+      }
+      const sessions = [];
+      const changed = new vscode.EventEmitter();
+      const registration = vscode.authentication.registerAuthenticationProvider('fixture', 'Fixture', {
+        onDidChangeSessions: changed.event,
+        getSessions: async (scopes) => sessions.filter((s) => !scopes || s.scopes.join() === [...scopes].join()),
+        createSession: async (scopes) => {
+          const session = { id: `s${sessions.length + 1}`, accessToken: 'tok', account: { id: 'a1', label: 'Ada' }, scopes: [...scopes] };
+          sessions.push(session);
+          changed.fire({ added: [session], removed: [], changed: [] });
+          return session;
+        },
+        removeSession: async () => {},
+      });
+      let notified = 0;
+      vscode.authentication.onDidChangeSessions((e) => { if (e.provider.id === 'fixture') notified++; });
+      result.silent = await vscode.authentication.getSession('fixture', ['read']);
+      result.created = (await vscode.authentication.getSession('fixture', ['read'], { createIfNone: true })).id;
+      result.again = (await vscode.authentication.getSession('fixture', ['read'])).id;
+      result.accounts = (await vscode.authentication.getAccounts('fixture')).map((a) => a.label);
+      result.notified = notified;
+      try {
+        vscode.authentication.registerAuthenticationProvider('fixture', 'Again', {});
+      } catch (error) {
+        result.duplicate = error.message;
+      }
+      registration.dispose();
+      result.afterDispose = await vscode.authentication.getSession('fixture', ['read']);
+      return result;
+    }),
+
+    commands.registerCommand('apiSurface.files', async () => {
+      const root = scratch('files');
+      fs.mkdirSync(path.join(root, 'src/deep'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'node_modules/dep'), { recursive: true });
+      fs.mkdirSync(path.join(root, '.git'));
+      for (const file of ['a.ts', 'b.js', 'src/c.ts', 'src/deep/d.ts', 'src/deep/e.md', 'node_modules/dep/f.ts', '.git/g.ts']) {
+        fs.writeFileSync(path.join(root, file), file);
+      }
+      const rel = (uris) => uris.map((u) => path.relative(root, u.fsPath)).sort();
+      const base = vscode.Uri.file(root);
+      const result = {};
+      result.allTs = rel(await vscode.workspace.findFiles(new vscode.RelativePattern(base, '**/*.ts')));
+      result.noExclude = rel(await vscode.workspace.findFiles(new vscode.RelativePattern(base, '**/*.ts'), null));
+      result.excludeNodeModules = rel(await vscode.workspace.findFiles(new vscode.RelativePattern(base, '**/*.ts'), '**/node_modules/**'));
+      result.braces = rel(await vscode.workspace.findFiles(new vscode.RelativePattern(base, 'src/**/*.{ts,md}')));
+      result.name = rel(await vscode.workspace.findFiles(new vscode.RelativePattern(base, 'd.ts')));
+      result.limited = (await vscode.workspace.findFiles(new vscode.RelativePattern(base, '**/*'), null, 2)).length;
+      result.encoded = Array.from(vscode.workspace.encode('hé'));
+      result.decoded = vscode.workspace.decode(new Uint8Array([104, 195, 169]));
+      fs.rmSync(root, { recursive: true, force: true });
+      return result;
+    }),
+
+    commands.registerCommand('apiSurface.watch', async () => {
+      const root = scratch('watch');
+      fs.mkdirSync(path.join(root, 'sub'));
+      const events = [];
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), '**/*.txt'));
+      watcher.onDidCreate((u) => events.push(['create', path.relative(root, u.fsPath)]));
+      watcher.onDidChange((u) => events.push(['change', path.relative(root, u.fsPath)]));
+      watcher.onDidDelete((u) => events.push(['delete', path.relative(root, u.fsPath)]));
+      await sleep(300);
+      fs.writeFileSync(path.join(root, 'one.txt'), '1');
+      fs.writeFileSync(path.join(root, 'ignored.log'), 'x');
+      await until(() => events.some((e) => e[0] === 'create' && e[1] === 'one.txt'));
+      await sleep(100);
+      fs.writeFileSync(path.join(root, 'one.txt'), '2');
+      await until(() => events.some((e) => e[0] === 'change'));
+      fs.writeFileSync(path.join(root, 'sub', 'two.txt'), '3');
+      await until(() => events.some((e) => e[1] === path.join('sub', 'two.txt')));
+      fs.rmSync(path.join(root, 'one.txt'));
+      await until(() => events.some((e) => e[0] === 'delete'));
+      watcher.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+      return {
+        created: events.filter((e) => e[0] === 'create').map((e) => e[1]).sort(),
+        changed: events.some((e) => e[0] === 'change' && e[1] === 'one.txt'),
+        deleted: events.filter((e) => e[0] === 'delete').map((e) => e[1]),
+        ignoredLog: events.some((e) => e[1].endsWith('.log')),
+      };
+    }),
+
+    commands.registerCommand('apiSurface.open', async () => {
+      const root = scratch('open');
+      const file = path.join(root, 'sample.py');
+      fs.writeFileSync(file, 'print(1)\nprint(2)\n');
+      fs.writeFileSync(path.join(root, 'blob.bin'), Buffer.from([1, 0, 2]));
+      const opened = [];
+      vscode.workspace.onDidOpenTextDocument((d) => opened.push(d.uri.scheme));
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const again = await vscode.workspace.openTextDocument(file);
+      const untitled = await vscode.workspace.openTextDocument({ language: 'markdown', content: '# hi' });
+      const result = {
+        languageId: document.languageId,
+        lineCount: document.lineCount,
+        same: document === again,
+        listed: vscode.workspace.textDocuments.includes(document),
+        untitled: [untitled.isUntitled, untitled.languageId, untitled.getText()],
+        opened,
+      };
+      for (const target of [path.join(root, 'blob.bin'), path.join(root, 'missing.txt')]) {
+        try {
+          await vscode.workspace.openTextDocument(target);
+          result[path.basename(target)] = 'opened';
+        } catch (error) {
+          result[path.basename(target)] = error.message.replace(root, '<root>');
+        }
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+      return result;
+    }),
+
+    commands.registerCommand('apiSurface.task', async () => {
+      const log = [];
+      vscode.tasks.onDidStartTask((e) => log.push(`start ${e.execution.task.name}`));
+      vscode.tasks.onDidEndTaskProcess((e) => log.push(`process ${e.execution.task.name} exit ${e.exitCode}`));
+      vscode.tasks.onDidEndTask((e) => log.push(`end ${e.execution.task.name}`));
+      const run = async (name, execution) => {
+        const before = log.length;
+        const task = new vscode.Task({ type: 'fixture' }, vscode.TaskScope.Workspace, name, 'fixture', execution);
+        await vscode.tasks.executeTask(task);
+        await until(() => log.slice(before).some((l) => l.startsWith('end')));
+      };
+      await run('shell', new vscode.ShellExecution('echo', ['it works', "quote'd"]));
+      await run('failing', new vscode.ShellExecution('exit 3'));
+      await run('process', new vscode.ProcessExecution(process.execPath, ['-e', 'console.log("from node")']));
+      await run('missing', new vscode.ProcessExecution('/nonexistent/binary'));
+      const registered = vscode.tasks.registerTaskProvider('fixture', {
+        provideTasks: () => [new vscode.Task({ type: 'fixture' }, vscode.TaskScope.Workspace, 'provided', 'fixture', new vscode.ShellExecution('true'))],
+        resolveTask: () => undefined,
+      });
+      const fetched = (await vscode.tasks.fetchTasks({ type: 'fixture' })).map((t) => t.name);
+      const none = (await vscode.tasks.fetchTasks({ type: 'other' })).length;
+      registered.dispose();
+      return { log, fetched, none, running: vscode.tasks.taskExecutions.length };
+    }),
+
+    commands.registerCommand('apiSurface.terminal', async () => {
+      const events = [];
+      vscode.window.onDidOpenTerminal((t) => events.push(`open ${t.name}`));
+      vscode.window.onDidCloseTerminal((t) => events.push(`close ${t.name}`));
+      const terminal = vscode.window.createTerminal({ name: 'fixture' });
+      terminal.sendText('echo from-terminal');
+      terminal.sendText('exit 0');
+      await until(() => terminal.exitStatus !== undefined);
+      const closed = terminal.exitStatus && terminal.exitStatus.code;
+      const pty = vscode.window.createTerminal({
+        name: 'pty',
+        pty: (() => {
+          const write = new vscode.EventEmitter();
+          const close = new vscode.EventEmitter();
+          return { onDidWrite: write.event, onDidClose: close.event, open: () => { write.fire('pty says hi\r\n'); close.fire(0); }, close() {}, handleInput() {} };
+        })(),
+      });
+      await until(() => pty.exitStatus !== undefined);
+      return { events, closed, ptyClosed: pty.exitStatus && pty.exitStatus.code, remaining: vscode.window.terminals.length };
+    }),
+
+    commands.registerCommand('apiSurface.accepted', async () => {
+      const tree = vscode.window.createTreeView('v', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+      const panel = vscode.window.createWebviewPanel('t', 'Title', vscode.ViewColumn.One, { enableScripts: true });
+      panel.webview.html = '<p>x</p>';
+      const scm = vscode.scm.createSourceControl('git2', 'Git2', vscode.Uri.file('/w'));
+      const group = scm.createResourceGroup('changes', 'Changes');
+      const controller = vscode.tests.createTestController('c', 'Controller');
+      const item = controller.createTestItem('i', 'Item', vscode.Uri.file('/w/a.test.js'));
+      controller.items.add(item);
+      const child = controller.createTestItem('j', 'Child');
+      item.children.add(child);
+      const status = vscode.window.setStatusBarMessage('hi', 1);
+      const decoration = vscode.window.createTextEditorDecorationType({ color: 'red' });
+      const participants = [vscode.chat.createChatParticipant('p', () => {})].map((p) => p.id);
+      const disposables = [
+        vscode.window.registerTreeDataProvider('w', { getChildren: () => [], getTreeItem: (e) => e }),
+        vscode.window.registerWebviewViewProvider('x', {}),
+        vscode.debug.registerDebugConfigurationProvider('node', {}),
+        vscode.languages.setLanguageConfiguration('plaintext', {}),
+        vscode.lm.registerTool('tool', {}),
+      ];
+      disposables.forEach((d) => d.dispose());
+      let notebookError;
+      try {
+        await vscode.workspace.openNotebookDocument(vscode.Uri.file('/w/a.ipynb'));
+      } catch (error) {
+        notebookError = error.message;
+      }
+      return {
+        treeSelection: tree.selection.length,
+        webviewHtml: panel.webview.html,
+        posted: await panel.webview.postMessage({}),
+        scm: [scm.id, group.id, scm.inputBox.value],
+        tests: [controller.items.size, item.children.size, child.parent.id, item.parent === undefined],
+        decoration: typeof decoration.key,
+        participants,
+        debug: [vscode.debug.activeDebugSession === undefined, vscode.debug.breakpoints.length, await vscode.debug.startDebugging(undefined, {})],
+        lm: [(await vscode.lm.selectChatModels()).length, vscode.lm.tools.length],
+        window: [vscode.window.state.focused, vscode.window.terminals.length, vscode.window.visibleNotebookEditors.length],
+        env: [vscode.env.logLevel, vscode.env.isAppPortable, vscode.env.remoteName === undefined, vscode.env.createTelemetryLogger({}).isUsageEnabled],
+        notebookError,
+        statusDisposable: typeof status.dispose,
+      };
+    }),
+
+    commands.registerCommand('apiSurface.classes', () => {
+      const shell = new vscode.ShellExecution('ls', ['-l'], { cwd: '/tmp' });
+      const line = new vscode.ShellExecution('ls -l');
+      const proc = new vscode.ProcessExecution('node', ['-v']);
+      const task = new vscode.Task({ type: 'x' }, vscode.TaskScope.Global, 'n', 's', shell, ['$tsc']);
+      const item = new vscode.TreeItem('label', vscode.TreeItemCollapsibleState.Collapsed);
+      const resourceItem = new vscode.TreeItem(vscode.Uri.file('/a/b'));
+      const error = vscode.FileSystemError.FileNotFound('/x');
+      const message = vscode.TestMessage.diff('m', 'e', 'a');
+      return {
+        shell: [shell.command, shell.args, shell.options.cwd, shell.commandLine],
+        line: [line.commandLine, line.command],
+        proc: [proc.process, proc.args],
+        task: [task.name, task.source, task.scope, task.execution === shell, task.problemMatchers],
+        groups: [vscode.TaskGroup.Build.id, vscode.TaskGroup.Test.label],
+        item: [item.label, item.collapsibleState, resourceItem.resourceUri.path, resourceItem.label],
+        error: [error instanceof Error, error.code, error.name, error.message],
+        message: [message.expectedOutput, message.actualOutput],
+        relative: [new vscode.RelativePattern('/base', '*.js').base, new vscode.RelativePattern(vscode.Uri.file('/base'), '*.js').baseUri.path],
+      };
+    }),
+
+    // Which of the given API paths ("window.createTerminal") the shim lacks.
+    commands.registerCommand('apiSurface.missing', (paths) =>
+      paths.filter((dotted) => {
+        let parent = vscode;
+        for (const part of dotted.split('.')) {
+          if (parent === undefined || parent === null || !(part in Object(parent))) return true;
+          parent = parent[part];
+        }
+        return false;
+      }),
+    ),
+
+    commands.registerCommand('apiSurface.commands', async () => {
+      const seen = [];
+      context.subscriptions.push(vscode.commands.registerTextEditorCommand('apiSurface.editorCommand', (editor, edit, ...args) => { seen.push(args); }));
+      const list = await vscode.commands.getCommands(true);
+      return { listed: list.includes('apiSurface.editorCommand') && list.includes('apiSurface.l10n'), seen };
+    }),
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };
