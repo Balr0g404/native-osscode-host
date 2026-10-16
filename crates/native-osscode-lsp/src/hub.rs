@@ -355,7 +355,7 @@ impl Hub {
     /// (one that has the edited documents open, else any that applies edits)
     /// and says whether it did. Edits that create, rename or delete files are
     /// refused, as are all of them when no client applies edits.
-    pub(crate) fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+    pub fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
         let sessions: Vec<Arc<SessionHandle>> = lock(&self.sessions)
             .iter()
             .filter_map(Weak::upgrade)
