@@ -21,6 +21,7 @@ mod features;
 mod language;
 mod ui;
 pub mod workspace;
+mod workspace_contains;
 
 pub use declarative::{ContributionError, DeclarativeExtension};
 
@@ -50,7 +51,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -793,6 +794,31 @@ impl ExtensionHost {
         }
         self.activate().await?;
         Ok(true)
+    }
+
+    /// Activates the extension if it declared a `workspaceContains:` event
+    /// that one of `folders` satisfies. Returns whether this call activated
+    /// it. The editor calls it when the workspace folders are known (and
+    /// again when they change).
+    pub async fn activate_for_workspace(&self, folders: &[PathBuf]) -> Result<bool, HostError> {
+        let patterns: Vec<String> = self
+            .activation_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter_map(|event| match event {
+                ActivationEvent::WorkspaceContains(pattern) => Some(pattern.clone()),
+                _ => None,
+            })
+            .collect();
+        for pattern in patterns {
+            if workspace_contains::folders_contain(folders, &pattern) {
+                return self
+                    .activate_on(&ActivationEvent::WorkspaceContains(pattern))
+                    .await;
+            }
+        }
+        Ok(false)
     }
 
     /// Runs a registered command to completion.

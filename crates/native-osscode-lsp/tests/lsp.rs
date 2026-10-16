@@ -64,10 +64,15 @@ impl Client {
     }
 
     fn start_with_capabilities(tag: &str, fixture: &str, capabilities: Value) -> Self {
+        Self::start_in(tag, fixture, "file:///w", capabilities)
+    }
+
+    /// A client whose one workspace folder is `root`.
+    fn start_in(tag: &str, fixture: &str, root: &str, capabilities: Value) -> Self {
         let mut client = Self::start_uninitialized_with(tag, fixture);
         let initialized = client.request(
             "initialize",
-            json!({ "rootUri": "file:///w", "capabilities": capabilities, "workspaceFolders": [{ "uri": "file:///w", "name": "w" }] }),
+            json!({ "rootUri": root, "capabilities": capabilities, "workspaceFolders": [{ "uri": root, "name": "w" }] }),
         );
         assert!(
             initialized["result"]["capabilities"]["documentFormattingProvider"]
@@ -754,4 +759,42 @@ fn a_client_that_refuses_the_edit_makes_it_fail_for_the_extension() {
     );
     assert_eq!(client.asked_to_apply.len(), 1);
     client.finish();
+}
+
+#[test]
+fn an_extension_that_waits_for_a_file_starts_when_the_workspace_has_it() {
+    let with = std::env::temp_dir().join(format!("lsp-contains-with-{}", std::process::id()));
+    let without = std::env::temp_dir().join(format!("lsp-contains-without-{}", std::process::id()));
+    for directory in [&with, &without] {
+        std::fs::remove_dir_all(directory).ok();
+        std::fs::create_dir_all(directory.join("deep")).unwrap();
+    }
+    std::fs::write(with.join("deep/here.marker"), "").unwrap();
+
+    let uri = |path: &std::path::Path| format!("file://{}", path.display());
+    let mut client = Client::start_in("contains", "workspace-contains", &uri(&with), json!({}));
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "workspaceContains.alive" }),
+    );
+    assert_eq!(response["result"], "alive", "{response}");
+    client.finish();
+
+    let mut client = Client::start_in(
+        "contains-not",
+        "workspace-contains",
+        &uri(&without),
+        json!({}),
+    );
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "workspaceContains.alive" }),
+    );
+    assert!(
+        response.get("error").is_some(),
+        "never activated: {response}"
+    );
+    client.finish();
+    std::fs::remove_dir_all(with).ok();
+    std::fs::remove_dir_all(without).ok();
 }

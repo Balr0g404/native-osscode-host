@@ -1,0 +1,10 @@
+{
+  "name": "workspace-contains",
+  "displayName": "Workspace contains",
+  "description": "Fixture: activates when the workspace holds a marker file.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.0.0" },
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:**/*.marker"]
+}

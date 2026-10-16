@@ -19,7 +19,7 @@ use native_osscode_api::workspace::{
 use native_osscode_api::{
     CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, WindowHost, WorkspaceHost,
 };
-use native_osscode_core::{ExtensionHost, HostReply};
+use native_osscode_core::{ExtensionHost, HostError, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::NativePlatform;
 use native_osscode_runtime::NodeRuntime;
@@ -475,6 +475,12 @@ impl Session {
             // Synchronous: what the extensions register at startup must be
             // there when the first document arrives.
             "initialized" => {
+                let folders: Vec<PathBuf> = lock(&self.store)
+                    .folders()
+                    .iter()
+                    .filter(|folder| folder.uri.scheme() == "file")
+                    .map(|folder| PathBuf::from(folder.uri.fs_path(cfg!(windows))))
+                    .collect();
                 for hosted in &self.hub.hosts() {
                     for event in [ActivationEvent::Startup, ActivationEvent::OnStartupFinished] {
                         block_on(async {
@@ -482,6 +488,11 @@ impl Session {
                             hosted.host.activate_on(&event).await.ok();
                         });
                     }
+                    // `workspaceContains:` — the folders the client opened.
+                    block_on(async {
+                        let _one_at_a_time = hosted.activation.lock().await;
+                        hosted.host.activate_for_workspace(&folders).await.ok();
+                    });
                 }
                 // What the extensions reported before this client came.
                 self.hub.publish_all_to(&self.handle);
@@ -1115,17 +1126,29 @@ impl Session {
                         hosted.host.activate_on(&event).await.ok();
                     }
                 }
-                let hosted = self
-                    .hub
-                    .host_for_command(command)
-                    .ok_or((INVALID_PARAMS, format!("no extension registered {command}")))?;
-                // What the command returned is the request's result.
-                let result = hosted
-                    .host
-                    .execute_command_returning(command, arguments)
-                    .await
-                    .map_err(|error| internal(&error))?;
-                Ok(result.unwrap_or(Value::Null))
+                // The extension that registered it; or, when the hub has not
+                // heard of the registration yet (the runtime says it before it
+                // answers, the hub learns it from a notification that may
+                // come a moment later), each extension is asked in turn: the
+                // runtime knows its own commands.
+                let owner = self.hub.host_for_command(command);
+                let candidates = match owner {
+                    Some(hosted) => vec![hosted],
+                    None => self.hub.hosts(),
+                };
+                for hosted in &candidates {
+                    // What the command returned is the request's result.
+                    match hosted
+                        .host
+                        .execute_command_returning(command, arguments.clone())
+                        .await
+                    {
+                        Ok(result) => return Ok(result.unwrap_or(Value::Null)),
+                        Err(HostError::Runtime(message)) if message.starts_with("unknown command") => {}
+                        Err(error) => return Err(internal(&error)),
+                    }
+                }
+                Err((INVALID_PARAMS, format!("no extension registered {command}")))
             }
             other => Err((METHOD_NOT_FOUND, format!("{other} is not supported"))),
         }

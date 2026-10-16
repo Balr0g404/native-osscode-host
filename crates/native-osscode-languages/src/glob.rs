@@ -11,10 +11,10 @@ const MAX_PATTERN: usize = 1024;
 
 /// A compiled pattern.
 #[derive(Debug, Clone)]
-pub(crate) struct Glob(Regex);
+pub struct Glob(Regex);
 
 impl Glob {
-    pub(crate) fn new(pattern: &str) -> Option<Self> {
+    pub fn new(pattern: &str) -> Option<Self> {
         if pattern.len() > MAX_PATTERN {
             return None;
         }
@@ -26,7 +26,7 @@ impl Glob {
         Regex::new(&regex).ok().map(Self)
     }
 
-    pub(crate) fn matches(&self, path: &str) -> bool {
+    pub fn matches(&self, path: &str) -> bool {
         self.0.is_match(&path.replace('\\', "/"))
     }
 }

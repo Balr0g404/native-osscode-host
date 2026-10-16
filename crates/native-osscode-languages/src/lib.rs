@@ -24,7 +24,7 @@
 //! crate; a pattern it cannot compile (look-around, back-references) is
 //! skipped with a diagnostic.
 
-mod glob;
+pub mod glob;
 pub mod grammar;
 mod js;
 pub mod language;
