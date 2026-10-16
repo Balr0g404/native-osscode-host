@@ -99,9 +99,22 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
       return !!(answer && answer.done);
     },
     asExternalUri: (uri) => Promise.resolve(uri),
+    // Through the editor, which owns the desktop's clipboard; an editor
+    // without one dismisses the question, and the promise rejects.
     clipboard: {
-      readText: () => Promise.reject(new Error('the clipboard is not available')),
-      writeText: () => Promise.reject(new Error('the clipboard is not available')),
+      async readText() {
+        const answer = await asker.ask({ kind: 'clipboard_read' });
+        if (!answer || typeof answer.text !== 'string') {
+          throw new Error('the clipboard is not available');
+        }
+        return answer.text;
+      },
+      async writeText(text) {
+        const answer = await asker.ask({ kind: 'clipboard_write', text: String(text) });
+        if (!answer || !answer.done) {
+          throw new Error('the clipboard is not available');
+        }
+      },
     },
   };
 

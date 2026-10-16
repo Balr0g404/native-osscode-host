@@ -249,6 +249,17 @@ pub const SHIM_APIS: &[&str] = &[
     "workspace.findFiles",
     "workspace.registerTaskProvider",
     "workspace.rootPath",
+    // Questions the editor answers (see Ask in native-osscode-api): input boxes,
+    // the clipboard, saving, workspace folders, a document's language.
+    "window.showInputBox",
+    "window.createInputBox",
+    "env.clipboard",
+    "workspace.save",
+    "workspace.saveAll",
+    "workspace.saveAs",
+    "workspace.updateWorkspaceFolders",
+    "languages.setTextDocumentLanguage",
+    "InputBoxValidationSeverity",
     // No notebook exists in this host: nothing is open, nothing fires.
     "window.activeNotebookEditor",
     "window.onDidChangeActiveNotebookEditor",

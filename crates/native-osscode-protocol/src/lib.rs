@@ -448,6 +448,78 @@ pub enum WireAsk {
     },
     /// `env.openExternal`. Answered by [`WireAnswer::Done`].
     OpenExternal { uri: String },
+    /// `showInputBox`, `createInputBox().show()`. Answered by
+    /// [`WireAnswer::Text`] (`None` when dismissed).
+    InputBox {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+        #[serde(default)]
+        password: bool,
+        /// What was wrong with the previous answer, shown with the question
+        /// asked again (`validateInput`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        validation_message: Option<String>,
+    },
+    /// `showInformationMessage(message, ...items)` and the like, when there
+    /// are items to choose from or the message is modal. Answered by
+    /// [`WireAnswer::Choices`] (the one item chosen, or none).
+    Message {
+        severity: WireMessageSeverity,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(default)]
+        modal: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        items: Vec<String>,
+    },
+    /// `env.clipboard.readText`. Answered by [`WireAnswer::Text`].
+    ClipboardRead,
+    /// `env.clipboard.writeText`. Answered by [`WireAnswer::Done`].
+    ClipboardWrite { text: String },
+    /// `workspace.save` (one document), `workspace.saveAll` (`uri` absent).
+    /// Answered by [`WireAnswer::Done`].
+    SaveDocuments {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+        #[serde(default)]
+        include_untitled: bool,
+    },
+    /// `workspace.saveAs`. Answered by [`WireAnswer::Uris`] (zero or one).
+    SaveDocumentAs { uri: String },
+    /// `workspace.updateWorkspaceFolders`. Answered by [`WireAnswer::Done`].
+    UpdateWorkspaceFolders {
+        start: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delete_count: Option<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<WireFolderToAdd>,
+    },
+    /// `languages.setTextDocumentLanguage`. Answered by [`WireAnswer::Done`].
+    SetLanguage { uri: String, language_id: String },
+}
+
+/// A folder `updateWorkspaceFolders` adds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFolderToAdd {
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// How serious a [`WireAsk::Message`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireMessageSeverity {
+    Information,
+    Warning,
+    Error,
 }
 
 /// The answer to a [`WireAsk`].
@@ -460,6 +532,11 @@ pub enum WireAnswer {
     Uris { uris: Vec<String> },
     /// Whether it was done.
     Done { done: bool },
+    /// What the person typed, or read from the clipboard; none when dismissed.
+    Text {
+        #[serde(default)]
+        text: Option<String>,
+    },
 }
 
 /// What a provider declared besides its selector when it registered.

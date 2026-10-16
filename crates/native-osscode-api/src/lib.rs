@@ -241,6 +241,46 @@ pub enum Ask {
     /// `env.openExternal`: open the link in the desktop's handler. Answered
     /// by [`Answer::Done`].
     OpenExternal { uri: Uri },
+    /// `window.showInputBox`. Answered by [`Answer::Text`].
+    InputBox {
+        title: Option<String>,
+        prompt: Option<String>,
+        value: Option<String>,
+        placeholder: Option<String>,
+        password: bool,
+        /// Why the previous answer was refused, when this asks again.
+        validation_message: Option<String>,
+    },
+    /// `window.showInformationMessage(message, ...items)` and the like, when
+    /// there are items or the message is modal. Answered by
+    /// [`Answer::Choices`] (the item chosen, or none).
+    Message {
+        severity: MessageSeverity,
+        message: String,
+        detail: Option<String>,
+        modal: bool,
+        items: Vec<String>,
+    },
+    /// `env.clipboard.readText`. Answered by [`Answer::Text`].
+    ClipboardRead,
+    /// `env.clipboard.writeText`. Answered by [`Answer::Done`].
+    ClipboardWrite { text: String },
+    /// `workspace.save` (`uri` set) and `saveAll`. Answered by
+    /// [`Answer::Done`].
+    SaveDocuments {
+        uri: Option<Uri>,
+        include_untitled: bool,
+    },
+    /// `workspace.saveAs`. Answered by [`Answer::Uris`] (at most one).
+    SaveDocumentAs { uri: Uri },
+    /// `workspace.updateWorkspaceFolders`. Answered by [`Answer::Done`].
+    UpdateWorkspaceFolders {
+        start: u32,
+        delete_count: Option<u32>,
+        add: Vec<(Uri, Option<String>)>,
+    },
+    /// `languages.setTextDocumentLanguage`. Answered by [`Answer::Done`].
+    SetLanguage { uri: Uri, language_id: String },
 }
 
 /// The answer to an [`Ask`].
@@ -252,6 +292,8 @@ pub enum Answer {
     Uris(Vec<Uri>),
     /// Whether it was done.
     Done(bool),
+    /// What was typed or read; `None` when dismissed.
+    Text(Option<String>),
 }
 
 impl Ask {
@@ -259,9 +301,17 @@ impl Ask {
     /// not done.
     pub fn dismissed(&self) -> Answer {
         match self {
-            Ask::QuickPick { .. } => Answer::Choices(Vec::new()),
-            Ask::OpenDialog { .. } | Ask::SaveDialog { .. } => Answer::Uris(Vec::new()),
-            Ask::ShowDocument { .. } | Ask::OpenExternal { .. } => Answer::Done(false),
+            Ask::QuickPick { .. } | Ask::Message { .. } => Answer::Choices(Vec::new()),
+            Ask::OpenDialog { .. } | Ask::SaveDialog { .. } | Ask::SaveDocumentAs { .. } => {
+                Answer::Uris(Vec::new())
+            }
+            Ask::ShowDocument { .. }
+            | Ask::OpenExternal { .. }
+            | Ask::ClipboardWrite { .. }
+            | Ask::SaveDocuments { .. }
+            | Ask::UpdateWorkspaceFolders { .. }
+            | Ask::SetLanguage { .. } => Answer::Done(false),
+            Ask::InputBox { .. } | Ask::ClipboardRead => Answer::Text(None),
         }
     }
 }
@@ -273,6 +323,13 @@ pub trait PromptHost {
     /// `ExtensionHost::answer(ask_id, ..)` (a dialog the person is still
     /// looking at). The extension keeps running meanwhile.
     fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer>;
+
+    /// Whether this editor shows [`Ask::Message`] (a message with buttons).
+    /// When it does not, the host shows the message as a plain notification,
+    /// without its buttons, rather than lose it.
+    fn shows_messages(&self) -> bool {
+        false
+    }
 }
 
 /// A [`PromptHost`] that dismisses every question: the default for an

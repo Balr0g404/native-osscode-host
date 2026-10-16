@@ -236,7 +236,45 @@ module.exports.install = function install(api, internals) {
   const tasks = createTasks({ send, workspace });
   const terminals = createTerminals(send);
 
+  const asUri = (target) => (typeof target === 'string' ? Uri.file(target) : target.uri || target);
   Object.assign(workspace, {
+    // The editor owns the documents: it saves them, or says it did not.
+    async save(uri) {
+      const answer = await asker.ask({ kind: 'save_documents', uri: uri.toString(), include_untitled: false });
+      return answer && answer.done ? uri : undefined;
+    },
+    async saveAll(includeUntitled = false) {
+      const answer = await asker.ask({ kind: 'save_documents', include_untitled: !!includeUntitled });
+      return !!(answer && answer.done);
+    },
+    async saveAs(uri) {
+      const answer = await asker.ask({ kind: 'save_document_as', uri: uri.toString() });
+      return answer && answer.uris && answer.uris.length ? Uri.parse(answer.uris[0]) : undefined;
+    },
+    // Folders to remove and add at an index; `false` when the change makes
+    // no sense (as VS Code's), else what the editor says.
+    async updateWorkspaceFolders(start, deleteCount, ...toAdd) {
+      const folders = workspace.workspaceFolders || [];
+      const remove = typeof deleteCount === 'number' ? deleteCount : 0;
+      if (!Number.isInteger(start) || start < 0 || start > folders.length || remove < 0 || start + remove > folders.length) {
+        return false;
+      }
+      if (remove === 0 && toAdd.length === 0) {
+        return false;
+      }
+      const kept = folders.filter((_, index) => index < start || index >= start + remove).map((folder) => folder.uri.toString());
+      const added = toAdd.map((folder) => asUri(folder.uri).toString());
+      if (new Set([...kept, ...added]).size !== kept.length + added.length) {
+        return false;
+      }
+      const answer = await asker.ask({
+        kind: 'update_workspace_folders',
+        start,
+        delete_count: remove,
+        add: toAdd.map((folder) => ({ uri: asUri(folder.uri).toString(), name: folder.name })),
+      });
+      return !!(answer && answer.done);
+    },
     registerTaskProvider: tasks.registerTaskProvider,
     registerNotebookSerializer: disposable,
     openNotebookDocument: () => Promise.reject(new Error('notebooks are not supported')),
@@ -278,9 +316,13 @@ module.exports.install = function install(api, internals) {
       languageConfigurations.set(languageId, configuration);
       return new Disposable(() => languageConfigurations.delete(languageId));
     },
-    setTextDocumentLanguage(document, languageId) {
+    async setTextDocumentLanguage(document, languageId) {
+      const answer = await asker.ask({ kind: 'set_language', uri: document.uri.toString(), language_id: String(languageId) });
+      if (!answer || !answer.done) {
+        throw new Error(`the editor did not change the language of ${document.uri.toString()}`);
+      }
       document.languageId = languageId;
-      return Promise.resolve(document);
+      return document;
     },
   });
 

@@ -3,6 +3,8 @@
 //! `openTextDocument` from disk, tasks, terminals, `l10n`, `authentication`,
 //! and the accepted subsystems (tree views, webviews, SCM, tests...).
 
+use native_osscode_api::workspace::Uri;
+use native_osscode_api::{Answer, Ask, MessageSeverity};
 use native_osscode_runtime::ExtensionRuntime;
 use native_osscode_testkit::{deno_runtime, launch_fixture_with_runtime, node_runtime, TestHost};
 use serde_json::{json, Value};
@@ -245,6 +247,74 @@ fn commands(runtime: &dyn ExtensionRuntime) {
     assert_eq!(result["listed"], true);
 }
 
+fn prompts(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let editor = host.editor();
+    // In the order the fixture asks. A question beyond them is dismissed.
+    for answer in [
+        Answer::Choices(vec![1]),                         // 'choose': No
+        Answer::Choices(vec![0]),                         // modal: Ok
+        Answer::Text(Some("ab".into())),                  // too short...
+        Answer::Text(Some("abc".into())),                 // ...asked again
+        Answer::Text(None),                               // dismissed input
+        Answer::Text(Some("clip".into())),                // clipboard read
+        Answer::Done(true),                               // clipboard write
+        Answer::Text(None),                               // clipboard unavailable
+        Answer::Done(true),                               // saveAll
+        Answer::Done(false),                              // save: refused
+        Answer::Uris(vec![Uri::file("/w/b.txt", false)]), // saveAs
+        Answer::Done(true),                               // updateWorkspaceFolders
+        Answer::Text(Some("typed".into())),               // createInputBox
+        Answer::Done(true),                               // setTextDocumentLanguage
+        Answer::Done(false),                              // ...refused
+    ] {
+        editor.queue_answer(answer);
+    }
+    let result = run(&mut host, "apiSurface.prompts");
+    assert_eq!(result["plain"], Value::Null);
+    assert_eq!(result["warning"], "No");
+    assert_eq!(result["modal"], json!({ "title": "Ok" }));
+    assert_eq!(result["input"], "abc");
+    assert_eq!(result["validated"], json!(["ab", "abc"]));
+    assert_eq!(result["dismissedInput"], Value::Null);
+    assert_eq!(result["clipboardRead"], "clip");
+    assert_eq!(
+        result["clipboardUnavailable"],
+        "the clipboard is not available"
+    );
+    assert_eq!(result["saveAll"], true);
+    assert_eq!(result["save"], "undefined");
+    assert_eq!(result["saveAs"], "/w/b.txt");
+    assert_eq!(
+        result["folders"],
+        json!([true, false, false]),
+        "invalid changes are not even asked"
+    );
+    assert_eq!(result["inputBox"], json!(["typed"]));
+    assert_eq!(result["language"], "markdown");
+    assert_eq!(result["languageRefused"], true);
+
+    let asks = host.editor().asks();
+    assert!(
+        matches!(&asks[0], Ask::Message { severity: MessageSeverity::Warning, items, modal: false, .. } if items == &["Yes", "No"]),
+        "{:?}",
+        asks[0]
+    );
+    assert!(
+        matches!(&asks[1], Ask::Message { severity: MessageSeverity::Error, modal: true, detail: Some(detail), .. } if detail == "because"),
+        "{:?}",
+        asks[1]
+    );
+    assert!(
+        matches!(&asks[3], Ask::InputBox { validation_message: Some(why), value: Some(value), .. } if why == "too short" && value == "ab"),
+        "the second round says why: {:?}",
+        asks[3]
+    );
+    assert!(
+        matches!(&asks[11], Ask::UpdateWorkspaceFolders { start: 0, add, .. } if add.len() == 1)
+    );
+}
+
 /// Everything the host declares as supported must exist in the runtime.
 fn declared_apis_exist(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
@@ -280,5 +350,6 @@ both_runtimes!(
     accepted,
     classes,
     commands,
+    prompts,
     declared_apis_exist
 );

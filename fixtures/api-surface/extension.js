@@ -256,6 +256,54 @@ function activate(context) {
       };
     }),
 
+    // Questions to the person; the test scripts the answers, in this order.
+    commands.registerCommand('apiSurface.prompts', async () => {
+      const result = {};
+      result.plain = await vscode.window.showInformationMessage('just a notification');
+      result.warning = await vscode.window.showWarningMessage('choose', 'Yes', 'No');
+      result.modal = await vscode.window.showErrorMessage('modal', { modal: true, detail: 'because' }, { title: 'Ok' });
+      const validated = [];
+      result.input = await vscode.window.showInputBox({
+        prompt: 'name',
+        value: 'a',
+        validateInput: (text) => { validated.push(text); return text.length < 3 ? 'too short' : undefined; },
+      });
+      result.validated = validated;
+      result.dismissedInput = await vscode.window.showInputBox();
+      result.clipboardRead = await vscode.env.clipboard.readText();
+      await vscode.env.clipboard.writeText('copied');
+      try {
+        await vscode.env.clipboard.readText();
+        result.clipboardUnavailable = false;
+      } catch (error) {
+        result.clipboardUnavailable = error.message;
+      }
+      result.saveAll = await vscode.workspace.saveAll();
+      const file = vscode.Uri.file('/w/a.txt');
+      result.save = (await vscode.workspace.save(file)) === undefined ? 'undefined' : 'uri';
+      result.saveAs = (await vscode.workspace.saveAs(file)).path;
+      result.folders = [
+        await vscode.workspace.updateWorkspaceFolders(0, 0, { uri: vscode.Uri.file('/w2'), name: 'second' }),
+        await vscode.workspace.updateWorkspaceFolders(5, 0, { uri: vscode.Uri.file('/w3') }),
+        await vscode.workspace.updateWorkspaceFolders(0, 0),
+      ];
+      const box = vscode.window.createInputBox();
+      const accepted = [];
+      box.onDidAccept(() => accepted.push(box.value));
+      const hidden = new Promise((resolve) => box.onDidHide(resolve));
+      box.show();
+      await hidden;
+      result.inputBox = accepted;
+      const document = await vscode.workspace.openTextDocument({ content: 'x', language: 'plaintext' });
+      result.language = (await vscode.languages.setTextDocumentLanguage(document, 'markdown')).languageId;
+      try {
+        await vscode.languages.setTextDocumentLanguage(document, 'json');
+      } catch (error) {
+        result.languageRefused = error.message.startsWith('the editor did not change the language');
+      }
+      return result;
+    }),
+
     // Which of the given API paths ("window.createTerminal") the shim lacks.
     commands.registerCommand('apiSurface.missing', (paths) =>
       paths.filter((dotted) => {

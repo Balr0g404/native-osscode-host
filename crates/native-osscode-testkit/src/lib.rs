@@ -302,6 +302,10 @@ impl LanguageHost for TestEditor {
 }
 
 impl PromptHost for TestEditor {
+    fn shows_messages(&self) -> bool {
+        true
+    }
+
     fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer> {
         self.asks.borrow_mut().push(ask.clone());
         if self.defer_asks.get() {

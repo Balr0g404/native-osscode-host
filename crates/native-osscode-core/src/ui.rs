@@ -4,11 +4,12 @@
 
 use native_osscode_api::workspace::{Position, Range, Uri};
 use native_osscode_api::{
-    Answer, Ask, DialogFilter, FileChange, FileOperationKind, QuickPickItem, Tab, TabGroup,
+    Answer, Ask, DialogFilter, FileChange, FileOperationKind, MessageSeverity, QuickPickItem, Tab,
+    TabGroup,
 };
 use native_osscode_protocol::{
     WireAnswer, WireAsk, WireDialogFilter, WireFileChange, WireFileOperationKind,
-    WireTab, WireTabGroup,
+    WireMessageSeverity, WireTab, WireTabGroup,
 };
 
 fn uri(text: &str) -> Result<Uri, String> {
@@ -97,6 +98,67 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
             preview: *preview,
         },
         WireAsk::OpenExternal { uri: target } => Ask::OpenExternal { uri: uri(target)? },
+        WireAsk::InputBox {
+            title,
+            prompt,
+            value,
+            placeholder,
+            password,
+            validation_message,
+        } => Ask::InputBox {
+            title: title.clone(),
+            prompt: prompt.clone(),
+            value: value.clone(),
+            placeholder: placeholder.clone(),
+            password: *password,
+            validation_message: validation_message.clone(),
+        },
+        WireAsk::Message {
+            severity,
+            message,
+            detail,
+            modal,
+            items,
+        } => Ask::Message {
+            severity: match severity {
+                WireMessageSeverity::Information => MessageSeverity::Information,
+                WireMessageSeverity::Warning => MessageSeverity::Warning,
+                WireMessageSeverity::Error => MessageSeverity::Error,
+            },
+            message: message.clone(),
+            detail: detail.clone(),
+            modal: *modal,
+            items: items.clone(),
+        },
+        WireAsk::ClipboardRead => Ask::ClipboardRead,
+        WireAsk::ClipboardWrite { text } => Ask::ClipboardWrite { text: text.clone() },
+        WireAsk::SaveDocuments {
+            uri: target,
+            include_untitled,
+        } => Ask::SaveDocuments {
+            uri: optional_uri(target)?,
+            include_untitled: *include_untitled,
+        },
+        WireAsk::SaveDocumentAs { uri: target } => Ask::SaveDocumentAs { uri: uri(target)? },
+        WireAsk::UpdateWorkspaceFolders {
+            start,
+            delete_count,
+            add,
+        } => Ask::UpdateWorkspaceFolders {
+            start: *start,
+            delete_count: *delete_count,
+            add: add
+                .iter()
+                .map(|folder| Ok((uri(&folder.uri)?, folder.name.clone())))
+                .collect::<Result<_, String>>()?,
+        },
+        WireAsk::SetLanguage {
+            uri: target,
+            language_id,
+        } => Ask::SetLanguage {
+            uri: uri(target)?,
+            language_id: language_id.clone(),
+        },
     })
 }
 
@@ -111,13 +173,32 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
                 .filter(|index| items.get(*index).is_some_and(|item| !item.separator))
                 .collect(),
         },
-        (Ask::OpenDialog { .. } | Ask::SaveDialog { .. }, Answer::Uris(uris)) => {
-            WireAnswer::Uris {
-                uris: uris.iter().map(Uri::to_string).collect(),
-            }
-        }
-        (Ask::ShowDocument { .. } | Ask::OpenExternal { .. }, Answer::Done(done)) => {
-            WireAnswer::Done { done: *done }
+        (Ask::Message { items, .. }, Answer::Choices(indices)) => WireAnswer::Choices {
+            // At most one item, and only one that was offered.
+            indices: indices
+                .iter()
+                .copied()
+                .filter(|index| *index < items.len())
+                .take(1)
+                .collect(),
+        },
+        (
+            Ask::OpenDialog { .. } | Ask::SaveDialog { .. } | Ask::SaveDocumentAs { .. },
+            Answer::Uris(uris),
+        ) => WireAnswer::Uris {
+            uris: uris.iter().map(Uri::to_string).collect(),
+        },
+        (
+            Ask::ShowDocument { .. }
+            | Ask::OpenExternal { .. }
+            | Ask::ClipboardWrite { .. }
+            | Ask::SaveDocuments { .. }
+            | Ask::UpdateWorkspaceFolders { .. }
+            | Ask::SetLanguage { .. },
+            Answer::Done(done),
+        ) => WireAnswer::Done { done: *done },
+        (Ask::InputBox { .. } | Ask::ClipboardRead, Answer::Text(text)) => {
+            WireAnswer::Text { text: text.clone() }
         }
         _ => wire_dismissed(question),
     }
@@ -130,6 +211,7 @@ fn wire_dismissed(question: &Ask) -> WireAnswer {
             uris: uris.iter().map(Uri::to_string).collect(),
         },
         Answer::Done(done) => WireAnswer::Done { done },
+        Answer::Text(text) => WireAnswer::Text { text },
     }
 }
 

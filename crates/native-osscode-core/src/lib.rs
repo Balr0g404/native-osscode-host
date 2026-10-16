@@ -222,6 +222,20 @@ impl Notification {
                 }));
             }
             Notification::Ask { ask_id, ask } => {
+                // An editor that has no buttons to offer still shows the
+                // message: it would be lost otherwise.
+                if let Ask::Message {
+                    severity, message, ..
+                } = ask
+                {
+                    if !editor.prompts().shows_messages() {
+                        editor.window().show_message(*severity, message);
+                        return Some(HostReply::Answer(AskReply {
+                            ask_id: *ask_id,
+                            answer: ask.dismissed(),
+                        }));
+                    }
+                }
                 return editor
                     .prompts()
                     .ask(*ask_id, ask)

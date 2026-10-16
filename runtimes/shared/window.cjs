@@ -102,6 +102,66 @@ class QuickPick {
   }
 }
 
+// An InputBox object (`createInputBox`): `show()` asks the editor once; the
+// answer is the value, then `onDidAccept` fires, and it hides. A handler that
+// sets `validationMessage` keeps it open: the question is asked again.
+class InputBox {
+  constructor(askInput) {
+    this._askInput = askInput;
+    this._events = {};
+    for (const name of ['DidChangeValue', 'DidAccept', 'DidHide', 'DidTriggerButton']) {
+      this._events[name] = new EventEmitter();
+      this['on' + name] = this._events[name].event;
+    }
+    Object.assign(this, {
+      title: undefined, step: undefined, totalSteps: undefined, value: '', placeholder: undefined, password: false,
+      buttons: [], prompt: undefined, validationMessage: undefined, enabled: true, busy: false, ignoreFocusOut: false,
+    });
+    this._shown = false;
+    this._session = 0;
+  }
+
+  show() {
+    if (this._shown) {
+      return;
+    }
+    this._shown = true;
+    const session = ++this._session;
+    (async () => {
+      for (let round = 0; round < 20 && this._shown && session === this._session; round++) {
+        const text = await this._askInput(this, this.validationMessage);
+        if (!this._shown || session !== this._session || text === undefined) {
+          break;
+        }
+        this.validationMessage = undefined;
+        if (text !== this.value) {
+          this.value = text;
+          this._events.DidChangeValue.fire(text);
+        }
+        this._events.DidAccept.fire(undefined);
+        if (!this.validationMessage) {
+          break;
+        }
+      }
+      this.hide();
+    })();
+  }
+
+  hide() {
+    if (this._shown) {
+      this._shown = false;
+      this._events.DidHide.fire(undefined);
+    }
+  }
+
+  dispose() {
+    this.hide();
+    for (const emitter of Object.values(this._events)) {
+      emitter.dispose();
+    }
+  }
+}
+
 const StatusBarAlignment = Object.freeze({ Left: 1, Right: 2 });
 // `vscode.ColorThemeKind`.
 const ColorThemeKind = Object.freeze({ Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 });
@@ -214,15 +274,80 @@ module.exports = function createWindowApi(send, workspace) {
     onDidChangeTabGroups: tabGroupsChanged.event,
   };
 
-  const message = (type) => (text) => {
-    send({ type, message: text });
-    return Promise.resolve(undefined);
+  // `show*Message(message, [options], ...items)`. Without items (and not
+  // modal) it is a notification and resolves at once; with items, the editor
+  // is asked and the chosen item comes back (the very object given).
+  const message = (type, severity) => (text, ...rest) => {
+    let options = {};
+    if (rest.length && rest[0] !== null && typeof rest[0] === 'object' && typeof rest[0].title !== 'string') {
+      options = rest.shift();
+    }
+    const items = rest.filter((item) => item !== undefined && item !== null);
+    if (items.length === 0 && !options.modal) {
+      send({ type, message: text });
+      return Promise.resolve(undefined);
+    }
+    return asker
+      .ask({
+        kind: 'message',
+        severity,
+        message: String(text),
+        detail: options.detail === undefined ? undefined : String(options.detail),
+        modal: !!options.modal,
+        items: items.map((item) => (typeof item === 'string' ? item : String(item.title))),
+      })
+      .then((answer) => {
+        const index = ((answer && answer.indices) || [])[0];
+        return index === undefined ? undefined : items[index];
+      });
   };
 
+  // One round of an input box: the typed text, or `undefined` when dismissed.
+  async function askInput(fields, validationMessage) {
+    const answer = await asker.ask({
+      kind: 'input_box',
+      title: fields.title,
+      prompt: fields.prompt,
+      value: fields.value,
+      placeholder: fields.placeHolder === undefined ? fields.placeholder : fields.placeHolder,
+      password: !!fields.password,
+      validation_message: validationMessage,
+    });
+    return answer && typeof answer.text === 'string' ? answer.text : undefined;
+  }
+
+  const MAX_INPUT_ROUNDS = 20;
+
   const window = {
-    showInformationMessage: message('show_information_message'),
-    showWarningMessage: message('show_warning_message'),
-    showErrorMessage: message('show_error_message'),
+    showInformationMessage: message('show_information_message', 'information'),
+    showWarningMessage: message('show_warning_message', 'warning'),
+    showErrorMessage: message('show_error_message', 'error'),
+
+    // `validateInput` runs on the answer; an error asks again with its
+    // message (the editor does not call it while typing).
+    async showInputBox(options = {}) {
+      let current = options;
+      let validation;
+      for (let round = 0; round < MAX_INPUT_ROUNDS; round++) {
+        const text = await askInput(current, validation);
+        if (text === undefined || !options.validateInput) {
+          return text;
+        }
+        const problem = await options.validateInput(text);
+        if (!problem) {
+          return text;
+        }
+        const severity = typeof problem === 'object' ? problem.severity : 3; // InputBoxValidationSeverity.Error
+        if (severity !== undefined && severity !== 3) {
+          return text;
+        }
+        validation = typeof problem === 'string' ? problem : problem.message;
+        current = { ...options, value: text };
+      }
+      return undefined;
+    },
+
+    createInputBox: () => new InputBox(askInput),
 
     // With `{ log: true }` it is a `LogOutputChannel`: leveled lines, each
     // written as `[level] message`.
