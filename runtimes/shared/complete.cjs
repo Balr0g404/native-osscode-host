@@ -77,7 +77,7 @@ function createTerminals(send) {
     function finish(code, reason) {
       if (done) return;
       done = true;
-      terminal.exitStatus = Object.freeze({ code, reason: reason === 'Extension' ? 4 : 1 });
+      terminal.exitStatus = Object.freeze({ code, reason: reason === 'Extension' ? 4 : 2 });
       const at = terminals.indexOf(terminal);
       if (at >= 0) terminals.splice(at, 1);
       closed.fire(terminal);

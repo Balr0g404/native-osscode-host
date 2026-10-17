@@ -1144,7 +1144,7 @@ impl Session {
                         .await
                     {
                         Ok(result) => return Ok(result.unwrap_or(Value::Null)),
-                        Err(HostError::Runtime(message)) if message.starts_with("unknown command") => {}
+                        Err(HostError::Runtime(message)) if message == format!("unknown command: {command}") => {}
                         Err(error) => return Err(internal(&error)),
                     }
                 }

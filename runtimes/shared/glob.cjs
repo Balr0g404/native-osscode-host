@@ -94,6 +94,10 @@ function pathSource(pattern) {
     }
   }
   segments.push(current);
+  // `**/**/` is `**/`: collapsing keeps the expression from backtracking exponentially.
+  for (let i = segments.length - 2; i >= 0; i--) {
+    if (segments[i] === '**' && segments[i + 1] === '**') segments.splice(i, 1);
+  }
   let out = '';
   segments.forEach((segment, index) => {
     const last = index === segments.length - 1;

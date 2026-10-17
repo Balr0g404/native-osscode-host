@@ -791,7 +791,9 @@ fn an_extension_that_waits_for_a_file_starts_when_the_workspace_has_it() {
         json!({ "command": "workspaceContains.alive" }),
     );
     assert!(
-        response.get("error").is_some(),
+        response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("no extension registered")),
         "never activated: {response}"
     );
     client.finish();

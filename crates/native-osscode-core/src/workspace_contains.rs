@@ -24,7 +24,12 @@ fn is_plain(pattern: &str) -> bool {
 pub(crate) fn folders_contain(folders: &[PathBuf], pattern: &str) -> bool {
     if is_plain(pattern) {
         let relative = pattern.trim_start_matches("./");
+        // Only a path inside the folder: not an absolute one, not one that climbs out.
+        let inside = std::path::Path::new(relative)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
         return !relative.is_empty()
+            && inside
             && folders
                 .iter()
                 .any(|folder| folder.join(relative).exists());
@@ -77,6 +82,16 @@ fn search(root: &Path, glob: &Glob, deadline: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_path_cannot_leave_the_folder() {
+        let folder = scratch("escape");
+        assert!(folders_contain(&[folder.clone()], "package.json"));
+        assert!(!folders_contain(&[folder.clone()], "/etc/passwd"));
+        assert!(!folders_contain(&[folder.clone()], "../Cargo.toml"));
+        assert!(!folders_contain(&[folder.clone()], "src/../../x"));
+        std::fs::remove_dir_all(folder).ok();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
