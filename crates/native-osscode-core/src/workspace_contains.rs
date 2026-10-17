@@ -11,7 +11,7 @@ use native_osscode_languages::glob::Glob;
 
 /// Entries looked at per folder, and the time spent on a pattern.
 const MAX_VISITED: usize = 50_000;
-const MAX_TIME: Duration = Duration::from_secs(2);
+pub(crate) const MAX_TIME: Duration = Duration::from_secs(2);
 
 /// Directories the search does not enter.
 const SKIPPED: &[&str] = &["node_modules", ".git"];
@@ -21,7 +21,18 @@ fn is_plain(pattern: &str) -> bool {
 }
 
 /// Whether one of `folders` contains a file matching `pattern`.
+#[cfg(test)]
 pub(crate) fn folders_contain(folders: &[PathBuf], pattern: &str) -> bool {
+    folders_contain_before(folders, pattern, Instant::now() + MAX_TIME)
+}
+
+/// The same, giving up (false) when `deadline` passes: a caller with several
+/// patterns to try shares one deadline among them.
+pub(crate) fn folders_contain_before(
+    folders: &[PathBuf],
+    pattern: &str,
+    deadline: Instant,
+) -> bool {
     if is_plain(pattern) {
         let relative = pattern.trim_start_matches("./");
         // Only a path inside the folder: not an absolute one, not one that climbs out.
@@ -37,7 +48,6 @@ pub(crate) fn folders_contain(folders: &[PathBuf], pattern: &str) -> bool {
     let Some(glob) = Glob::new(pattern.trim_start_matches("./")) else {
         return false;
     };
-    let deadline = Instant::now() + MAX_TIME;
     folders
         .iter()
         .any(|folder| search(folder, &glob, deadline))

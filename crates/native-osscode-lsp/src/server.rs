@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use futures::StreamExt as _;
@@ -443,6 +444,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
+                "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
                 "hoverProvider": true,
@@ -470,6 +472,56 @@ impl Session {
         })
     }
 
+    /// `workspace/didChangeWorkspaceFolders`: the extensions see the new
+    /// folders, and those that wait for a file in one of the added folders
+    /// start.
+    fn did_change_folders(&self, params: &Value) {
+        let listed = |key: &str| -> Vec<(Uri, String)> {
+            params["event"][key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|folder| {
+                    let uri = Uri::parse(folder.get("uri")?.as_str()?).ok()?;
+                    let name = folder.get("name").and_then(Value::as_str).unwrap_or("");
+                    Some((uri, name.to_string()))
+                })
+                .collect()
+        };
+        let (added, removed) = (listed("added"), listed("removed"));
+        let current: Vec<WorkspaceFolder> = {
+            let mut store = lock(&self.store);
+            let mut folders: Vec<(Uri, String)> = store
+                .folders()
+                .iter()
+                .filter(|folder| !removed.iter().any(|(uri, _)| *uri == folder.uri))
+                .map(|folder| (folder.uri.clone(), folder.name.clone()))
+                .collect();
+            for each in &added {
+                if !folders.iter().any(|(uri, _)| *uri == each.0) {
+                    folders.push(each.clone());
+                }
+            }
+            store.set_folders(folders);
+            store.folders().to_vec()
+        };
+        let new: Vec<PathBuf> = added
+            .iter()
+            .filter(|(uri, _)| uri.scheme() == "file")
+            .map(|(uri, _)| PathBuf::from(uri.fs_path(cfg!(windows))))
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        for hosted in &self.hub.hosts() {
+            hosted.host.set_workspace_folders(&current).ok();
+            if !new.is_empty() {
+                block_on(async {
+                    let _one_at_a_time = hosted.activation.lock().await;
+                    hosted.host.activate_for_workspace_before(&new, deadline).await.ok();
+                });
+            }
+        }
+    }
+
     fn handle_notification(self: &Arc<Self>, method: &str, params: &Value) {
         match method {
             // Synchronous: what the extensions register at startup must be
@@ -481,6 +533,10 @@ impl Session {
                     .filter(|folder| folder.uri.scheme() == "file")
                     .map(|folder| PathBuf::from(folder.uri.fs_path(cfg!(windows))))
                     .collect();
+                // One time limit for every search of the tree, whatever the
+                // number of extensions and patterns: this handler holds up
+                // the first document.
+                let deadline = Instant::now() + Duration::from_secs(3);
                 for hosted in &self.hub.hosts() {
                     for event in [ActivationEvent::Startup, ActivationEvent::OnStartupFinished] {
                         block_on(async {
@@ -491,7 +547,7 @@ impl Session {
                     // `workspaceContains:` — the folders the client opened.
                     block_on(async {
                         let _one_at_a_time = hosted.activation.lock().await;
-                        hosted.host.activate_for_workspace(&folders).await.ok();
+                        hosted.host.activate_for_workspace_before(&folders, deadline).await.ok();
                     });
                 }
                 // What the extensions reported before this client came.
@@ -510,6 +566,7 @@ impl Session {
                     self.close(&uri);
                 }
             }
+            "workspace/didChangeWorkspaceFolders" => self.did_change_folders(params),
             "workspace/didChangeConfiguration" => {
                 if let Some(settings) = params.get("settings") {
                     for hosted in &self.hub.hosts() {

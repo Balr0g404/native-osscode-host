@@ -15,6 +15,7 @@
     "onCommand:apiSurface.watch",
     "onCommand:apiSurface.open",
     "onCommand:apiSurface.task",
+    "onCommand:apiSurface.group",
     "onCommand:apiSurface.terminal",
     "onCommand:apiSurface.accepted",
     "onCommand:apiSurface.classes",

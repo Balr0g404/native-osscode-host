@@ -1,5 +1,7 @@
 'use strict';
 
+const { killGroup, trackGroup } = require('./process-groups.cjs');
+
 // `vscode.tasks`: task providers, `fetchTasks`, and `executeTask` for real.
 // A shell or process execution is run as a child process of the runtime (an
 // extension could spawn one itself), its output goes to an output channel
@@ -60,7 +62,7 @@ module.exports = function createTasks({ send, workspace }) {
 
   function spawnFor(task, execution) {
     const options = execution.options || {};
-    const spawnOptions = { cwd: cwdOf(task, options), env: { ...process.env, ...(options.env || {}) }, stdio: ['ignore', 'pipe', 'pipe'] };
+    const spawnOptions = { cwd: cwdOf(task, options), env: { ...process.env, ...(options.env || {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' };
     if (execution instanceof ProcessExecution) {
       return childProcess.spawn(execution.process, (execution.args || []).map(String), spawnOptions);
     }
@@ -88,6 +90,7 @@ module.exports = function createTasks({ send, workspace }) {
       let child;
       try {
         child = spawnFor(task, body);
+      trackGroup(child);
       } catch (error) {
         write(`${error.message}\n`);
         running.set(execution, { kill() {} });
@@ -97,8 +100,8 @@ module.exports = function createTasks({ send, workspace }) {
       let killTimer;
       running.set(execution, {
         kill() {
-          child.kill('SIGTERM');
-          killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_AFTER_MS);
+          killGroup(child, 'SIGTERM');
+          killTimer = setTimeout(() => killGroup(child, 'SIGKILL'), KILL_AFTER_MS);
           killTimer.unref();
         },
       });

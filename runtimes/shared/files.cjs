@@ -101,11 +101,18 @@ module.exports = function addFiles(api, internals) {
   // no one cares about are not watched), added as directories appear. Lazy:
   // nothing is watched until someone listens.
   const watchedDirectories = new Map(); // directory -> { fsWatcher, listeners:Set }
+  let warnedAboutLimit = false;
 
   function watchDirectory(directory, listener) {
     let watched = watchedDirectories.get(directory);
     if (!watched) {
-      if (watchedDirectories.size >= MAX_WATCHED_DIRECTORIES) return null;
+      if (watchedDirectories.size >= MAX_WATCHED_DIRECTORIES) {
+        if (!warnedAboutLimit) {
+          warnedAboutLimit = true;
+          process.stderr.write(`file watchers: more than ${MAX_WATCHED_DIRECTORIES} directories; the rest are not watched\n`);
+        }
+        return null;
+      }
       let fsWatcher;
       try {
         fsWatcher = nodeFs.watch(directory, { persistent: false }, (event, name) => {
@@ -140,6 +147,9 @@ module.exports = function addFiles(api, internals) {
     let started = false;
     let disposed = false;
     const known = new Set(); // files seen, to tell created from changed
+    // A watcher that names a skipped directory (`**/node_modules/**`) wants it.
+    const patternText = typeof globPattern === 'string' ? globPattern : String(globPattern.pattern || '');
+    const skipped = (name) => WATCHER_SKIPS.has(name) && !patternText.includes(name);
 
     const base = globPattern instanceof RelativePattern ? [globPattern.baseUri.fsPath] : roots();
     const reallyIgnore = {
@@ -163,7 +173,7 @@ module.exports = function addFiles(api, internals) {
         for (const entry of entries) {
           const path = nodePath.join(current, entry.name);
           if (entry.isDirectory()) {
-            if (!WATCHER_SKIPS.has(entry.name)) pending.push(path);
+            if (!skipped(entry.name)) pending.push(path);
           } else if (matches(globPattern, path, root)) {
             known.add(path);
           }
@@ -180,7 +190,7 @@ module.exports = function addFiles(api, internals) {
         // gone
       }
       if (stats && stats.isDirectory()) {
-        if (event === 'rename' && !WATCHER_SKIPS.has(nodePath.basename(path))) addTree(root, path);
+        if (event === 'rename' && !skipped(nodePath.basename(path))) addTree(root, path);
         return;
       }
       if (!matches(globPattern, path, root)) return;

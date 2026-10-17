@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a request may wait for its response before it is cancelled
 /// (see [`ExtensionHost::set_request_timeout`]).
@@ -798,9 +798,21 @@ impl ExtensionHost {
 
     /// Activates the extension if it declared a `workspaceContains:` event
     /// that one of `folders` satisfies. Returns whether this call activated
-    /// it. The editor calls it when the workspace folders are known (and
-    /// again when they change).
+    /// it. The editor calls it when the workspace folders are known, and with
+    /// the added ones when folders are added. Searching a folder for a glob
+    /// is bounded: all the patterns together get a couple of seconds.
     pub async fn activate_for_workspace(&self, folders: &[PathBuf]) -> Result<bool, HostError> {
+        self.activate_for_workspace_before(folders, Instant::now() + workspace_contains::MAX_TIME)
+            .await
+    }
+
+    /// [`activate_for_workspace`](Self::activate_for_workspace) with the time
+    /// limit given by the caller, who may share it among several extensions.
+    pub async fn activate_for_workspace_before(
+        &self,
+        folders: &[PathBuf],
+        deadline: Instant,
+    ) -> Result<bool, HostError> {
         let patterns: Vec<String> = self
             .activation_events
             .lock()
@@ -812,7 +824,7 @@ impl ExtensionHost {
             })
             .collect();
         for pattern in patterns {
-            if workspace_contains::folders_contain(folders, &pattern) {
+            if workspace_contains::folders_contain_before(folders, &pattern, deadline) {
                 return self
                     .activate_on(&ActivationEvent::WorkspaceContains(pattern))
                     .await;

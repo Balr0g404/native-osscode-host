@@ -5,10 +5,12 @@ const path = require('path');
 
 const { commands } = vscode;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Waits for the condition; a timeout is an error, not a quiet false.
 const until = async (condition, ms = 5000) => {
   const deadline = Date.now() + ms;
   while (!condition() && Date.now() < deadline) await sleep(20);
-  return condition();
+  if (!condition()) throw new Error(`timed out waiting for: ${condition}`);
+  return true;
 };
 const scratch = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `api-surface-${name}-`));
 
@@ -97,8 +99,9 @@ function activate(context) {
       fs.writeFileSync(path.join(root, 'ignored.log'), 'x');
       await until(() => events.some((e) => e[0] === 'create' && e[1] === 'one.txt'));
       await sleep(100);
+      const beforeSecondWrite = events.length;
       fs.writeFileSync(path.join(root, 'one.txt'), '2');
-      await until(() => events.some((e) => e[0] === 'change'));
+      await until(() => events.slice(beforeSecondWrite).some((e) => e[0] === 'change' && e[1] === 'one.txt'));
       fs.writeFileSync(path.join(root, 'sub', 'two.txt'), '3');
       await until(() => events.some((e) => e[1] === path.join('sub', 'two.txt')));
       fs.rmSync(path.join(root, 'one.txt'));
@@ -107,7 +110,7 @@ function activate(context) {
       fs.rmSync(root, { recursive: true, force: true });
       return {
         created: events.filter((e) => e[0] === 'create').map((e) => e[1]).sort(),
-        changed: events.some((e) => e[0] === 'change' && e[1] === 'one.txt'),
+        changed: events.slice(beforeSecondWrite).some((e) => e[0] === 'change' && e[1] === 'one.txt'),
         deleted: events.filter((e) => e[0] === 'delete').map((e) => e[1]),
         ignoredLog: events.some((e) => e[1].endsWith('.log')),
       };
@@ -166,6 +169,20 @@ function activate(context) {
       const none = (await vscode.tasks.fetchTasks({ type: 'other' })).length;
       registered.dispose();
       return { log, fetched, none, running: vscode.tasks.taskExecutions.length };
+    }),
+
+    // Ending a task ends what it started.
+    commands.registerCommand('apiSurface.group', async () => {
+      const marker = path.join(scratch('group'), 'pid');
+      const task = new vscode.Task({ type: 'fixture' }, vscode.TaskScope.Workspace, 'group', 'fixture',
+        new vscode.ShellExecution(`sleep 300 & echo $! > '${marker}'; wait`));
+      const execution = await vscode.tasks.executeTask(task);
+      await until(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() !== '');
+      const pid = Number(fs.readFileSync(marker, 'utf8').trim());
+      const aliveBefore = (() => { try { process.kill(pid, 0); return true; } catch { return false; } })();
+      execution.terminate();
+      await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+      return { aliveBefore, goneAfter: true };
     }),
 
     commands.registerCommand('apiSurface.terminal', async () => {
@@ -309,6 +326,12 @@ function activate(context) {
       console.log('noise on console.log');
       console.info('noise on console.info');
       process.stdout.write('noise on stdout\n');
+      // Children that share the extension's stdout.
+      const childProcess = require('child_process');
+      childProcess.spawnSync('sh', ['-c', 'echo noise from a child'], { stdio: 'inherit' });
+      childProcess.spawnSync('sh', ['-c', 'echo noise from a child with fd 1'], { stdio: ['ignore', 1, 'inherit'] });
+      childProcess.execSync('echo noise from execSync', { stdio: 'inherit' });
+      childProcess.execFileSync('sh', ['-c', 'echo noise from execFileSync'], { stdio: 'inherit' });
       return 'fine';
     }),
 

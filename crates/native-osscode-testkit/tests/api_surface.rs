@@ -141,6 +141,13 @@ fn open(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn ending_a_task_ends_what_it_started(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.group");
+    assert_eq!(result["aliveBefore"], true, "{result}");
+    assert_eq!(result["goneAfter"], true, "{result}");
+}
+
 fn tasks(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let result = run(&mut host, "apiSurface.task");
@@ -388,6 +395,7 @@ both_runtimes!(
     watch,
     open,
     tasks,
+    ending_a_task_ends_what_it_started,
     terminals,
     accepted,
     classes,

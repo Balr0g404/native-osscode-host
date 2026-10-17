@@ -1,5 +1,7 @@
 'use strict';
 
+const { killGroup, trackGroup } = require('./process-groups.cjs');
+
 // The rest of the `vscode` API surface (PLAN.md): what `workspace.cjs`,
 // `languages.cjs`, `window.cjs` and `environment.cjs` leave out. Installed
 // by both mini-hosts after the main shim, before the generated data classes.
@@ -68,7 +70,7 @@ function createTerminals(send) {
       show() {},
       hide() {},
       dispose() {
-        if (child) child.kill('SIGTERM');
+        if (child) killGroup(child, 'SIGTERM');
         if (pty && pty.close) pty.close();
         finish(undefined, 'Extension');
       },
@@ -93,7 +95,9 @@ function createTerminals(send) {
         cwd: options.cwd && (typeof options.cwd === 'string' ? options.cwd : options.cwd.fsPath),
         env: { ...process.env, ...(options.env || {}) },
         stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32', // its own process group, so that what it started goes with it
       });
+      trackGroup(child);
       terminal.processId = new Promise((resolve) => {
         child.on('spawn', () => resolve(child.pid));
         child.on('error', () => resolve(undefined));

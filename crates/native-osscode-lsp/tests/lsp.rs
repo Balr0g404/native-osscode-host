@@ -762,6 +762,31 @@ fn a_client_that_refuses_the_edit_makes_it_fail_for_the_extension() {
 }
 
 #[test]
+fn an_added_folder_can_start_an_extension_that_waits_for_a_file() {
+    let with = std::env::temp_dir().join(format!("lsp-added-with-{}", std::process::id()));
+    let without = std::env::temp_dir().join(format!("lsp-added-without-{}", std::process::id()));
+    for directory in [&with, &without] {
+        std::fs::remove_dir_all(directory).ok();
+        std::fs::create_dir_all(directory.join("deep")).unwrap();
+    }
+    std::fs::write(with.join("deep/here.marker"), "").unwrap();
+    let uri = |path: &std::path::Path| format!("file://{}", path.display());
+    let mut client = Client::start_in("added", "workspace-contains", &uri(&without), json!({}));
+    let asked = || json!({ "command": "workspaceContains.alive" });
+    let response = client.request("workspace/executeCommand", asked());
+    assert!(response.get("error").is_some(), "not started yet: {response}");
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [{ "uri": uri(&with), "name": "more" }], "removed": [] } }),
+    );
+    let response = client.request("workspace/executeCommand", asked());
+    assert_eq!(response["result"], "alive", "{response}");
+    client.finish();
+    std::fs::remove_dir_all(with).ok();
+    std::fs::remove_dir_all(without).ok();
+}
+
+#[test]
 fn an_extension_that_waits_for_a_file_starts_when_the_workspace_has_it() {
     let with = std::env::temp_dir().join(format!("lsp-contains-with-{}", std::process::id()));
     let without = std::env::temp_dir().join(format!("lsp-contains-without-{}", std::process::id()));
