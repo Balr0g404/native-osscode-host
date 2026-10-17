@@ -18,7 +18,8 @@ use native_osscode_api::workspace::{
     DocumentEvent, DocumentStore, TextDocument, Uri, WorkspaceEdit,
 };
 use native_osscode_api::{
-    CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, WindowHost, WorkspaceHost,
+    Answer, Ask, CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, PromptHost,
+    WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
@@ -60,6 +61,36 @@ pub struct ServerConfig {
 struct HubEditor {
     extension: String,
     hub: Arc<Hub>,
+    /// Where a question's answer goes, once the person gave it.
+    host: std::sync::Weak<ExtensionHost>,
+}
+
+impl PromptHost for HubEditor {
+    /// The person is asked through the client (`osscode/ask`), on a thread of
+    /// its own: the extension goes on running while they decide, and the
+    /// answer is handed over when it comes.
+    fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer> {
+        if !self.hub.can_ask() {
+            return Some(ask.dismissed());
+        }
+        let (hub, extension, host, ask) = (
+            self.hub.clone(),
+            self.extension.clone(),
+            self.host.clone(),
+            ask.clone(),
+        );
+        std::thread::spawn(move || {
+            let answer = hub.ask(&extension, &ask);
+            if let Some(host) = host.upgrade() {
+                host.answer(ask_id, answer);
+            }
+        });
+        None
+    }
+
+    fn shows_messages(&self) -> bool {
+        self.hub.can_ask()
+    }
 }
 
 impl CommandHost for HubEditor {
@@ -119,6 +150,9 @@ impl EditorHost for HubEditor {
     fn languages(&self) -> &dyn LanguageHost {
         self
     }
+    fn prompts(&self) -> &dyn PromptHost {
+        self
+    }
 }
 
 /// A server that runs the extensions itself, for one client at a time.
@@ -157,6 +191,7 @@ impl Server {
             let editor = HubEditor {
                 extension: manifest.id().to_string(),
                 hub: hub.clone(),
+                host: Arc::downgrade(&host),
             };
             let weak = Arc::downgrade(&host);
             std::thread::spawn(move || {
@@ -402,6 +437,10 @@ impl Session {
             params["capabilities"]["workspace"]["applyEdit"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.handle.can_ask.store(
+            params["capabilities"]["experimental"]["osscode"]["asks"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         let mut folders = Vec::new();
         let listed = params.get("workspaceFolders").and_then(Value::as_array);
         for (index, folder) in listed.into_iter().flatten().enumerate() {
@@ -444,6 +483,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
+                "experimental": { "osscode": { "version": 1, "asks": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },

@@ -12,6 +12,7 @@
     "onCommand:languageFeatures.lint",
     "onCommand:languageFeatures.answer",
     "onCommand:languageFeatures.nothing",
-    "onCommand:languageFeatures.insertHeader"
+    "onCommand:languageFeatures.insertHeader",
+    "onCommand:languageFeatures.ask"
   ]
 }

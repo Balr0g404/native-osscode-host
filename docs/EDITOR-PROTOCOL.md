@@ -1,0 +1,120 @@
+# Plugging an editor into the host
+
+An editor that speaks the Language Server Protocol gets the VS Code extensions
+installed on the machine with a language-client configuration and, to be
+complete, a small plugin that answers the questions extensions ask. There is no
+other API to learn: this page is all of it.
+
+```
+editor ──LSP over stdio──▶ native-osscode-lsp ──▶ Node/Deno runtime ──▶ extensions
+   ▲                                │
+   └──── osscode/ask (questions) ◀──┘
+```
+
+## 1. Start the server
+
+```
+native-osscode-lsp --runtime <host>/runtimes/node/host.js --extensions-dir <folder of extensions>
+```
+
+`--extension <folder>` adds one extension; `--extensions-dir` adds every
+sub-folder (Open VSX downloads unpacked, VS Code's `~/.vscode/extensions`...).
+It serves one client on stdin/stdout. A program that runs the extensions itself
+can offer a socket and let editors connect to it with
+`native-osscode-lsp --connect <socket>`: every connection shares the same
+running extensions.
+
+## 2. What plain LSP already gives
+
+Nothing to write in the editor: completion (with `completionItem/resolve`),
+hover, definition, formatting and range formatting, code actions, code lenses,
+inlay hints, diagnostics, `workspace/executeCommand` (the commands the
+extensions declare are advertised in `executeCommandProvider.commands`; the
+result of a command comes back as the response), and `workspace/applyEdit` from
+the server to the client when the client declares `workspace.applyEdit`.
+`window/showMessage` and `window/logMessage` carry the extensions' messages and
+output. `workspace/didChangeWorkspaceFolders` is honoured, and extensions that
+wait for a file in the workspace (`workspaceContains:`) start when it is there.
+
+A client must keep the server's copy of each open document right
+(`didOpen`, `didChange`, `didClose`), as any LSP server expects.
+
+## 3. What the editor adds: `osscode/ask`
+
+Extensions ask the person things: an input box, a list to pick from, a message
+with buttons, a file dialog, the clipboard. LSP has no request for most of
+them, so the server sends its own.
+
+**Opt in.** In `initialize`, the client sends
+`capabilities.experimental.osscode.asks = true`. The server's capabilities
+answer with `experimental.osscode = { "version": 1, "asks": true }`. A client
+that does not opt in is never asked: the questions are dismissed (and a message
+with buttons is shown as a plain `window/showMessage`).
+
+**The request.** Server to client, method `osscode/ask`. The params always
+carry:
+
+| field | |
+| --- | --- |
+| `kind` | which question (below) |
+| `extension` | id of the extension asking, `publisher.name`: show it, the person should know who is asking |
+| `answer` | the key the result uses: `choices`, `uris`, `done` or `text` |
+
+The **result** is an object with that key. Anything else, an error, `null`, or
+no answer within ten minutes, is a dismissal: the extension sees "nothing
+chosen", and carries on.
+
+| `answer` | result | dismissal |
+| --- | --- | --- |
+| `choices` | `{ "choices": [index, ...] }` into the question's `items`; one index unless `can_pick_many` | `{ "choices": [] }` |
+| `uris` | `{ "uris": ["file:///..."] }` | `{ "uris": [] }` |
+| `done` | `{ "done": true }` or `false` | `{ "done": false }` |
+| `text` | `{ "text": "..." }`, or `{ "text": null }` | `{ "text": null }` |
+
+**The questions** (fields other than the three above; `?` is optional):
+
+| `kind` | fields | `answer` | what the editor does |
+| --- | --- | --- | --- |
+| `input_box` | `title?` `prompt?` `value?` `placeholder?` `password` `validation_message?` | `text` | Asks for a line. `validation_message` says why the last answer was refused: ask again and show it |
+| `quick_pick` | `items[]` (`label` `description?` `detail?` `picked` `separator`), `can_pick_many`, `title?` `placeholder?` | `choices` | Filterable list. A `separator` item is a heading, not a choice |
+| `message` | `severity` (`information` `warning` `error`), `message`, `detail?`, `modal`, `items[]` (button labels) | `choices` | Shows the message with the buttons; the index of the one pressed |
+| `open_dialog` | `can_select_files` `can_select_folders` `can_select_many` `default_uri?` `title?` `open_label?` `filters[]` (`name`, `extensions`) | `uris` | File chooser |
+| `save_dialog` | `default_uri?` `title?` `save_label?` `filters[]` | `uris` | Where to save; one URI |
+| `show_document` | `uri`, `selection?` (an LSP range), `preserve_focus`, `preview` | `done` | Opens the file and selects the range |
+| `open_external` | `uri` | `done` | Opens a web or mail link in the desktop's handler. Refuse other schemes |
+| `clipboard_read` | | `text` | The clipboard's text |
+| `clipboard_write` | `text` | `done` | Puts it in the clipboard |
+| `save_documents` | `uri?`, `include_untitled` | `done` | Saves that document, or all of them |
+| `save_document_as` | `uri` | `uris` | Asks for a name, saves under it, answers the new URI (none if they gave up) |
+| `update_workspace_folders` | `start`, `delete_count?`, `add[]` (`uri`, `name?`) | `done` | As `workspace.updateWorkspaceFolders`; `false` when it cannot (a folder already open, not a local folder, nothing to do) |
+| `set_language` | `uri`, `language_id` | `done` | Gives the document that language (VS Code's id: `python`, `typescriptreact`...) |
+| `execute_command` | `command`, `arguments[]` | `text` | One of the editor's own commands (`workbench.action.files.save`): the JSON of what it returned in `text` (`"null"` for nothing), or `{ "text": null }` when the editor has no such command |
+
+An editor answers what it can and dismisses the rest. A plugin that implements
+only `input_box`, `quick_pick` and `message` already runs most extensions.
+
+Limits the server keeps: text fields are cut at 64 KB, a quick pick sends at
+most 5000 items, at most eight questions wait for the person at once (more are
+dismissed), and the client that connected last is the one asked.
+
+## 4. A plugin, step by step
+
+1. Start `native-osscode-lsp` as a language server for the languages you want
+   (an extension can serve any language, so register it for all of them or for
+   a list), with the opt-in capability above.
+2. Answer `osscode/ask` for the kinds your editor can show; return `{}` or an
+   error for the rest.
+3. Apply `workspace/applyEdit` (declare it) and `window/showMessage`.
+4. List the server's commands (`executeCommandProvider.commands`) in the
+   editor's command palette and call `workspace/executeCommand` for them.
+
+The tests in `crates/native-osscode-lsp/tests/lsp.rs` are a working client: a
+script that answers the questions an extension asks
+(`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
+Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
+
+## 5. What this does not give an editor
+
+Only what is language and command shaped crosses LSP. Webviews, tree views in a
+side bar, the debugger and notebooks are not reachable from here: they need a
+UI the extension draws, and the host has no way to hand one to an editor.

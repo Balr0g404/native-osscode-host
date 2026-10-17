@@ -41,6 +41,10 @@ struct Client {
     /// asked.
     apply_edits: bool,
     asked_to_apply: Vec<Value>,
+    /// What this client answers to `osscode/ask`, in order (`None`: it does
+    /// not answer questions), and what it was asked.
+    answers: Vec<Value>,
+    questions: Vec<Value>,
 }
 
 impl Client {
@@ -122,6 +126,8 @@ impl Client {
             directory,
             apply_edits: false,
             asked_to_apply: Vec::new(),
+            answers: Vec::new(),
+            questions: Vec::new(),
         }
     }
 
@@ -145,6 +151,16 @@ impl Client {
                 .expect("the server answers");
             if message.get("id") == Some(&json!(id)) && message.get("method").is_none() {
                 return message;
+            }
+            if message["method"] == "osscode/ask" && message.get("id").is_some() {
+                self.questions.push(message["params"].clone());
+                let result = if self.answers.is_empty() {
+                    json!(null)
+                } else {
+                    self.answers.remove(0)
+                };
+                self.send(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
+                continue;
             }
             if message["method"] == "workspace/applyEdit" && message.get("id").is_some() {
                 self.asked_to_apply.push(message["params"].clone());
@@ -758,6 +774,78 @@ fn a_client_that_refuses_the_edit_makes_it_fail_for_the_extension() {
         "{response}"
     );
     assert_eq!(client.asked_to_apply.len(), 1);
+    client.finish();
+}
+
+#[test]
+fn the_person_is_asked_through_the_client_and_the_extension_gets_the_answers() {
+    let mut client = Client::start_with_capabilities(
+        "asks",
+        "language-features",
+        json!({ "experimental": { "osscode": { "asks": true } } }),
+    );
+    client.answers = vec![
+        json!({ "text": "Ada" }),
+        json!({ "choices": [1] }),
+        json!({ "choices": [0] }),
+    ];
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.ask" }),
+    );
+    assert_eq!(
+        response["result"],
+        json!({ "name": "Ada", "pick": "beta", "button": "Yes" }),
+        "{response}"
+    );
+    let kinds: Vec<&str> = client
+        .questions
+        .iter()
+        .map(|question| question["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["input_box", "quick_pick", "message"]);
+    assert_eq!(client.questions[0]["prompt"], "Name?");
+    assert_eq!(client.questions[1]["items"][1]["label"], "beta");
+    assert_eq!(client.questions[2]["items"], json!(["Yes", "No"]));
+    assert_eq!(client.questions[2]["answer"], "choices");
+    client.finish();
+}
+
+#[test]
+fn a_client_that_does_not_say_it_answers_is_not_asked() {
+    let mut client = Client::start("no-asks");
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.ask" }),
+    );
+    // Dismissed: no name, no choice; the message falls back to a notification.
+    assert_eq!(
+        response["result"],
+        json!({ "name": null, "pick": null, "button": null }),
+        "{response}"
+    );
+    assert!(client.questions.is_empty());
+    client.finish();
+}
+
+#[test]
+fn a_client_that_gives_up_leaves_the_extension_with_a_dismissal() {
+    let mut client = Client::start_with_capabilities(
+        "asks-null",
+        "language-features",
+        json!({ "experimental": { "osscode": { "asks": true } } }),
+    );
+    // No scripted answers: the client answers null each time.
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.ask" }),
+    );
+    assert_eq!(
+        response["result"],
+        json!({ "name": null, "pick": null, "button": null }),
+        "{response}"
+    );
+    assert_eq!(client.questions.len(), 3);
     client.finish();
 }
 

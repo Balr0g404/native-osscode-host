@@ -4,17 +4,18 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Uri, WorkspaceEdit};
-use native_osscode_api::EditOutcome;
+use native_osscode_api::{Answer, Ask, EditOutcome};
 use native_osscode_core::ExtensionHost;
 use serde_json::{json, Value};
 
+use crate::asks;
 use crate::convert;
 use crate::framing::frame;
 use crate::server::Session;
@@ -121,6 +122,10 @@ impl ClientUris {
 
 /// How long an extension waits for the client to apply an edit.
 const APPLY_EDIT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a question waits for the person: they may have gone for coffee.
+const ASK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Questions waiting for a person at once; more are dismissed.
+const MAX_PENDING_ASKS: usize = 8;
 
 /// One connected client, as the hub tells it about diagnostics.
 pub(crate) struct SessionHandle {
@@ -129,6 +134,8 @@ pub(crate) struct SessionHandle {
     /// The client said it applies the edits a server sends it
     /// (`workspace.applyEdit` in its capabilities).
     pub(crate) can_apply_edit: AtomicBool,
+    /// The client said it answers `osscode/ask` (the person's questions).
+    pub(crate) can_ask: AtomicBool,
     next_request: AtomicU64,
     /// Requests this server sent and the client has not answered yet.
     waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -140,6 +147,7 @@ impl SessionHandle {
             output,
             client_uris: Arc::new(ClientUris::default()),
             can_apply_edit: AtomicBool::new(false),
+            can_ask: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             waiting: Mutex::new(HashMap::new()),
         }
@@ -204,6 +212,8 @@ pub struct Hub {
     /// closed when the last session closes it, and an extension that starts
     /// later is told about the open ones.
     open_documents: Mutex<HashMap<String, OpenDocument>>,
+    /// Questions a person has not answered yet.
+    pending_asks: AtomicUsize,
 }
 
 struct OpenDocument {
@@ -386,6 +396,42 @@ impl Hub {
             // The client reports the new text with didChange.
             events: Vec::new(),
         }
+    }
+
+    /// The client that answers the person's questions: the one that connected
+    /// last, which is the one in front of them.
+    fn asking_session(&self) -> Option<Arc<SessionHandle>> {
+        lock(&self.sessions)
+            .iter()
+            .rev()
+            .filter_map(Weak::upgrade)
+            .find(|session| session.can_ask.load(Ordering::SeqCst))
+    }
+
+    /// Whether some client answers questions (messages with buttons are
+    /// shown to it, not turned into plain notifications).
+    pub(crate) fn can_ask(&self) -> bool {
+        self.asking_session().is_some()
+    }
+
+    /// Asks the person, through a client, on behalf of `extension`: blocks
+    /// until they answer. Dismissed when no client asks, too many questions
+    /// are waiting, or the client does not answer.
+    pub(crate) fn ask(&self, extension: &str, ask: &Ask) -> Answer {
+        let Some(session) = self.asking_session() else {
+            return ask.dismissed();
+        };
+        if self.pending_asks.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING_ASKS {
+            self.pending_asks.fetch_sub(1, Ordering::SeqCst);
+            return ask.dismissed();
+        }
+        let result = session.request(
+            "osscode/ask",
+            asks::ask_params(extension, ask),
+            ASK_TIMEOUT,
+        );
+        self.pending_asks.fetch_sub(1, Ordering::SeqCst);
+        asks::answer_from(ask, result.as_ref())
     }
 
     /// Sends `method` to every connected client.

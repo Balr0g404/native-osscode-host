@@ -6,6 +6,7 @@
 //! without a binding of its own per feature or per extension: the extensions
 //! run in the host's runtime, the editor talks LSP to this server.
 
+mod asks;
 mod convert;
 mod framing;
 mod hub;

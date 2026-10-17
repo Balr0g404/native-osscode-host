@@ -114,6 +114,13 @@ function activate(context) {
       edit.insert(document.uri, new vscode.Position(0, 0), String(text));
       return { applied: await workspace.applyEdit(edit) };
     }),
+    // Asks the person three things, through the editor.
+    commands.registerCommand('languageFeatures.ask', async () => {
+      const name = await vscode.window.showInputBox({ prompt: 'Name?' });
+      const pick = await vscode.window.showQuickPick(['alpha', 'beta'], { placeHolder: 'one' });
+      const button = await vscode.window.showInformationMessage('Sure?', 'Yes', 'No');
+      return { name: name === undefined ? null : name, pick: pick === undefined ? null : pick, button: button === undefined ? null : button };
+    }),
     commands.registerCommand('languageFeatures.disposeHover', () => hover.dispose()),
   );
 }
