@@ -13,6 +13,8 @@
     "onCommand:languageFeatures.answer",
     "onCommand:languageFeatures.nothing",
     "onCommand:languageFeatures.insertHeader",
-    "onCommand:languageFeatures.ask"
+    "onCommand:languageFeatures.ask",
+    "onCommand:languageFeatures.notify",
+    "onCommand:languageFeatures.unknownCommand"
   ]
 }

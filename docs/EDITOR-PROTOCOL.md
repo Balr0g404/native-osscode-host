@@ -48,8 +48,9 @@ them, so the server sends its own.
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
 answer with `experimental.osscode = { "version": 1, "asks": true }`. A client
-that does not opt in is never asked: the questions are dismissed (and a message
-with buttons is shown as a plain `window/showMessage`).
+that does not opt in is never asked: the questions are dismissed, and every
+message is shown as a plain `window/showMessage`. A message without buttons is
+always a `window/showMessage`, for a client that opted in too: it asks nothing.
 
 **The request.** Server to client, method `osscode/ask`. The params always
 carry:
@@ -77,7 +78,7 @@ chosen", and carries on.
 | --- | --- | --- | --- |
 | `input_box` | `title?` `prompt?` `value?` `placeholder?` `password` `validation_message?` | `text` | Asks for a line. `validation_message` says why the last answer was refused: ask again and show it |
 | `quick_pick` | `items[]` (`label` `description?` `detail?` `picked` `separator`), `can_pick_many`, `title?` `placeholder?` | `choices` | Filterable list. A `separator` item is a heading, not a choice |
-| `message` | `severity` (`information` `warning` `error`), `message`, `detail?`, `modal`, `items[]` (button labels) | `choices` | Shows the message with the buttons; the index of the one pressed |
+| `message` | `severity` (`information` `warning` `error`), `message`, `detail?`, `modal`, `items[]` (button labels; never empty here) | `choices` | Shows the message with the buttons; the index of the one pressed |
 | `open_dialog` | `can_select_files` `can_select_folders` `can_select_many` `default_uri?` `title?` `open_label?` `filters[]` (`name`, `extensions`) | `uris` | File chooser |
 | `save_dialog` | `default_uri?` `title?` `save_label?` `filters[]` | `uris` | Where to save; one URI |
 | `show_document` | `uri`, `selection?` (an LSP range), `preserve_focus`, `preview` | `done` | Opens the file and selects the range |
@@ -86,16 +87,19 @@ chosen", and carries on.
 | `clipboard_write` | `text` | `done` | Puts it in the clipboard |
 | `save_documents` | `uri?`, `include_untitled` | `done` | Saves that document, or all of them |
 | `save_document_as` | `uri` | `uris` | Asks for a name, saves under it, answers the new URI (none if they gave up) |
-| `update_workspace_folders` | `start`, `delete_count?`, `add[]` (`uri`, `name?`) | `done` | As `workspace.updateWorkspaceFolders`; `false` when it cannot (a folder already open, not a local folder, nothing to do) |
+| `update_workspace_folders` | `start`, `delete_count?`, `add[]` (`uri`, `name`: may be null) | `done` | As `workspace.updateWorkspaceFolders`; `false` when it cannot (a folder already open, not a local folder, nothing to do) |
 | `set_language` | `uri`, `language_id` | `done` | Gives the document that language (VS Code's id: `python`, `typescriptreact`...) |
 | `execute_command` | `command`, `arguments[]` | `text` | One of the editor's own commands (`workbench.action.files.save`): the JSON of what it returned in `text` (`"null"` for nothing), or `{ "text": null }` when the editor has no such command |
 
 An editor answers what it can and dismisses the rest. A plugin that implements
 only `input_box`, `quick_pick` and `message` already runs most extensions.
 
-Limits the server keeps: text fields are cut at 64 KB, a quick pick sends at
-most 5000 items, at most eight questions wait for the person at once (more are
-dismissed), and the client that connected last is the one asked.
+Limits the server keeps: each text field is cut at 64 KB, a quick pick sends at
+most 5000 items and 1 MB of them in all, at most eight questions wait for the
+person at once (more are dismissed, a message among them is shown as a
+`window/showMessage`), and the client that opted in and connected last is the
+one asked. A client that disconnects with a question pending dismisses it at
+once. A choice that is a separator, or outside the list, is ignored.
 
 ## 4. A plugin, step by step
 

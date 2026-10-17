@@ -70,6 +70,19 @@ impl PromptHost for HubEditor {
     /// its own: the extension goes on running while they decide, and the
     /// answer is handed over when it comes.
     fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer> {
+        // A message without buttons is only a notification: it asks nothing.
+        if let Ask::Message {
+            severity,
+            message,
+            items,
+            ..
+        } = ask
+        {
+            if items.is_empty() {
+                self.show_message(*severity, message);
+                return Some(ask.dismissed());
+            }
+        }
         if !self.hub.can_ask() {
             return Some(ask.dismissed());
         }
@@ -80,7 +93,16 @@ impl PromptHost for HubEditor {
             ask.clone(),
         );
         std::thread::spawn(move || {
-            let answer = hub.ask(&extension, &ask);
+            let answer = hub.ask(&extension, &ask).unwrap_or_else(|| {
+                // Could not be put to the person: a message is still shown.
+                if let Ask::Message {
+                    severity, message, ..
+                } = &ask
+                {
+                    hub.broadcast("window/showMessage", &message_json(&extension, *severity, message));
+                }
+                ask.dismissed()
+            });
             if let Some(host) = host.upgrade() {
                 host.answer(ask_id, answer);
             }
@@ -99,16 +121,21 @@ impl CommandHost for HubEditor {
     }
 }
 
+/// `window/showMessage`'s params for a message of `extension`.
+fn message_json(extension: &str, severity: MessageSeverity, message: &str) -> Value {
+    let kind = match severity {
+        MessageSeverity::Error => 1,
+        MessageSeverity::Warning => 2,
+        MessageSeverity::Information => 3,
+    };
+    json!({ "type": kind, "message": format!("{extension}: {message}") })
+}
+
 impl WindowHost for HubEditor {
     fn show_message(&self, severity: MessageSeverity, message: &str) {
-        let kind = match severity {
-            MessageSeverity::Error => 1,
-            MessageSeverity::Warning => 2,
-            MessageSeverity::Information => 3,
-        };
         self.hub.broadcast(
             "window/showMessage",
-            &json!({ "type": kind, "message": format!("{}: {message}", self.extension) }),
+            &message_json(&self.extension, severity, message),
         );
     }
 
@@ -295,6 +322,9 @@ impl Session {
             std::thread::spawn(move || session.work(tasks))
         };
         let result = session.serve_messages(&mut reader);
+        // Whoever waits for this client's answer (a question to the person) is
+        // told there is none.
+        session.handle.close();
         // The worker finishes what it is doing and leaves the rest.
         session.stopping.store(true, Ordering::SeqCst);
         drop(lock(&session.queue).take());

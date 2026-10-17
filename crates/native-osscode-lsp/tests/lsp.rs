@@ -812,6 +812,27 @@ fn the_person_is_asked_through_the_client_and_the_extension_gets_the_answers() {
 }
 
 #[test]
+fn a_message_without_buttons_is_a_notification_even_for_a_client_that_answers() {
+    let mut client = Client::start_with_capabilities(
+        "notify",
+        "language-features",
+        json!({ "experimental": { "osscode": { "asks": true } } }),
+    );
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.notify" }),
+    );
+    assert_eq!(response["result"], "sent", "{response}");
+    let shown = client.notification("window/showMessage");
+    assert!(
+        shown["message"].as_str().unwrap().contains("just so you know"),
+        "{shown}"
+    );
+    assert!(client.questions.is_empty(), "{:?}", client.questions);
+    client.finish();
+}
+
+#[test]
 fn a_client_that_does_not_say_it_answers_is_not_asked() {
     let mut client = Client::start("no-asks");
     let response = client.request(

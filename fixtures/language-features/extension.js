@@ -121,6 +121,20 @@ function activate(context) {
       const button = await vscode.window.showInformationMessage('Sure?', 'Yes', 'No');
       return { name: name === undefined ? null : name, pick: pick === undefined ? null : pick, button: button === undefined ? null : button };
     }),
+    // A plain notification: asks nothing.
+    commands.registerCommand('languageFeatures.notify', () => {
+      vscode.window.showInformationMessage('just so you know');
+      return 'sent';
+    }),
+    // Runs a command nobody has: the editor says so.
+    commands.registerCommand('languageFeatures.unknownCommand', async () => {
+      try {
+        await vscode.commands.executeCommand('no.such.command');
+        return 'ran';
+      } catch (error) {
+        return error.message;
+      }
+    }),
     commands.registerCommand('languageFeatures.disposeHover', () => hover.dispose()),
   );
 }

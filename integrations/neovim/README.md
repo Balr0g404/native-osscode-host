@@ -1,0 +1,18 @@
+# Neovim
+
+```lua
+require('osscode').setup({
+  server = '/path/to/native-osscode-lsp',
+  runtime = '/path/to/native-osscode-host/runtimes/node/host.js',
+  extensions_dir = vim.fn.expand('~/.local/share/osscode/extensions'),
+  filetypes = { 'typescript', 'php', 'vue' }, -- default: every file
+})
+```
+
+Add this folder to `runtimepath`. Language features come through Neovim's LSP
+client. The plugin answers `osscode/ask` with `vim.ui.input`, `vim.ui.select`
+and the registers, so a picker plugin that replaces those is used too, and
+adds `:OsscodeCommands`, a picker over the extensions' commands.
+
+`./test.sh` starts Neovim headless against a real server and a fixture
+extension (needs Neovim 0.10 or later).

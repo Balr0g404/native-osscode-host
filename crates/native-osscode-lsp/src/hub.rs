@@ -136,6 +136,8 @@ pub(crate) struct SessionHandle {
     pub(crate) can_apply_edit: AtomicBool,
     /// The client said it answers `osscode/ask` (the person's questions).
     pub(crate) can_ask: AtomicBool,
+    /// The client is gone: nothing is sent to it, and nobody waits for it.
+    closed: AtomicBool,
     next_request: AtomicU64,
     /// Requests this server sent and the client has not answered yet.
     waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -148,6 +150,7 @@ impl SessionHandle {
             client_uris: Arc::new(ClientUris::default()),
             can_apply_edit: AtomicBool::new(false),
             can_ask: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             waiting: Mutex::new(HashMap::new()),
         }
@@ -156,9 +159,17 @@ impl SessionHandle {
     /// Asks the client something and waits for the answer's `result`; `None`
     /// when it fails, says no, or does not answer in time.
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Option<Value> {
+        if self.is_closed() {
+            return None;
+        }
         let number = self.next_request.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = mpsc::channel();
         lock(&self.waiting).insert(number, reply);
+        // Closed between the check and the insertion: nobody would drain it.
+        if self.is_closed() {
+            lock(&self.waiting).remove(&number);
+            return None;
+        }
         self.output.send(&json!({
             "jsonrpc": "2.0",
             "id": format!("{REQUEST_PREFIX}{number}"),
@@ -168,6 +179,19 @@ impl SessionHandle {
         let message = answer.recv_timeout(timeout).ok();
         lock(&self.waiting).remove(&number);
         message?.get("result").cloned()
+    }
+
+    /// The client left: whoever waits for one of its answers is told there is
+    /// none, at once, instead of at the end of their timeout.
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        for (_, waiting) in lock(&self.waiting).drain() {
+            waiting.send(Value::Null).ok();
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// A message with an `id` and no method: the client's answer to a request
@@ -180,6 +204,26 @@ impl SessionHandle {
         if let Some(reply) = number.and_then(|number| lock(&self.waiting).remove(&number)) {
             reply.send(message).ok();
         }
+    }
+}
+
+/// One of the questions waiting for a person; gives its place back however
+/// the wait ends.
+struct PendingAsk<'a>(&'a AtomicUsize);
+
+impl<'a> PendingAsk<'a> {
+    fn take(count: &'a AtomicUsize) -> Option<Self> {
+        if count.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING_ASKS {
+            count.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self(count))
+    }
+}
+
+impl Drop for PendingAsk<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -405,7 +449,7 @@ impl Hub {
             .iter()
             .rev()
             .filter_map(Weak::upgrade)
-            .find(|session| session.can_ask.load(Ordering::SeqCst))
+            .find(|session| !session.is_closed() && session.can_ask.load(Ordering::SeqCst))
     }
 
     /// Whether some client answers questions (messages with buttons are
@@ -415,23 +459,18 @@ impl Hub {
     }
 
     /// Asks the person, through a client, on behalf of `extension`: blocks
-    /// until they answer. Dismissed when no client asks, too many questions
-    /// are waiting, or the client does not answer.
-    pub(crate) fn ask(&self, extension: &str, ask: &Ask) -> Answer {
-        let Some(session) = self.asking_session() else {
-            return ask.dismissed();
-        };
-        if self.pending_asks.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING_ASKS {
-            self.pending_asks.fetch_sub(1, Ordering::SeqCst);
-            return ask.dismissed();
-        }
+    /// until they answer. `None` when the question could not be put (no client
+    /// answers questions, or too many wait already); a client that gives up,
+    /// leaves or does not answer in time gives a dismissal.
+    pub(crate) fn ask(&self, extension: &str, ask: &Ask) -> Option<Answer> {
+        let session = self.asking_session()?;
+        let _slot = PendingAsk::take(&self.pending_asks)?;
         let result = session.request(
             "osscode/ask",
             asks::ask_params(extension, ask),
             ASK_TIMEOUT,
         );
-        self.pending_asks.fetch_sub(1, Ordering::SeqCst);
-        asks::answer_from(ask, result.as_ref())
+        Some(asks::answer_from(ask, result.as_ref()))
     }
 
     /// Sends `method` to every connected client.
@@ -553,5 +592,92 @@ impl Hub {
         writer: Box<dyn Write + Send>,
     ) -> io::Result<()> {
         Session::run(self, reader, writer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Instant;
+
+    fn asking_session(hub: &Arc<Hub>) -> Arc<SessionHandle> {
+        let session = Arc::new(SessionHandle::new(Arc::new(Output::new(Box::new(
+            io::sink(),
+        )))));
+        session.can_ask.store(true, Ordering::SeqCst);
+        hub.attach(&session);
+        session
+    }
+
+    fn waiting(session: &SessionHandle) -> usize {
+        lock(&session.waiting).len()
+    }
+
+    fn wait_until(condition: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < end, "the condition never came true");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_client_that_leaves_with_a_question_pending_dismisses_it_at_once() {
+        let hub = Hub::new();
+        let session = asking_session(&hub);
+        let asking = {
+            let hub = hub.clone();
+            thread::spawn(move || {
+                let started = Instant::now();
+                (hub.ask("e", &Ask::ClipboardRead), started.elapsed())
+            })
+        };
+        wait_until(|| waiting(&session) == 1);
+        session.close();
+        let (answer, took) = asking.join().unwrap();
+        assert_eq!(answer, Some(Answer::Text(None)));
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        // The place it held is free, and the gone client is not asked again.
+        assert_eq!(hub.pending_asks.load(Ordering::SeqCst), 0);
+        assert_eq!(hub.ask("e", &Ask::ClipboardRead), None);
+        assert!(!hub.can_ask());
+    }
+
+    #[test]
+    fn at_most_eight_questions_wait_for_the_person_at_once() {
+        let hub = Hub::new();
+        let session = asking_session(&hub);
+        let askers: Vec<_> = (0..MAX_PENDING_ASKS)
+            .map(|_| {
+                let hub = hub.clone();
+                thread::spawn(move || hub.ask("e", &Ask::ClipboardRead))
+            })
+            .collect();
+        wait_until(|| waiting(&session) == MAX_PENDING_ASKS);
+        // One more is not put to the person.
+        assert_eq!(hub.ask("e", &Ask::ClipboardRead), None);
+        assert_eq!(hub.pending_asks.load(Ordering::SeqCst), MAX_PENDING_ASKS);
+        session.close();
+        for asker in askers {
+            assert_eq!(asker.join().unwrap(), Some(Answer::Text(None)));
+        }
+        assert_eq!(hub.pending_asks.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_newest_client_that_asks_is_the_one_asked() {
+        let hub = Hub::new();
+        let older = asking_session(&hub);
+        let newer = asking_session(&hub);
+        let not_asking = Arc::new(SessionHandle::new(Arc::new(Output::new(Box::new(
+            io::sink(),
+        )))));
+        hub.attach(&not_asking);
+        let chosen = hub.asking_session().unwrap();
+        assert!(Arc::ptr_eq(&chosen, &newer));
+        newer.close();
+        let chosen = hub.asking_session().unwrap();
+        assert!(Arc::ptr_eq(&chosen, &older));
     }
 }

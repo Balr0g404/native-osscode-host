@@ -11,6 +11,9 @@ use serde_json::{json, Map, Value};
 const MAX_TEXT: usize = 64 * 1024;
 /// Most items of a quick pick sent.
 const MAX_ITEMS: usize = 5000;
+/// Most text sent in all the items of one question: a long list of long labels
+/// is cut where the budget ends.
+const MAX_LIST_BYTES: usize = 1024 * 1024;
 
 fn clip(text: &str) -> &str {
     if text.len() <= MAX_TEXT {
@@ -79,10 +82,19 @@ pub(crate) fn ask_params(extension: &str, ask: &Ask) -> Value {
             title,
             placeholder,
         } => {
-            map.insert(
-                "items".into(),
-                Value::Array(items.iter().take(MAX_ITEMS).map(item).collect()),
-            );
+            let mut budget = MAX_LIST_BYTES;
+            let sent: Vec<Value> = items
+                .iter()
+                .take(MAX_ITEMS)
+                .map(item)
+                .take_while(|item| {
+                    let size = item.to_string().len();
+                    let fits = size <= budget;
+                    budget = budget.saturating_sub(size);
+                    fits
+                })
+                .collect();
+            map.insert("items".into(), Value::Array(sent));
             map.insert("can_pick_many".into(), json!(can_pick_many));
             optional(&mut map, "title", title);
             optional(&mut map, "placeholder", placeholder);
@@ -224,7 +236,7 @@ pub(crate) fn ask_params(extension: &str, ask: &Ask) -> Value {
                 "add".into(),
                 Value::Array(
                     add.iter()
-                        .map(|(uri, name)| json!({ "uri": uri_string(uri), "name": name }))
+                        .map(|(uri, name)| json!({ "uri": uri_string(uri), "name": name.as_deref().map(clip) }))
                         .collect(),
                 ),
             );
@@ -232,11 +244,11 @@ pub(crate) fn ask_params(extension: &str, ask: &Ask) -> Value {
         }
         Ask::SetLanguage { uri, language_id } => {
             map.insert("uri".into(), json!(uri_string(uri)));
-            map.insert("language_id".into(), json!(language_id));
+            map.insert("language_id".into(), json!(clip(language_id)));
             "set_language"
         }
         Ask::ExecuteCommand { command, arguments } => {
-            map.insert("command".into(), json!(command));
+            map.insert("command".into(), json!(clip(command)));
             map.insert("arguments".into(), json!(arguments));
             "execute_command"
         }
@@ -260,10 +272,13 @@ pub(crate) fn answer_from(ask: &Ask, result: Option<&Value>) -> Answer {
             let Some(list) = value.as_array() else {
                 return ask.dismissed();
             };
-            let limit = match ask {
-                Ask::QuickPick { items, .. } => items.len(),
-                Ask::Message { items, .. } => items.len(),
-                _ => 0,
+            // Only the items that were sent, and not the separators, can be chosen.
+            let chooseable = |index: usize| match ask {
+                Ask::QuickPick { items, .. } => {
+                    index < items.len().min(MAX_ITEMS) && !items[index].separator
+                }
+                Ask::Message { items, .. } => index < items.len(),
+                _ => false,
             };
             let many = matches!(
                 ask,
@@ -276,7 +291,7 @@ pub(crate) fn answer_from(ask: &Ask, result: Option<&Value>) -> Answer {
                 .iter()
                 .filter_map(Value::as_u64)
                 .map(|index| index as usize)
-                .filter(|index| *index < limit)
+                .filter(|index| chooseable(*index))
                 .collect();
             chosen.sort_unstable();
             chosen.dedup();
@@ -379,6 +394,34 @@ mod tests {
         };
         assert_eq!(answer_from(&done, Some(&json!({ "done": "yes" }))), Answer::Done(false));
         assert_eq!(answer_from(&done, Some(&json!({ "done": true }))), Answer::Done(true));
+    }
+
+    #[test]
+    fn a_separator_cannot_be_chosen_and_a_long_list_is_cut() {
+        let mut items = vec![QuickPickItem::default(); 3];
+        items[1].separator = true;
+        let ask = Ask::QuickPick {
+            items,
+            can_pick_many: true,
+            title: None,
+            placeholder: None,
+        };
+        assert_eq!(
+            answer_from(&ask, Some(&json!({ "choices": [0, 1, 2] }))),
+            Answer::Choices(vec![0, 2])
+        );
+        let long = QuickPickItem {
+            label: "x".repeat(MAX_TEXT),
+            ..QuickPickItem::default()
+        };
+        let ask = Ask::QuickPick {
+            items: vec![long; 100],
+            can_pick_many: false,
+            title: None,
+            placeholder: None,
+        };
+        let sent = ask_params("e", &ask)["items"].as_array().unwrap().len();
+        assert!(sent < 100 && sent >= 10, "{sent}");
     }
 
     #[test]

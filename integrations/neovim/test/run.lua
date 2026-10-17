@@ -1,0 +1,110 @@
+-- Headless check of the Neovim integration against a real native-osscode-lsp
+-- and a fixture extension: the features come through Neovim's LSP client, and
+-- the questions the extension asks are answered by the plugin.
+--
+--   OSSCODE_LSP=... OSSCODE_RUNTIME=... OSSCODE_FIXTURE=... nvim --headless -u NONE -l test/run.lua
+
+local here = debug.getinfo(1, 'S').source:sub(2):match('(.*)/test/run%.lua$') or '.'
+vim.opt.runtimepath:prepend(here)
+
+local failures = {}
+local function check(name, condition, detail)
+  if condition then
+    print('ok   ' .. name)
+  else
+    print('FAIL ' .. name .. (detail and (': ' .. vim.inspect(detail)) or ''))
+    table.insert(failures, name)
+  end
+end
+
+local function env(name)
+  local value = os.getenv(name)
+  assert(value and value ~= '', name .. ' is not set')
+  return value
+end
+
+-- A copy of the fixture as an installed extension; it starts with the editor.
+local root = vim.fn.tempname()
+local extension = root .. '/extensions/fixture.language-features'
+vim.fn.mkdir(extension, 'p')
+for _, name in ipairs({ 'extension.js', 'package.json' }) do
+  vim.uv.fs_copyfile(env('OSSCODE_FIXTURE') .. '/' .. name, extension .. '/' .. name)
+end
+local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
+manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
+vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
+
+local osscode = require('osscode')
+osscode.setup({
+  server = env('OSSCODE_LSP'),
+  runtime = env('OSSCODE_RUNTIME'),
+  extensions_dir = root .. '/extensions',
+  root_dir = root,
+})
+
+vim.cmd('edit ' .. root .. '/a.txt')
+vim.bo.filetype = 'plaintext'
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello' })
+local client_id = osscode.start(vim.api.nvim_get_current_buf())
+local client = vim.lsp.get_client_by_id(client_id)
+local ready = vim.wait(20000, function()
+  return client and client.initialized and client.server_capabilities ~= nil
+end, 50)
+check('the server starts and answers initialize', ready)
+if not ready then
+  vim.cmd('cquit 1')
+end
+check('it says it asks the person', vim.tbl_get(client.server_capabilities, 'experimental', 'osscode', 'asks') == true)
+check('commands can be executed', type(client.server_capabilities.executeCommandProvider) == 'table')
+
+-- A language feature, through Neovim's own client.
+vim.wait(2000)
+vim.lsp.buf.format({ async = false, timeout_ms = 15000 })
+local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+check('formatting by the extension changed the buffer', text:find('HELLO', 1, true) ~= nil, text)
+
+-- The questions: scripted answers in place of a person.
+local asked = {}
+vim.ui.input = function(opts, done)
+  table.insert(asked, 'input ' .. (opts.prompt or ''))
+  done('Ada')
+end
+vim.ui.select = function(items, opts, done)
+  local prompt = opts.prompt or ''
+  table.insert(asked, 'select ' .. prompt)
+  if prompt:find('Sure?', 1, true) then
+    done(items[1], 1) -- Yes
+  else
+    done(items[2], 2) -- beta
+  end
+end
+local response, err = client:request_sync('workspace/executeCommand', { command = 'languageFeatures.ask', arguments = {} }, 30000)
+check('the command ran', response and not response.err, { response, err })
+local result = response and response.result
+check('the extension got the typed text', result and result.name == 'Ada', result)
+check('the extension got the picked item', result and result.pick == 'beta', result)
+check('the extension got the pressed button', result and result.button == 'Yes', result)
+check('each question named the extension', #asked == 3 and asked[1]:find('language-features', 1, true) ~= nil, asked)
+
+-- A command the editor has not got: the extension is told so.
+local unknown = client:request_sync('workspace/executeCommand', { command = 'languageFeatures.unknownCommand', arguments = {} }, 30000)
+check('an unknown editor command reaches the extension as such', unknown and type(unknown.result) == 'string' and unknown.result:find('no.such.command', 1, true) ~= nil, unknown)
+
+-- Giving up is a dismissal, not a failure.
+vim.ui.input = function(_, done)
+  done(nil)
+end
+vim.ui.select = function(_, _, done)
+  done(nil)
+end
+response = client:request_sync('workspace/executeCommand', { command = 'languageFeatures.ask', arguments = {} }, 30000)
+result = response and response.result
+check('dismissed questions leave the extension with nothing', result and result.name == vim.NIL and result.pick == vim.NIL and result.button == vim.NIL, result)
+
+vim.fn.delete(root, 'rf')
+if #failures > 0 then
+  print(#failures .. ' failed')
+  vim.cmd('cquit 1')
+end
+print('all passed')
+vim.cmd('qa!')

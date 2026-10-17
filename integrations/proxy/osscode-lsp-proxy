@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Gives an editor that only speaks plain LSP the person's questions.
+
+    osscode-lsp-proxy [--dialogs zenity|script] -- native-osscode-lsp --runtime ... --extensions-dir ...
+
+The editor starts this program as its language server. It runs the real server
+after `--` and relays LSP both ways, with two changes:
+
+  * the editor's `initialize` gets the opt-in for `osscode/ask`, which an
+    editor without a plugin cannot send;
+  * the server's `osscode/ask` requests (docs/EDITOR-PROTOCOL.md) are answered
+    here, with desktop dialogs, and never reach the editor.
+
+So any editor with an LSP client (Kate, Helix, Sublime Text...) gets input
+boxes, lists and messages with buttons from the extensions. What needs the
+editor itself (saving under another name, folders, a document's language, the
+editor's own commands) is dismissed.
+
+Dialogs: `zenity` (default). `script` answers from the JSON list in
+$OSSCODE_PROXY_SCRIPT, one entry per question, and appends each question to
+$OSSCODE_PROXY_LOG: for tests. Standard library only.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.parse
+import urllib.request
+
+
+def read_message(stream):
+    length = None
+    while True:
+        line = stream.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            break
+        name, _, value = line.partition(b":")
+        if name.lower() == b"content-length":
+            length = int(value)
+    if length is None:
+        return None
+    body = stream.read(length)
+    return json.loads(body) if len(body) == length else None
+
+
+class Writer:
+    def __init__(self, stream):
+        self.stream = stream
+        self.lock = threading.Lock()
+
+    def send(self, message):
+        body = json.dumps(message, separators=(",", ":")).encode()
+        with self.lock:
+            self.stream.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            self.stream.flush()
+
+
+def file_path(uri):
+    return urllib.request.url2pathname(urllib.parse.urlparse(uri).path)
+
+
+def file_uri(path):
+    return "file://" + urllib.parse.quote(os.path.abspath(path))
+
+
+# --------------------------------------------------------------- dialogs
+
+
+def spawn(arguments):
+    """Starts a program and lets it go: it is reaped when it ends, and it
+    never reads the language server's pipe."""
+    child = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    threading.Thread(target=child.wait, daemon=True).start()
+
+
+def zenity(arguments):
+    """(ok, text) of one zenity dialog."""
+    # Plain text, not Pango markup: an extension's `&` or `<` must show as it is.
+    done = subprocess.run(["zenity", "--no-markup", *arguments], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return done.returncode == 0, done.stdout.rstrip("\n")
+
+
+def owner(params):
+    return f"[{params.get('extension', '?')}] "
+
+
+def pick_rows(items):
+    return [(index, item) for index, item in enumerate(items) if not item.get("separator")]
+
+
+class Zenity:
+    """The questions as desktop dialogs."""
+
+    def answer(self, params):
+        method = getattr(self, "ask_" + params["kind"], None)
+        return method(params) if method else None
+
+    def ask_input_box(self, p):
+        text = (p.get("validation_message") + "\n" if p.get("validation_message") else "") + owner(p) + (p.get("prompt") or "")
+        args = ["--entry", "--title=" + (p.get("title") or "Extension"), "--text=" + text, "--entry-text=" + (p.get("value") or "")]
+        if p.get("password"):
+            args.append("--hide-text")
+        ok, text = zenity(args)
+        return {"text": text if ok else None}
+
+    def ask_quick_pick(self, p):
+        rows = pick_rows(p["items"])
+        title = p.get("title") or "Extension"
+        text = owner(p) + (p.get("placeholder") or "")
+        if p.get("can_pick_many"):
+            args = ["--list", "--checklist", "--title=" + title, "--text=" + text, "--column=", "--column=#", "--column=Item",
+                    "--hide-column=2", "--print-column=2", "--separator=,", "--"]
+            for index, item in rows:
+                args += ["TRUE" if item.get("picked") else "FALSE", str(index), item["label"]]
+            ok, text = zenity(args)
+            return {"choices": [int(n) for n in text.split(",") if n.isdigit()] if ok else []}
+        args = ["--list", "--title=" + title, "--text=" + text, "--column=#", "--column=Item", "--hide-column=1", "--print-column=1", "--"]
+        for index, item in rows:
+            args += [str(index), item["label"] + ("  " + item["description"] if item.get("description") else "")]
+        ok, text = zenity(args)
+        return {"choices": [int(text)] if ok and text.isdigit() else []}
+
+    def ask_message(self, p):
+        text = owner(p) + p["message"] + ("\n" + p["detail"] if p.get("detail") else "")
+        buttons = p.get("items") or []
+        if not buttons:
+            # Only a notification: shown, not waited for.
+            kind = {"error": "--error", "warning": "--warning"}.get(p["severity"], "--info")
+            spawn(["zenity", "--no-markup", kind, "--text=" + text])
+            return {"choices": []}
+        args = ["--list", "--title=Extension", "--text=" + text, "--column=#", "--column=Choice", "--hide-column=1", "--print-column=1", "--"]
+        for index, label in enumerate(buttons):
+            args += [str(index), label]
+        ok, answer = zenity(args)
+        return {"choices": [int(answer)] if ok and answer.isdigit() else []}
+
+    def _files(self, p, extra):
+        args = ["--file-selection", "--title=" + (p.get("title") or "Extension"), *extra]
+        if p.get("default_uri") and urllib.parse.urlparse(p["default_uri"]).scheme == "file":
+            args.append("--filename=" + file_path(p["default_uri"]))
+        ok, text = zenity(args)
+        return [file_uri(path) for path in text.split("\n") if path] if ok else []
+
+    def ask_open_dialog(self, p):
+        extra = []
+        if p.get("can_select_folders") and not p.get("can_select_files"):
+            extra.append("--directory")
+        if p.get("can_select_many"):
+            extra += ["--multiple", "--separator=\n"]
+        return {"uris": self._files(p, extra)}
+
+    def ask_save_dialog(self, p):
+        return {"uris": self._files(p, ["--save", "--confirm-overwrite"])[:1]}
+
+    def ask_show_document(self, p):
+        # A local file only, and never read as an option.
+        if urllib.parse.urlparse(p["uri"]).scheme != "file":
+            return {"done": False}
+        path = file_path(p["uri"])
+        if not os.path.isabs(path):
+            return {"done": False}
+        command = shutil.which("kate")
+        if command and p.get("selection"):
+            start = p["selection"]["start"]
+            spawn([command, "--line", str(start["line"] + 1), "--column", str(start["character"] + 1), "--", path])
+        elif command:
+            spawn([command, "--", path])
+        else:
+            spawn(["xdg-open", path])
+        return {"done": True}
+
+    def ask_open_external(self, p):
+        if urllib.parse.urlparse(p["uri"]).scheme not in ("http", "https", "mailto"):
+            return {"done": False}
+        spawn(["xdg-open", p["uri"]])
+        return {"done": True}
+
+    def ask_clipboard_read(self, p):
+        for command in (["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]):
+            if shutil.which(command[0]):
+                done = subprocess.run(command, capture_output=True, text=True)
+                return {"text": done.stdout if done.returncode == 0 else None}
+        return {"text": None}
+
+    def ask_clipboard_write(self, p):
+        for command in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+            if shutil.which(command[0]):
+                done = subprocess.run(command, input=p["text"], text=True, capture_output=True)
+                return {"done": done.returncode == 0}
+        return {"done": False}
+
+
+class Script:
+    """Answers from a file, for tests; records what was asked."""
+
+    def __init__(self):
+        with open(os.environ["OSSCODE_PROXY_SCRIPT"]) as handle:
+            self.answers = json.load(handle)
+
+    def answer(self, params):
+        with open(os.environ["OSSCODE_PROXY_LOG"], "a") as log:
+            log.write(json.dumps(params) + "\n")
+        return self.answers.pop(0) if self.answers else None
+
+
+# ----------------------------------------------------------------- relay
+
+
+def main():
+    arguments = sys.argv[1:]
+    backend = "zenity"
+    while arguments and arguments[0] != "--":
+        if arguments[0] == "--dialogs" and len(arguments) > 1:
+            backend = arguments[1]
+            arguments = arguments[2:]
+        else:
+            sys.exit(__doc__)
+    if len(arguments) < 2:
+        sys.exit(__doc__)
+    dialogs = Script() if backend == "script" else Zenity()
+    server = subprocess.Popen(arguments[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    to_server = Writer(server.stdin)
+    to_client = Writer(sys.stdout.buffer)
+    one_dialog_at_a_time = threading.Lock()
+
+    def ask(message):
+        with one_dialog_at_a_time:
+            try:
+                result = dialogs.answer(message["params"])
+            except Exception as error:  # a broken dialog is a dismissal
+                print(f"osscode-lsp-proxy: {error}", file=sys.stderr)
+                result = None
+        to_server.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+    def from_server():
+        while True:
+            message = read_message(server.stdout)
+            if message is None:
+                break
+            if message.get("method") == "osscode/ask" and "id" in message:
+                threading.Thread(target=ask, args=(message,), daemon=True).start()
+            else:
+                try:
+                    to_client.send(message)
+                except (BrokenPipeError, ValueError):
+                    break
+        # The server is gone (it quit after `exit`, or it died): so are we, with
+        # its status, whatever the editor is still sending.
+        status = server.wait()
+        try:
+            sys.stdout.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+        os._exit(status)
+
+    threading.Thread(target=from_server, daemon=True).start()
+    stdin = sys.stdin.buffer
+    while True:
+        message = read_message(stdin)
+        if message is None:
+            break
+        if message.get("method") == "initialize":
+            params = message.setdefault("params", {})
+            capabilities = params.setdefault("capabilities", {})
+            capabilities.setdefault("experimental", {})["osscode"] = {"asks": True}
+        try:
+            to_server.send(message)
+        except (BrokenPipeError, ValueError):
+            break
+    # The editor closed the pipe: ask the server to stop and wait for it.
+    try:
+        server.stdin.close()
+    except OSError:
+        pass
+    try:
+        sys.exit(server.wait(timeout=10))
+    except subprocess.TimeoutExpired:
+        server.kill()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

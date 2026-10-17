@@ -1,0 +1,14 @@
+{
+    "servers": {
+        "typescript": {
+            "command": ["@PROXY@", "--", "@LSP@", "--runtime", "@RUNTIME@", "--extensions-dir", "@EXTENSIONS@"],
+            "highlightingModeRegex": "^(TypeScript|TypeScript/React|JavaScript|JavaScript/React)$",
+            "rootIndicationFileNames": ["package.json", "tsconfig.json"]
+        },
+        "php": {
+            "command": ["@PROXY@", "--", "@LSP@", "--runtime", "@RUNTIME@", "--extensions-dir", "@EXTENSIONS@"],
+            "highlightingModeRegex": "^PHP",
+            "rootIndicationFileNames": ["composer.json"]
+        }
+    }
+}
