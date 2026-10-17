@@ -141,6 +141,20 @@ fn open(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn provider_commands_ask_the_registered_providers(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let result = run(&mut host, "apiSurface.providers");
+    assert_eq!(result["hovers"], json!([["says hello"]]), "{result}");
+    assert_eq!(result["definitions"], json!([[0, 5]]), "{result}");
+    assert_eq!(result["completions"], json!(["alpha", "beta"]), "{result}");
+    assert_eq!(result["symbols"], json!(["world"]), "{result}");
+    assert_eq!(result["edits"], json!(["HELLO"]), "{result}");
+    assert_eq!(result["none"], json!([]), "{result}");
+    assert_eq!(result["references"], 2, "{result}");
+    assert_eq!(result["renamed"], 1, "{result}");
+    assert_eq!(result["actions"], json!(["fix it", "refactor it"]), "{result}");
+}
+
 fn ending_a_task_ends_what_it_started(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let result = run(&mut host, "apiSurface.group");
@@ -396,6 +410,7 @@ both_runtimes!(
     open,
     tasks,
     ending_a_task_ends_what_it_started,
+    provider_commands_ask_the_registered_providers,
     terminals,
     accepted,
     classes,

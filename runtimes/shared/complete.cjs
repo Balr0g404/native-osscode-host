@@ -297,10 +297,14 @@ module.exports.install = function install(api, internals) {
   // reads are the extension's own business), `vscode.open` shows a document,
   // the rest is the editor's to run, or to say it has not got.
   const contextKeys = new Map();
+  const providerCommands = require('./provider-commands.cjs')(api);
   const runOwn = api.commands.executeCommand.bind(api.commands);
   api.commands.executeCommand = async (command, ...args) => {
     if (commands.has(command)) {
       return runOwn(command, ...args);
+    }
+    if (Object.prototype.hasOwnProperty.call(providerCommands, command)) {
+      return providerCommands[command](...args);
     }
     switch (command) {
       case 'setContext':

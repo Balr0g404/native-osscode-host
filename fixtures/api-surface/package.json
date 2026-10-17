@@ -16,6 +16,7 @@
     "onCommand:apiSurface.open",
     "onCommand:apiSurface.task",
     "onCommand:apiSurface.group",
+    "onCommand:apiSurface.providers",
     "onCommand:apiSurface.terminal",
     "onCommand:apiSurface.accepted",
     "onCommand:apiSurface.classes",

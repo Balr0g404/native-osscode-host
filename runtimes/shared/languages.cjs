@@ -307,7 +307,7 @@ module.exports = function createLanguagesApi(send, workspace) {
 
   function register(kind, selector, provider, triggerCharacters = [], options = undefined) {
     const provider_id = nextProviderId++;
-    providers.set(provider_id, { kind, provider });
+    providers.set(provider_id, { kind, provider, selector: Array.isArray(selector) ? [...selector] : selector });
     const message = { type: 'register_provider', provider_id, kind, selector: selectorToWire(selector) };
     if (triggerCharacters.length) {
       message.trigger_characters = triggerCharacters;
@@ -402,6 +402,8 @@ module.exports = function createLanguagesApi(send, workspace) {
         return entries;
       });
     },
+    // The providers this extension registered for a document, by kind: what
+    // `vscode.execute*Provider` commands run. Not part of the public API.
     registerCompletionItemProvider: (selector, provider, ...triggerCharacters) => register('completion', selector, provider, triggerCharacters),
     registerHoverProvider: (selector, provider) => register('hover', selector, provider),
     registerDefinitionProvider: (selector, provider) => register('definition', selector, provider),
@@ -605,6 +607,21 @@ module.exports = function createLanguagesApi(send, workspace) {
     }
     return openTextDocument(target);
   };
+
+  Object.defineProperty(languages, '_providersFor', {
+    enumerable: false,
+    value(kinds, document) {
+      const found = [];
+      for (const entry of providers.values()) {
+        if (!kinds.includes(entry.kind)) continue;
+        const selector = entry.selector;
+        // A workspace symbol provider has no selector; for the others an empty one selects nothing.
+        const wide = entry.kind === 'workspace_symbol';
+        if (wide || !document || matchSelector(selector, document) > 0) found.push(entry.provider);
+      }
+      return found;
+    },
+  });
 
   return {
     handle,

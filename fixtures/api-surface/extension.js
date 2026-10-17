@@ -185,6 +185,55 @@ function activate(context) {
       return { aliveBefore, goneAfter: true };
     }),
 
+    // The language features, asked through vscode.execute*Provider.
+    commands.registerCommand('apiSurface.providers', async () => {
+      const document = await vscode.workspace.openTextDocument({ language: 'plaintext', content: 'hello world' });
+      const here = new vscode.Position(0, 1);
+      const selector = { language: 'plaintext' };
+      const subscriptions = [
+        vscode.languages.registerHoverProvider(selector, { provideHover: () => new vscode.Hover('says hello') }),
+        vscode.languages.registerDefinitionProvider(selector, { provideDefinition: (doc) => new vscode.Location(doc.uri, new vscode.Range(0, 0, 0, 5)) }),
+        vscode.languages.registerCompletionItemProvider(selector, { provideCompletionItems: () => [new vscode.CompletionItem('alpha'), new vscode.CompletionItem('beta')] }),
+        vscode.languages.registerDocumentSymbolProvider(selector, { provideDocumentSymbols: (doc) => [new vscode.DocumentSymbol('world', '', vscode.SymbolKind.Variable, new vscode.Range(0, 6, 0, 11), new vscode.Range(0, 6, 0, 11))] }),
+        vscode.languages.registerDocumentFormattingEditProvider(selector, { provideDocumentFormattingEdits: (doc) => [vscode.TextEdit.replace(new vscode.Range(0, 0, 0, 5), 'HELLO')] }),
+        // A provider for another language is not asked.
+        vscode.languages.registerHoverProvider({ language: 'json' }, { provideHover: () => new vscode.Hover('json only') }),
+        // One that throws does not hide the others.
+        vscode.languages.registerHoverProvider(selector, { provideHover: () => { throw new Error('broken'); } }),
+        // Nor does one that never answers: it is given up on.
+        vscode.languages.registerHoverProvider(selector, { provideHover: () => new Promise(() => {}) }),
+      ];
+      process.env.OSSCODE_PROVIDER_TIMEOUT_MS = '300';
+      const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', document.uri, here);
+      const definitions = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', document.uri, here);
+      const completions = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', document.uri, here);
+      const symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', document.uri);
+      const edits = await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider', document.uri, {});
+      const none = await vscode.commands.executeCommand('vscode.executeReferenceProvider', document.uri, here);
+      // Results the other handlers return.
+      const refs = vscode.languages.registerReferenceProvider(selector, { provideReferences: (doc, pos, context) => [new vscode.Location(doc.uri, new vscode.Range(0, 6, 0, 11))].concat(context.includeDeclaration ? [new vscode.Location(doc.uri, new vscode.Range(0, 0, 0, 5))] : []) });
+      const references = await vscode.commands.executeCommand('vscode.executeReferenceProvider', document.uri, here);
+      refs.dispose();
+      const rename = vscode.languages.registerRenameProvider(selector, { provideRenameEdits: (doc, pos, name) => { const edit = new vscode.WorkspaceEdit(); edit.replace(doc.uri, new vscode.Range(0, 0, 0, 5), name); return edit; } });
+      const renamed = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', document.uri, here, 'bonjour');
+      rename.dispose();
+      const actions = vscode.languages.registerCodeActionsProvider(selector, { provideCodeActions: (doc, range, context) => [new vscode.CodeAction('fix it', vscode.CodeActionKind.QuickFix), new vscode.CodeAction('refactor it', vscode.CodeActionKind.Refactor)] });
+      const quickFixes = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', document.uri, new vscode.Range(0, 0, 0, 5));
+      actions.dispose();
+      subscriptions.forEach((s) => s.dispose());
+      return {
+        hovers: hovers.map((h) => h.contents.map((c) => (typeof c === 'string' ? c : c.value))),
+        definitions: definitions.map((d) => [d.range.start.character, d.range.end.character]),
+        completions: completions.items.map((i) => i.label),
+        symbols: symbols.map((s) => s.name),
+        edits: edits.map((e) => e.newText),
+        none,
+        references: references.length,
+        renamed: renamed && renamed.size,
+        actions: quickFixes.map((a) => a.title),
+      };
+    }),
+
     commands.registerCommand('apiSurface.terminal', async () => {
       const events = [];
       vscode.window.onDidOpenTerminal((t) => events.push(`open ${t.name}`));
