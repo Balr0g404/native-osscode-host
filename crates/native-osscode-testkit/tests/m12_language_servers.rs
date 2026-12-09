@@ -121,7 +121,9 @@ fn yaml_language_server_reports_diagnostics_and_formats() {
     let diagnostics = host.editor().diagnostics();
     assert_eq!(diagnostics.len(), 1);
     let (_, reported_for, found) = &diagnostics[0];
-    assert_eq!(reported_for, &document);
+    // Compared as VS Code does, by `toString()`: the server may write the
+    // drive letter in lowercase.
+    assert_eq!(reported_for.to_string(), document.to_string());
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].message, "Map keys must be unique");
     assert_eq!(found[0].severity, DiagnosticSeverity::Error);
@@ -196,7 +198,10 @@ fn eslint_server_reports_diagnostics_and_quick_fixes() {
     );
     let diagnostics = host.editor().diagnostics();
     let (collection, reported_for, found) = &diagnostics[0];
-    assert_eq!((collection.as_str(), reported_for), ("eslint", &document));
+    assert_eq!(
+        (collection.as_str(), reported_for.to_string()),
+        ("eslint", document.to_string())
+    );
     let summary: Vec<_> = found
         .iter()
         .map(|d| (d.severity, d.message.as_str(), d.code.as_deref()))

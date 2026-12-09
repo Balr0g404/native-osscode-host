@@ -14,6 +14,9 @@ const until = async (condition, ms = 5000) => {
 };
 const scratch = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `api-surface-${name}-`));
 
+// A relative path with `/` on every OS, so the test expects one form.
+const slashed = (relative) => relative.split(path.sep).join('/');
+
 function activate(context) {
   let trustGrants = 0;
   context.subscriptions.push(
@@ -100,7 +103,7 @@ function activate(context) {
       ]) {
         fs.writeFileSync(path.join(root, file), file);
       }
-      const rel = (uris) => uris.map((u) => path.relative(root, u.fsPath)).sort();
+      const rel = (uris) => uris.map((u) => slashed(path.relative(root, u.fsPath))).sort();
       const base = vscode.Uri.file(root);
       const result = {};
       result.allTs = rel(
@@ -135,9 +138,9 @@ function activate(context) {
       const watcher = vscode.workspace.createFileSystemWatcher(
         new vscode.RelativePattern(vscode.Uri.file(root), '**/*.txt'),
       );
-      watcher.onDidCreate((u) => events.push(['create', path.relative(root, u.fsPath)]));
-      watcher.onDidChange((u) => events.push(['change', path.relative(root, u.fsPath)]));
-      watcher.onDidDelete((u) => events.push(['delete', path.relative(root, u.fsPath)]));
+      watcher.onDidCreate((u) => events.push(['create', slashed(path.relative(root, u.fsPath))]));
+      watcher.onDidChange((u) => events.push(['change', slashed(path.relative(root, u.fsPath))]));
+      watcher.onDidDelete((u) => events.push(['delete', slashed(path.relative(root, u.fsPath))]));
       await sleep(300);
       fs.writeFileSync(path.join(root, 'one.txt'), '1');
       fs.writeFileSync(path.join(root, 'ignored.log'), 'x');
@@ -149,7 +152,7 @@ function activate(context) {
         events.slice(beforeSecondWrite).some((e) => e[0] === 'change' && e[1] === 'one.txt'),
       );
       fs.writeFileSync(path.join(root, 'sub', 'two.txt'), '3');
-      await until(() => events.some((e) => e[1] === path.join('sub', 'two.txt')));
+      await until(() => events.some((e) => e[1] === 'sub/two.txt'));
       fs.rmSync(path.join(root, 'one.txt'));
       await until(() => events.some((e) => e[0] === 'delete'));
       watcher.dispose();
@@ -252,7 +255,15 @@ function activate(context) {
         vscode.TaskScope.Workspace,
         'group',
         'fixture',
-        new vscode.ShellExecution(`sleep 300 & echo $! > '${marker}'; wait`),
+        process.platform === 'win32'
+          ? // No sh: a Node process that starts another one and waits for it.
+            new vscode.ProcessExecution(process.execPath, [
+              '-e',
+              `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], { stdio: 'ignore' });
+               require('fs').writeFileSync(${JSON.stringify(marker)}, String(c.pid));
+               c.on('exit', () => process.exit());`,
+            ])
+          : new vscode.ShellExecution(`sleep 300 & echo $! > '${marker}'; wait`),
       );
       const execution = await vscode.tasks.executeTask(task);
       await until(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() !== '');

@@ -21,11 +21,25 @@ const NEVER = Object.freeze({
   onCancellationRequested: new EventEmitter().event,
 });
 
+// The shell a ShellExecution runs in when it names none: sh, or on Windows
+// the system's command interpreter (ComSpec, cmd.exe), as VS Code falls back
+// to.
+const WINDOWS = process.platform === 'win32';
+const DEFAULT_SHELL = WINDOWS ? process.env.ComSpec || 'cmd.exe' : '/bin/sh';
+const isCmd = (shell) => /(^|[\\/])cmd(\.exe)?$/i.test(shell);
+
 // Quotes one shell argument the way its `ShellQuoting` asks (strings are
 // quoted the "strong" way: nothing in them is interpreted).
-function quoteArgument(argument) {
+function quoteArgument(argument, cmd) {
   const value = typeof argument === 'string' ? argument : String(argument.value);
   const quoting = typeof argument === 'string' ? 2 : argument.quoting;
+  if (cmd) {
+    // cmd.exe: `^` escapes, double quotes are the only quotes it knows, and
+    // a quoted built-in (`"echo"`) is not found: quoted only when needed.
+    if (/^[A-Za-z0-9_\-.,:/\\@+=]+$/.test(value)) return value;
+    if (quoting === 1) return value.replace(/([&|<>^()%!"\s])/g, '^$1');
+    return `"${value.replace(/"/g, '""')}"`;
+  }
   if (quoting === 1) return value.replace(/([^A-Za-z0-9_\-.,:/@%+=])/g, '\\$1');
   if (quoting === 3) return `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -80,17 +94,22 @@ module.exports = function createTasks({ send, workspace }) {
         spawnOptions,
       );
     }
+    const shell = options.executable || DEFAULT_SHELL;
+    const cmd = isCmd(shell);
+    const quote = (argument) => quoteArgument(argument, cmd);
     const line =
       execution.commandLine !== undefined
         ? execution.commandLine
-        : [quoteArgument(execution.command), ...(execution.args || []).map(quoteArgument)].join(
-            ' ',
-          );
-    return childProcess.spawn(
-      options.executable || '/bin/sh',
-      [...(options.shellArgs || ['-c']), line],
-      spawnOptions,
-    );
+        : [quote(execution.command), ...(execution.args || []).map(quote)].join(' ');
+    if (cmd && !options.shellArgs) {
+      // As Node does for `shell: true`: cmd reads the line verbatim, its
+      // quotes included, so it is passed without Windows argument quoting.
+      return childProcess.spawn(shell, ['/d', '/s', '/c', `"${line}"`], {
+        ...spawnOptions,
+        windowsVerbatimArguments: true,
+      });
+    }
+    return childProcess.spawn(shell, [...(options.shellArgs || ['-c']), line], spawnOptions);
   }
 
   function executeTask(task) {

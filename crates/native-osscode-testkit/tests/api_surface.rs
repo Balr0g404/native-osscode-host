@@ -212,12 +212,14 @@ fn tasks(runtime: &dyn ExtensionRuntime) {
             .map(|(_, text)| text.as_str())
             .collect::<String>()
     };
-    assert_eq!(
-        text("Task - shell"),
-        "it works quote'd\n",
-        "arguments are quoted"
-    );
-    assert_eq!(text("Task - process"), "from node\n");
+    // cmd.exe's echo prints the quotes it was given.
+    let echoed = if cfg!(windows) {
+        "\"it works\" \"quote'd\"\r\n"
+    } else {
+        "it works quote'd\n"
+    };
+    assert_eq!(text("Task - shell"), echoed, "arguments are quoted");
+    assert_eq!(text("Task - process").trim_end(), "from node");
 }
 
 fn terminals(runtime: &dyn ExtensionRuntime) {
@@ -239,7 +241,7 @@ fn terminals(runtime: &dyn ExtensionRuntime) {
             .map(|(_, text)| text.as_str())
             .collect::<String>()
     };
-    assert_eq!(text("Terminal: fixture"), "from-terminal\n");
+    assert_eq!(text("Terminal: fixture").trim(), "from-terminal");
     assert_eq!(text("Terminal: pty"), "pty says hi\r\n");
 }
 
@@ -277,7 +279,9 @@ fn classes(runtime: &dyn ExtensionRuntime) {
         json!([true, "FileNotFound", "FileNotFound (FileSystemError)", "/x"])
     );
     assert_eq!(result["message"], json!(["e", "a"]));
-    assert_eq!(result["relative"], json!(["/base", "/base"]));
+    // `base` is the fsPath, written the OS's way, as in VS Code.
+    let base = if cfg!(windows) { "\\base" } else { "/base" };
+    assert_eq!(result["relative"], json!([base, "/base"]));
 }
 
 fn commands(runtime: &dyn ExtensionRuntime) {

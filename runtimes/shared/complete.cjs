@@ -96,8 +96,14 @@ function createTerminals(send) {
       if (pty.onDidClose) pty.onDidClose((code) => finish(code));
       Promise.resolve().then(() => pty.open(undefined));
     } else {
-      const executable = options.shellPath || process.env.SHELL || '/bin/sh';
-      child = childProcess.spawn(executable, options.shellArgs || [], {
+      // The person's shell; on Windows the system's command interpreter,
+      // quiet (/q: no prompt, no echo of the lines it is sent).
+      const windows = process.platform === 'win32';
+      const executable =
+        options.shellPath ||
+        (windows ? process.env.ComSpec || 'cmd.exe' : process.env.SHELL || '/bin/sh');
+      const shellArgs = options.shellArgs || (windows && !options.shellPath ? ['/d', '/q'] : []);
+      child = childProcess.spawn(executable, shellArgs, {
         cwd: options.cwd && (typeof options.cwd === 'string' ? options.cwd : options.cwd.fsPath),
         env: { ...process.env, ...(options.env || {}) },
         stdio: ['pipe', 'pipe', 'pipe'],
