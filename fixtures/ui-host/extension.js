@@ -8,6 +8,22 @@ function report(kind, data) {
   vscode.window.showInformationMessage(JSON.stringify({ kind, ...data }));
 }
 
+// Writes straight to file descriptor 1, the protocol channel, as a hostile
+// runtime would: `process.stdout.write` goes to stderr in the host. The pipe
+// may be non-blocking, so a full pipe (EAGAIN) is retried until the host has
+// read enough of it.
+function writeToProtocolChannel(text) {
+  const fs = require('fs');
+  let rest = Buffer.from(text);
+  while (rest.length > 0) {
+    try {
+      rest = rest.subarray(fs.writeSync(1, rest));
+    } catch (error) {
+      if (error.code !== 'EAGAIN') throw error;
+    }
+  }
+}
+
 const labelOf = (item) => (typeof item === 'string' ? item : item.label);
 
 function activate(context) {
@@ -46,24 +62,26 @@ function activate(context) {
     }),
     // A hostile runtime: raw `ask` lines, the same id over and over.
     commands.registerCommand('ui.floodAsks', () => {
+      const lines = [];
       for (let i = 0; i < 300; i++) {
-        process.stdout.write(
+        lines.push(
           JSON.stringify({
             type: 'ask',
             ask_id: 7,
             ask: { kind: 'open_external', uri: 'https://example.com/' + i },
-          }) + '\n',
+          }),
         );
       }
       for (let i = 0; i < 300; i++) {
-        process.stdout.write(
+        lines.push(
           JSON.stringify({
             type: 'ask',
             ask_id: 1000 + i,
             ask: { kind: 'open_external', uri: 'https://example.com/d' + i },
-          }) + '\n',
+          }),
         );
       }
+      writeToProtocolChannel(lines.join('\n') + '\n');
     }),
     // show(), hide(), show() again: the first answer must not leak into the second.
     commands.registerCommand('ui.staleQuickPick', () => {

@@ -489,7 +489,11 @@ fn ask_flood_is_bounded(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     host.editor().set_defer_asks(true);
     host.execute_command("ui.floodAsks").unwrap();
-    host.wait_until(Duration::from_secs(10), |e| e.deferred_asks().len() >= 60);
+    assert!(
+        host.wait_until(Duration::from_secs(10), |e| e.deferred_asks().len() >= 60),
+        "the flood never reached the editor: {} questions",
+        host.editor().deferred_asks().len()
+    );
     std::thread::sleep(Duration::from_millis(300));
     host.dispatch_ready();
     let ids: Vec<u64> = host
