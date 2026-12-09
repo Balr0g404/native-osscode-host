@@ -1,6 +1,7 @@
 //! The server end to end: the real binary, a real Node runtime, the host's
 //! `language-features` fixture, and a client that speaks LSP on pipes.
 
+use native_osscode_api::workspace::Uri;
 use native_osscode_lsp::{read_message, write_message};
 use serde_json::{json, Value};
 use std::io::BufReader;
@@ -882,7 +883,8 @@ fn an_added_folder_can_start_an_extension_that_waits_for_a_file() {
         std::fs::create_dir_all(directory.join("deep")).unwrap();
     }
     std::fs::write(with.join("deep/here.marker"), "").unwrap();
-    let uri = |path: &std::path::Path| format!("file://{}", path.display());
+    let uri =
+        |path: &std::path::Path| Uri::file(&path.display().to_string(), cfg!(windows)).to_string();
     let mut client = Client::start_in("added", "workspace-contains", &uri(&without), json!({}));
     let asked = || json!({ "command": "workspaceContains.alive" });
     let response = client.request("workspace/executeCommand", asked());
@@ -911,7 +913,8 @@ fn an_extension_that_waits_for_a_file_starts_when_the_workspace_has_it() {
     }
     std::fs::write(with.join("deep/here.marker"), "").unwrap();
 
-    let uri = |path: &std::path::Path| format!("file://{}", path.display());
+    let uri =
+        |path: &std::path::Path| Uri::file(&path.display().to_string(), cfg!(windows)).to_string();
     let mut client = Client::start_in("contains", "workspace-contains", &uri(&with), json!({}));
     let response = client.request(
         "workspace/executeCommand",
