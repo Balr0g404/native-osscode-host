@@ -678,7 +678,10 @@ mod tests {
 
     enum Entry<'a> {
         File(&'a str, &'a [u8]),
+        // Permission bits: only the Unix tests build these.
+        #[cfg_attr(not(unix), allow(dead_code))]
         Executable(&'a str, &'a [u8]),
+        #[cfg_attr(not(unix), allow(dead_code))]
         WithMode(&'a str, &'a [u8], u32),
         Deflated(&'a str, &'a [u8]),
         Symlink(&'a str, &'a str),

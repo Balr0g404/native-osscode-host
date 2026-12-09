@@ -3,12 +3,14 @@
 //! another program serves on a Unix socket — so the extensions run once, in
 //! that program, however many servers the editor starts.
 
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::Path;
 
 /// Copies stdin to the socket and the socket to stdout until either ends.
 #[cfg(unix)]
 pub fn relay_to_socket(socket: &Path) -> io::Result<()> {
+    use std::io::{Read, Write};
+
     let stream = std::os::unix::net::UnixStream::connect(socket)?;
     let mut upstream = stream.try_clone()?;
     let to_server = std::thread::spawn(move || {
