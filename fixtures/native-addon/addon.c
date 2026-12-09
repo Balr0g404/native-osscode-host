@@ -1,4 +1,4 @@
-// Minimal N-API addon for the M4 native-addon fixture (PLAN.md §29): a
+// Minimal N-API addon for the M4 native-addon fixture (docs/PLAN.md §29): a
 // single `greet()` function returning a fixed string, compiled with
 // node-gyp before the Rust tests run (see fixtures/native-addon's build
 // step in .github/workflows/ci.yml / README.md).

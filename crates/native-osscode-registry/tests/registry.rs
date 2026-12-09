@@ -1126,7 +1126,10 @@ fn only_addresses_on_the_registrys_own_host_are_its_own() {
     assert!(registry.is_own_url(&format!("{base}/files/icon.png")));
     assert!(registry.is_own_url(&format!("{base}/a?x=1#frag")));
     assert!(!registry.is_own_url("http://evil.test/icon.png"));
-    assert!(!registry.is_own_url(&format!("http://user@{}/icon.png", base.trim_start_matches("http://"))));
+    assert!(!registry.is_own_url(&format!(
+        "http://user@{}/icon.png",
+        base.trim_start_matches("http://")
+    )));
     assert!(!registry.is_own_url("not a url"));
     assert!(!registry.is_own_url(&format!("{base}.evil.test/icon.png")));
 }

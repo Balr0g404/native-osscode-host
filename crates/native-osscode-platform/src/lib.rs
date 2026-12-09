@@ -1,4 +1,4 @@
-//! Platform abstraction (PLAN.md §2, §19, §35): everything the rest of
+//! Platform abstraction (docs/PLAN.md §2, §19, §35): everything the rest of
 //! native-osscode-host needs from the operating system — executable
 //! discovery, process spawning and termination, and per-user directories —
 //! behind one [`Platform`] trait, so that no other crate has to assume Bash,
@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Operating system family. Only the three target platforms are modelled
-/// (PLAN.md §2); anything else Unix-like is treated as Linux.
+/// (docs/PLAN.md §2); anything else Unix-like is treated as Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Os {
     Linux,
@@ -55,7 +55,7 @@ impl StdioMode {
 }
 
 /// Description of a process to spawn. Arguments are passed as an argv
-/// vector, never through a shell, so no quoting rules apply (PLAN.md §35–36).
+/// vector, never through a shell, so no quoting rules apply (docs/PLAN.md §35–36).
 #[derive(Debug, Clone)]
 pub struct ProcessSpec {
     pub program: PathBuf,

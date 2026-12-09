@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read
 'use strict';
 
-// Deno mini-host for the Deno alternative runtime (PLAN.md §29 M3: the same
+// Deno mini-host for the Deno alternative runtime (docs/PLAN.md §29 M3: the same
 // "VS Code Hello World -> fake vscode API -> JSON Lines -> Rust TestEditor"
 // scenario as the Node runtime, run under Deno instead). It shims just
 // enough of the `vscode` module for `commands.registerCommand` /
@@ -54,11 +54,22 @@ function send(message) {
 }
 
 const commandResult = createRequire(import.meta.url)('../shared/command-result.cjs');
-const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, { extensionDir });
+const workspaceApi = createRequire(import.meta.url)('../shared/workspace.cjs')(send, {
+  extensionDir,
+});
 
-const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(send, workspaceApi.api.workspace);
-const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(send, workspaceApi.api.workspace);
-const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(extensionDir, windowApi.asker);
+const languagesApi = createRequire(import.meta.url)('../shared/languages.cjs')(
+  send,
+  workspaceApi.api.workspace,
+);
+const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(
+  send,
+  workspaceApi.api.workspace,
+);
+const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(
+  extensionDir,
+  windowApi.asker,
+);
 
 const vscodeShim = {
   ...workspaceApi.api,
@@ -95,7 +106,11 @@ const vscodeShim = {
 createRequire(import.meta.url)('../shared/accepted.cjs')(vscodeShim);
 
 // Data classes and enums the shim has no hand-written version of.
-createRequire(import.meta.url)('../shared/complete.cjs').install(vscodeShim, { send, commands, asker: windowApi.asker });
+createRequire(import.meta.url)('../shared/complete.cjs').install(vscodeShim, {
+  send,
+  commands,
+  asker: windowApi.asker,
+});
 createRequire(import.meta.url)('../shared/types.cjs').install(vscodeShim);
 
 // Extensions do `require('vscode')`; there is no real `vscode` package
@@ -196,7 +211,12 @@ function respond(id, message) {
   send({ ...message, id });
 }
 
-const REQUEST_TYPES = new Set(['activate', 'execute_command', ...workspaceApi.requestTypes, ...languagesApi.requestTypes]);
+const REQUEST_TYPES = new Set([
+  'activate',
+  'execute_command',
+  ...workspaceApi.requestTypes,
+  ...languagesApi.requestTypes,
+]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
@@ -234,7 +254,10 @@ async function handleMessage(message) {
       }
       const returned = await callback(...(message.arguments || []));
       const result = commandResult(returned);
-      respond(message.id, result === undefined ? { type: 'command_executed' } : { type: 'command_executed', result });
+      respond(
+        message.id,
+        result === undefined ? { type: 'command_executed' } : { type: 'command_executed', result },
+      );
       break;
     }
     case 'cancel': {

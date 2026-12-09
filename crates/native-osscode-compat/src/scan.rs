@@ -1,4 +1,4 @@
-//! Static analysis of an extension's code (PLAN.md §12 B): starting from
+//! Static analysis of an extension's code (docs/PLAN.md §12 B): starting from
 //! its `main` entry point, every reachable local file and bundled package
 //! is parsed with Oxc to find the `vscode` APIs it uses, the Node built-ins
 //! and packages it needs, native modules, and the dynamic features that
@@ -98,7 +98,7 @@ const NATIVE_LOADERS: &[&str] = &[
     "prebuild-install",
 ];
 
-/// File names only code patching VS Code's own UI refers to (PLAN.md §17).
+/// File names only code patching VS Code's own UI refers to (docs/PLAN.md §17).
 const WORKBENCH_FILES: &[&str] = &[
     "workbench.html",
     "workbench.desktop.main.css",

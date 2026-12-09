@@ -1,4 +1,4 @@
-//! M5 (PLAN.md §29): request timeouts and cancellation against real
+//! M5 (docs/PLAN.md §29): request timeouts and cancellation against real
 //! runtimes, using fixtures/slow-command.
 
 use futures::executor::block_on;
@@ -79,7 +79,10 @@ fn cancelled_request_never_gets_a_response(runtime: &dyn ExtensionRuntime) {
 
     assert_eq!(
         next_response(&mut session, wait),
-        Some(RuntimeMessage::CommandExecuted { id: RequestId(3), result: None })
+        Some(RuntimeMessage::CommandExecuted {
+            id: RequestId(3),
+            result: None
+        })
     );
     // Well past request 2's 300ms: its response must have been suppressed.
     assert_eq!(
@@ -127,6 +130,7 @@ fn node_concurrent_commands_do_not_wait_for_each_other() {
 
 #[test]
 fn deno_concurrent_commands_do_not_wait_for_each_other() {
+    native_osscode_testkit::require!(Deno);
     concurrent_commands_do_not_wait_for_each_other(&deno_runtime());
 }
 
@@ -137,6 +141,7 @@ fn node_hanging_command_times_out_and_runtime_stays_usable() {
 
 #[test]
 fn deno_hanging_command_times_out_and_runtime_stays_usable() {
+    native_osscode_testkit::require!(Deno);
     hanging_command_times_out_and_runtime_stays_usable(&deno_runtime());
 }
 
@@ -147,5 +152,6 @@ fn node_cancelled_request_never_gets_a_response() {
 
 #[test]
 fn deno_cancelled_request_never_gets_a_response() {
+    native_osscode_testkit::require!(Deno);
     cancelled_request_never_gets_a_response(&deno_runtime());
 }

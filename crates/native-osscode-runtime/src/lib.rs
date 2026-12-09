@@ -1,4 +1,4 @@
-//! `ExtensionRuntime` abstraction (PLAN.md §6–7, §24): a JS runtime able to
+//! `ExtensionRuntime` abstraction (docs/PLAN.md §6–7, §24): a JS runtime able to
 //! execute VS Code extensions (Node today; Deno and Edge.js later), the
 //! capabilities it declares, and the [`RuntimeSession`] that owns a running
 //! instance and its lifecycle.
@@ -35,7 +35,7 @@ impl fmt::Display for RuntimeKind {
     }
 }
 
-/// Support level for a capability (PLAN.md §27).
+/// Support level for a capability (docs/PLAN.md §27).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
     Supported,
@@ -43,7 +43,7 @@ pub enum Support {
     Unsupported,
 }
 
-/// Platform status for a runtime (PLAN.md §7: a platform is only declared
+/// Platform status for a runtime (docs/PLAN.md §7: a platform is only declared
 /// supported once automated tests cover it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformSupport {
@@ -371,7 +371,7 @@ fn shim_types() -> &'static std::collections::HashSet<String> {
 }
 
 /// What a runtime can do, declared statically so the compatibility analyzer
-/// and runtime selection (PLAN.md §12, M22) can reason about it without
+/// and runtime selection (docs/PLAN.md §12, M22) can reason about it without
 /// starting the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeCapabilities {
@@ -383,7 +383,7 @@ pub struct RuntimeCapabilities {
     pub worker_threads: Support,
     /// Whether the runtime lets extension code itself intercept module
     /// resolution/loading (e.g. Node's `require.extensions`), as opposed to
-    /// only the host being able to (PLAN.md §29 M4).
+    /// only the host being able to (docs/PLAN.md §29 M4).
     pub module_hooks: Support,
     /// Whether an ES module extension can `import` the `vscode` module
     /// itself (not through `createRequire`), as bundles such as Prettier's
@@ -464,7 +464,7 @@ pub trait ExtensionRuntime {
 
     /// Starts a runtime instance for the extension in `extension_dir`. The
     /// extension is loaded but not activated until the host sends
-    /// [`HostMessage::Activate`] (PLAN.md §23: lazy activation).
+    /// [`HostMessage::Activate`] (docs/PLAN.md §23: lazy activation).
     fn launch(
         &self,
         platform: &dyn Platform,
@@ -497,7 +497,7 @@ impl RuntimeSession {
     }
 
     /// Session with no local process (in-process, remote, or test
-    /// runtimes — PLAN.md §37 requires not assuming the runtime is local).
+    /// runtimes — docs/PLAN.md §37 requires not assuming the runtime is local).
     pub fn from_transport(kind: RuntimeKind, transport: Box<dyn Transport>) -> Self {
         Self {
             kind,
@@ -640,7 +640,10 @@ mod api_version_tests {
     fn the_shim_reports_the_version_the_host_checks_extensions_against() {
         let environment = include_str!("../../../runtimes/shared/environment.cjs");
         assert!(
-            environment.contains(&format!("const API_VERSION = '{}';", crate::VSCODE_API_VERSION)),
+            environment.contains(&format!(
+                "const API_VERSION = '{}';",
+                crate::VSCODE_API_VERSION
+            )),
             "runtimes/shared/environment.cjs and VSCODE_API_VERSION disagree"
         );
     }

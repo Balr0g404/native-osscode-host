@@ -16,7 +16,10 @@ const { ShellExecution, ProcessExecution, CustomExecution } = require('./classes
 const MAX_RUNNING = 16;
 const MAX_FETCHED = 10000;
 const KILL_AFTER_MS = 3000;
-const NEVER = Object.freeze({ isCancellationRequested: false, onCancellationRequested: new EventEmitter().event });
+const NEVER = Object.freeze({
+  isCancellationRequested: false,
+  onCancellationRequested: new EventEmitter().event,
+});
 
 // Quotes one shell argument the way its `ShellQuoting` asks (strings are
 // quoted the "strong" way: nothing in them is interpreted).
@@ -52,7 +55,9 @@ module.exports = function createTasks({ send, workspace }) {
           const tasks = await provider.provideTasks(NEVER);
           if (Array.isArray(tasks)) found.push(...tasks);
         } catch (error) {
-          process.stderr.write(`task provider '${type}' failed: ${error && error.message ? error.message : error}\n`);
+          process.stderr.write(
+            `task provider '${type}' failed: ${error && error.message ? error.message : error}\n`,
+          );
         }
         if (found.length >= MAX_FETCHED) return found.slice(0, MAX_FETCHED);
       }
@@ -62,21 +67,40 @@ module.exports = function createTasks({ send, workspace }) {
 
   function spawnFor(task, execution) {
     const options = execution.options || {};
-    const spawnOptions = { cwd: cwdOf(task, options), env: { ...process.env, ...(options.env || {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' };
+    const spawnOptions = {
+      cwd: cwdOf(task, options),
+      env: { ...process.env, ...(options.env || {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    };
     if (execution instanceof ProcessExecution) {
-      return childProcess.spawn(execution.process, (execution.args || []).map(String), spawnOptions);
+      return childProcess.spawn(
+        execution.process,
+        (execution.args || []).map(String),
+        spawnOptions,
+      );
     }
-    const line = execution.commandLine !== undefined
-      ? execution.commandLine
-      : [quoteArgument(execution.command), ...(execution.args || []).map(quoteArgument)].join(' ');
-    return childProcess.spawn(options.executable || '/bin/sh', [...(options.shellArgs || ['-c']), line], spawnOptions);
+    const line =
+      execution.commandLine !== undefined
+        ? execution.commandLine
+        : [quoteArgument(execution.command), ...(execution.args || []).map(quoteArgument)].join(
+            ' ',
+          );
+    return childProcess.spawn(
+      options.executable || '/bin/sh',
+      [...(options.shellArgs || ['-c']), line],
+      spawnOptions,
+    );
   }
 
   function executeTask(task) {
     if (running.size >= MAX_RUNNING) {
       return Promise.reject(new Error(`too many tasks are running (${MAX_RUNNING})`));
     }
-    const execution = { task, terminate: () => running.get(execution) && running.get(execution).kill() };
+    const execution = {
+      task,
+      terminate: () => running.get(execution) && running.get(execution).kill(),
+    };
     const channel = `Task - ${task.name}`;
     const write = (text) => send({ type: 'append_output', channel, text: String(text) });
     const finish = (exitCode) => {
@@ -90,7 +114,7 @@ module.exports = function createTasks({ send, workspace }) {
       let child;
       try {
         child = spawnFor(task, body);
-      trackGroup(child);
+        trackGroup(child);
       } catch (error) {
         write(`${error.message}\n`);
         running.set(execution, { kill() {} });

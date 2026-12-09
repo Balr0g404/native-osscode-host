@@ -1,5 +1,5 @@
-//! VSIX packages (PLAN.md §29 M7): read, validate, safely extract and
-//! install a VS Code extension package, then classify it (PLAN.md §5).
+//! VSIX packages (docs/PLAN.md §29 M7): read, validate, safely extract and
+//! install a VS Code extension package, then classify it (docs/PLAN.md §5).
 //!
 //! A VSIX is a zip archive whose `extension/` folder is the extension.
 //! Installation follows VS Code's `install(vsix)`: the manifest is read
@@ -229,7 +229,9 @@ fn check_names<R: Read + io::Seek>(archive: &zip::ZipArchive<R>) -> Result<(), V
     for index in 0..archive.len() {
         let name = archive
             .name_for_index(index)
-            .ok_or_else(|| VsixError::Corrupt(format!("entry {index} has no name")))?;
+            .ok_or_else(|| VsixError::Corrupt(format!("entry {index} has no name")))?
+            .map_err(corrupt)?;
+        let name: &str = &name;
         let refuse = |reason| VsixError::UnsafeEntry {
             name: name.to_string(),
             reason,
@@ -361,7 +363,7 @@ impl Vsix {
         let mut written = 0u64;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(corrupt)?;
-            let name = entry.name().to_string();
+            let name = entry.name().map_err(corrupt)?.to_string();
             let Some(relative) = extracted_path(&name) else {
                 continue;
             };
@@ -385,8 +387,15 @@ impl Vsix {
             }
             let mut out = options.open(&target).map_err(io_error(&target))?;
             let remaining = limits.max_uncompressed_bytes - written;
-            let copied = io::copy(&mut (&mut entry).take(remaining + 1), &mut out)
-                .map_err(io_error(&target))?;
+            let copied =
+                io::copy(&mut (&mut entry).take(remaining + 1), &mut out).map_err(|error| {
+                    match error.kind() {
+                        // The zip reader caught a lie: a size or checksum the
+                        // data does not match.
+                        io::ErrorKind::InvalidData => VsixError::Corrupt(error.to_string()),
+                        _ => io_error(&target)(error),
+                    }
+                })?;
             if copied > remaining {
                 return Err(VsixError::TooLarge {
                     limit: limits.max_uncompressed_bytes,
@@ -418,7 +427,7 @@ pub struct InstalledExtension {
 }
 
 impl InstalledExtension {
-    /// PLAN.md §5: declarative extensions need no JS runtime at all.
+    /// docs/PLAN.md §5: declarative extensions need no JS runtime at all.
     pub fn extension_type(&self) -> ExtensionType {
         self.manifest.extension_type()
     }

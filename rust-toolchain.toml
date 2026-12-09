@@ -1,0 +1,6 @@
+# The toolchain CI and contributors build with, so that a new stable release
+# (and its new lints) never turns CI red on its own. Bump it on purpose, in a
+# commit that also fixes what the new clippy and rustfmt report.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]

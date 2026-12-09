@@ -3,8 +3,10 @@ name = "native-osscode-registry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish.workspace = true
-description = "Extension registries (Open VSX, or any server speaking its API): search, release lookup, verified download and install (PLAN.md M19)."
+description = "Extension registries (Open VSX, or any server speaking its API): search, release lookup, verified download and install (docs/PLAN.md M19)."
 
 [dependencies]
 native-osscode-manifest = { path = "../native-osscode-manifest" }

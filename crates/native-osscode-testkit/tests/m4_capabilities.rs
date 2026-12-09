@@ -1,4 +1,4 @@
-//! M4 (PLAN.md §29): exercises the capabilities `RuntimeCapabilities`
+//! M4 (docs/PLAN.md §29): exercises the capabilities `RuntimeCapabilities`
 //! declares for Node and Deno — ESM entry points, npm dependencies,
 //! child_process, worker_threads, module hooks, and a native (N-API)
 //! addon — against dedicated fixtures, under both runtimes, so each
@@ -46,6 +46,7 @@ fn node_activates_an_esm_entry_point() {
 
 #[test]
 fn deno_activates_an_esm_entry_point() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "esm-hello-world", "esmHelloWorld.sayHello");
     assert_eq!(message, "Hello ESM World!");
 }
@@ -58,6 +59,7 @@ fn node_activates_a_type_module_entry_point() {
 
 #[test]
 fn deno_activates_a_type_module_entry_point() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "esm-type-module", "esmTypeModule.sayHello");
     assert_eq!(message, "Hello type:module World!");
 }
@@ -70,6 +72,7 @@ fn node_resolves_an_npm_dependency() {
 
 #[test]
 fn deno_resolves_an_npm_dependency() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "npm-dependency", "npmDependency.greet");
     assert_eq!(message, "tiny-greeter says hi to native-osscode-host");
 }
@@ -82,6 +85,7 @@ fn node_spawns_a_child_process() {
 
 #[test]
 fn deno_spawns_a_child_process() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "child-process", "childProcess.run");
     assert_eq!(message, "child process output: child says hi");
 }
@@ -94,6 +98,7 @@ fn node_runs_a_worker_thread() {
 
 #[test]
 fn deno_runs_a_worker_thread() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "worker-threads", "workerThreads.run");
     assert_eq!(message, "worker thread says hi");
 }
@@ -106,18 +111,21 @@ fn node_extension_registers_its_own_module_hook() {
 
 #[test]
 fn deno_extension_registers_its_own_module_hook() {
+    native_osscode_testkit::require!(Deno);
     let message = run_and_get_message(&deno_runtime(), "module-hooks", "moduleHooks.greet");
     assert_eq!(message, "Hello from a required .txt module hook!");
 }
 
 #[test]
 fn node_loads_a_native_addon() {
+    native_osscode_testkit::require!(NativeAddon);
     let message = run_and_get_message(&node_runtime(), "native-addon", "nativeAddon.greet");
     assert_eq!(message, "native addon says hi");
 }
 
 #[test]
 fn deno_loads_a_native_addon() {
+    native_osscode_testkit::require!(Deno, NativeAddon);
     let message = run_and_get_message(&deno_runtime(), "native-addon", "nativeAddon.greet");
     assert_eq!(message, "native addon says hi");
 }

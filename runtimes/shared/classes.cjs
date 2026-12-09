@@ -62,7 +62,14 @@ TaskGroup.Test = new TaskGroup('test', 'Test');
 class Task {
   // (definition, scope, name, source, execution?, problemMatchers?); the
   // older form without `scope` is accepted too.
-  constructor(definition, scopeOrName, nameOrSource, sourceOrExecution, executionOrMatchers, problemMatchers) {
+  constructor(
+    definition,
+    scopeOrName,
+    nameOrSource,
+    sourceOrExecution,
+    executionOrMatchers,
+    problemMatchers,
+  ) {
     const scoped = typeof scopeOrName !== 'string';
     this.definition = definition;
     this.scope = scoped ? scopeOrName : undefined;
@@ -83,7 +90,10 @@ class Task {
 
 class TreeItem {
   constructor(labelOrUri, collapsibleState = 0) {
-    if (labelOrUri instanceof Uri || (labelOrUri && typeof labelOrUri === 'object' && 'scheme' in labelOrUri)) {
+    if (
+      labelOrUri instanceof Uri ||
+      (labelOrUri && typeof labelOrUri === 'object' && 'scheme' in labelOrUri)
+    ) {
       this.resourceUri = labelOrUri;
     } else {
       this.label = labelOrUri;
@@ -96,7 +106,11 @@ class TreeItem {
 
 class FileSystemError extends Error {
   constructor(messageOrUri) {
-    super(messageOrUri && typeof messageOrUri === 'object' ? messageOrUri.toString(true) : String(messageOrUri === undefined ? '' : messageOrUri));
+    super(
+      messageOrUri && typeof messageOrUri === 'object'
+        ? messageOrUri.toString(true)
+        : String(messageOrUri === undefined ? '' : messageOrUri),
+    );
     this.name = 'FileSystemError';
     this.code = 'Unknown';
   }
@@ -168,4 +182,15 @@ class TestRunRequest {
   }
 }
 
-module.exports = { ShellExecution, ProcessExecution, CustomExecution, TaskGroup, Task, TreeItem, FileSystemError, TestTag, TestMessage, TestRunRequest };
+module.exports = {
+  ShellExecution,
+  ProcessExecution,
+  CustomExecution,
+  TaskGroup,
+  Task,
+  TreeItem,
+  FileSystemError,
+  TestTag,
+  TestMessage,
+  TestRunRequest,
+};

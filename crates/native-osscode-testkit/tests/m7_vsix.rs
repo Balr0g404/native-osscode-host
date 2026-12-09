@@ -1,4 +1,4 @@
-//! M7 (PLAN.md §29) end to end: a VS Code extension packaged as a VSIX is
+//! M7 (docs/PLAN.md §29) end to end: a VS Code extension packaged as a VSIX is
 //! installed, classified, and — when it has code — run from its install
 //! folder by the Node and Deno runtimes.
 
@@ -102,6 +102,7 @@ fn node_runs_a_hello_world_installed_from_a_vsix() {
 
 #[test]
 fn deno_runs_a_hello_world_installed_from_a_vsix() {
+    native_osscode_testkit::require!(Deno);
     installed_hello_world_runs(&deno_runtime());
 }
 

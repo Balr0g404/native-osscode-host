@@ -1,4 +1,4 @@
-//! M10 (PLAN.md §29): `vscode.workspace` documents and events, end to end
+//! M10 (docs/PLAN.md §29): `vscode.workspace` documents and events, end to end
 //! against real runtimes, using fixtures/workspace-docs. The editor side is
 //! `TestHost`'s `DocumentStore`; the extension reports what it sees as JSON
 //! information messages.
@@ -168,6 +168,7 @@ fn node_document_lifecycle() {
 
 #[test]
 fn deno_document_lifecycle() {
+    native_osscode_testkit::require!(Deno);
     document_lifecycle(&deno_runtime());
 }
 
@@ -178,6 +179,7 @@ fn node_apply_edit_round_trip() {
 
 #[test]
 fn deno_apply_edit_round_trip() {
+    native_osscode_testkit::require!(Deno);
     apply_edit_round_trip(&deno_runtime());
 }
 
@@ -188,6 +190,7 @@ fn node_positions_and_unicode() {
 
 #[test]
 fn deno_positions_and_unicode() {
+    native_osscode_testkit::require!(Deno);
     positions_and_unicode(&deno_runtime());
 }
 
@@ -198,5 +201,6 @@ fn node_uris() {
 
 #[test]
 fn deno_uris() {
+    native_osscode_testkit::require!(Deno);
     uris(&deno_runtime());
 }

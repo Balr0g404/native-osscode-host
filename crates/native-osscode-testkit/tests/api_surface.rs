@@ -35,6 +35,20 @@ fn l10n(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn workspace_trust(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let trust = |host: &mut TestHost| run(host, "apiSurface.trust");
+    // Trusted until the editor says otherwise.
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 0 }));
+    host.set_workspace_trusted(false).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": false, "grants": 0 }));
+    host.set_workspace_trusted(true).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 1 }));
+    // Withdrawing trust takes a restart, as in VS Code.
+    host.set_workspace_trusted(false).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 1 }));
+}
+
 fn authentication(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let result = run(&mut host, "apiSurface.authentication");
@@ -152,7 +166,11 @@ fn provider_commands_ask_the_registered_providers(runtime: &dyn ExtensionRuntime
     assert_eq!(result["none"], json!([]), "{result}");
     assert_eq!(result["references"], 2, "{result}");
     assert_eq!(result["renamed"], 1, "{result}");
-    assert_eq!(result["actions"], json!(["fix it", "refactor it"]), "{result}");
+    assert_eq!(
+        result["actions"],
+        json!(["fix it", "refactor it"]),
+        "{result}"
+    );
 }
 
 fn ending_a_task_ends_what_it_started(runtime: &dyn ExtensionRuntime) {
@@ -397,13 +415,14 @@ macro_rules! both_runtimes {
         }
         mod deno {
             use super::*;
-            $(#[test] fn $name() { super::$name(&deno_runtime()); })*
+            $(#[test] fn $name() { native_osscode_testkit::require!(Deno); super::$name(&deno_runtime()); })*
         }
     };
 }
 
 both_runtimes!(
     l10n,
+    workspace_trust,
     authentication,
     files,
     watch,

@@ -1,4 +1,4 @@
-//! The editor-agnostic theme (PLAN.md §16): VS Code theme colors mapped
+//! The editor-agnostic theme (docs/PLAN.md §16): VS Code theme colors mapped
 //! onto the surfaces an editor has, and syntax styles by highlight name
 //! (`comment`, `keyword`, `function`, ... as tree-sitter based editors name
 //! them), each resolved from TextMate scopes. What an editor has no surface
@@ -574,7 +574,7 @@ pub struct SyntaxStyle {
     pub scope: String,
 }
 
-/// How many of the theme's colors this editor theme uses (PLAN.md §16:
+/// How many of the theme's colors this editor theme uses (docs/PLAN.md §16:
 /// "312 / 326 color IDs mapped").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Coverage {

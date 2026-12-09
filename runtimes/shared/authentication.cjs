@@ -13,7 +13,8 @@ module.exports = function createAuthentication() {
   const providers = new Map(); // id -> { label, provider, options, subscription }
   const sessionsChanged = new EventEmitter();
 
-  const scopesOf = (scopes) => (Array.isArray(scopes) ? scopes : scopes && scopes.scopes ? scopes.scopes : []);
+  const scopesOf = (scopes) =>
+    Array.isArray(scopes) ? scopes : scopes && scopes.scopes ? scopes.scopes : [];
   const sameScopes = (a, b) => {
     const left = [...a].sort();
     const right = [...b].sort();
@@ -32,8 +33,10 @@ module.exports = function createAuthentication() {
       }
       const scopes = scopesOf(scopeListOrRequest);
       if (!options.forceNewSession) {
-        const sessions = (await entry.provider.getSessions(scopes, { account: options.account })) || [];
-        const found = sessions.find((session) => sameScopes(session.scopes || [], scopes)) || sessions[0];
+        const sessions =
+          (await entry.provider.getSessions(scopes, { account: options.account })) || [];
+        const found =
+          sessions.find((session) => sameScopes(session.scopes || [], scopes)) || sessions[0];
         if (found) {
           return found;
         }
@@ -65,7 +68,9 @@ module.exports = function createAuthentication() {
       }
       const entry = { label, provider, options };
       if (typeof provider.onDidChangeSessions === 'function') {
-        entry.subscription = provider.onDidChangeSessions(() => sessionsChanged.fire({ provider: { id, label } }));
+        entry.subscription = provider.onDidChangeSessions(() =>
+          sessionsChanged.fire({ provider: { id, label } }),
+        );
       }
       providers.set(id, entry);
       return new Disposable(() => {

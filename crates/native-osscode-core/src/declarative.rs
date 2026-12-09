@@ -1,4 +1,4 @@
-//! Declarative Extension Loader (PLAN.md §18, M9): what an extension
+//! Declarative Extension Loader (docs/PLAN.md §18, M9): what an extension
 //! declares in its manifest — color, file icon and product icon themes,
 //! languages, grammars, snippets — loaded natively and handed to the
 //! editor, with no JS runtime at all.
@@ -7,7 +7,7 @@
 //! installed extension ─▶ DeclarativeExtension::load ─▶ apply ─▶ EditorHost::contributions()
 //! ```
 //!
-//! A declarative extension needs nothing else. A hybrid one (PLAN.md §5)
+//! A declarative extension needs nothing else. A hybrid one (docs/PLAN.md §5)
 //! gets its declarative part from here and its code from an
 //! [`crate::ExtensionHost`]: themes and grammars stay native even when the
 //! extension also has code.

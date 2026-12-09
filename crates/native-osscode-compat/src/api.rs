@@ -192,7 +192,7 @@ pub fn generate(d_ts: &str) -> Result<String, String> {
         .collect())
 }
 
-/// Host capabilities an extension may depend on (PLAN.md §27), plus the
+/// Host capabilities an extension may depend on (docs/PLAN.md §27), plus the
 /// areas the API needs beyond that list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]

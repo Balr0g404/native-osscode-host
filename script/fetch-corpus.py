@@ -10,6 +10,7 @@ kept: delete the folder to refresh.
 
 Then run them:  cargo run --release -p native-osscode-benchmarks --bin corpus -- DIR
 """
+
 import argparse
 import json
 import os
@@ -23,7 +24,9 @@ TIMEOUT = 60
 
 
 def get_json(url):
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "native-osscode-host-corpus"})
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": "native-osscode-host-corpus"}
+    )
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return json.load(response)
 
@@ -90,7 +93,11 @@ def main():
             missing += 1
             continue
         version = data.get("version", "?")
-        suffix = f"@{data['targetPlatform']}" if data.get("targetPlatform") not in (None, "universal") else ""
+        suffix = (
+            f"@{data['targetPlatform']}"
+            if data.get("targetPlatform") not in (None, "universal")
+            else ""
+        )
         target = os.path.join(args.out, f"{publisher}.{name}-{version}{suffix}.vsix")
         if os.path.exists(target):
             print(f"have {extension} {version}")

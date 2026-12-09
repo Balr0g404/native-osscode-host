@@ -1,6 +1,14 @@
-# cargo-deny configuration (PLAN.md §9): every dependency must be under a
+# cargo-deny configuration (docs/PLAN.md §9): every dependency must be under a
 # license compatible with distributing native-osscode-host as
-# "MIT OR Apache-2.0". Run `cargo deny check licenses bans sources`.
+# "MIT OR Apache-2.0", come from crates.io, and have no known vulnerability
+# (RustSec advisory database). Run `cargo deny check`.
+
+[advisories]
+# Every advisory fails the check, unmaintained and unsound crates included;
+# an exception goes in `ignore` with the reason it does not apply.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
 
 [licenses]
 # An "A OR B" dependency passes if either side is allowed (e.g. self_cell,

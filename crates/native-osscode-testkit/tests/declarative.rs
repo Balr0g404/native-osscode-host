@@ -1,4 +1,4 @@
-//! M9's visible result (PLAN.md §29): a VS Code theme or language installed
+//! M9's visible result (docs/PLAN.md §29): a VS Code theme or language installed
 //! into the editor without starting Node or Deno.
 
 use native_osscode_core::DeclarativeExtension;

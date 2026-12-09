@@ -6,7 +6,13 @@
 const MAX_COMMAND_RESULT_BYTES = 256 * 1024;
 
 module.exports = function commandResult(value) {
-  if (value === undefined || value === null || typeof value === 'function' || typeof value === 'symbol') return undefined;
+  if (
+    value === undefined ||
+    value === null ||
+    typeof value === 'function' ||
+    typeof value === 'symbol'
+  )
+    return undefined;
   try {
     const text = JSON.stringify(value);
     if (text === undefined || text.length > MAX_COMMAND_RESULT_BYTES) return undefined;

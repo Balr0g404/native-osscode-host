@@ -9,7 +9,14 @@
 
 const { Range } = require('./workspace.cjs').classes;
 
-const DocumentHighlightKind = Object.freeze({ Text: 0, Read: 1, Write: 2, 0: 'Text', 1: 'Read', 2: 'Write' });
+const DocumentHighlightKind = Object.freeze({
+  Text: 0,
+  Read: 1,
+  Write: 2,
+  0: 'Text',
+  1: 'Read',
+  2: 'Write',
+});
 
 class DocumentSymbol {
   static validate(candidate) {
@@ -137,10 +144,20 @@ class SemanticTokensBuilder {
   }
 
   push(arg0, arg1, arg2, arg3, arg4) {
-    if (typeof arg0 === 'number' && typeof arg1 === 'number' && typeof arg2 === 'number' && typeof arg3 === 'number' && (typeof arg4 === 'number' || typeof arg4 === 'undefined')) {
+    if (
+      typeof arg0 === 'number' &&
+      typeof arg1 === 'number' &&
+      typeof arg2 === 'number' &&
+      typeof arg3 === 'number' &&
+      (typeof arg4 === 'number' || typeof arg4 === 'undefined')
+    ) {
       return this._pushEncoded(arg0, arg1, arg2, arg3, arg4 === undefined ? 0 : arg4);
     }
-    if (arg0 instanceof Range && typeof arg1 === 'string' && (arg2 === undefined || (Array.isArray(arg2) && arg2.every((m) => typeof m === 'string')))) {
+    if (
+      arg0 instanceof Range &&
+      typeof arg1 === 'string' &&
+      (arg2 === undefined || (Array.isArray(arg2) && arg2.every((m) => typeof m === 'string')))
+    ) {
       return this._push(arg0, arg1, arg2);
     }
     throw new Error('Illegal argument');
@@ -163,11 +180,20 @@ class SemanticTokensBuilder {
       }
       modifiers |= (1 << this._tokenModifierStrToInt.get(modifier)) >>> 0;
     }
-    this._pushEncoded(range.start.line, range.start.character, range.end.character - range.start.character, this._tokenTypeStrToInt.get(tokenType), modifiers);
+    this._pushEncoded(
+      range.start.line,
+      range.start.character,
+      range.end.character - range.start.character,
+      this._tokenTypeStrToInt.get(tokenType),
+      modifiers,
+    );
   }
 
   _pushEncoded(line, char, length, tokenType, tokenModifiers) {
-    if (this._dataIsSortedAndDeltaEncoded && (line < this._prevLine || (line === this._prevLine && char < this._prevChar))) {
+    if (
+      this._dataIsSortedAndDeltaEncoded &&
+      (line < this._prevLine || (line === this._prevLine && char < this._prevChar))
+    ) {
       // The calls were ordered and no longer are: remove the delta encoding.
       this._dataIsSortedAndDeltaEncoded = false;
       const tokenCount = (this._data.length / 5) | 0;
@@ -244,6 +270,17 @@ class SemanticTokensBuilder {
 }
 
 module.exports = {
-  DocumentHighlightKind, DocumentSymbol, SignatureHelp, SignatureInformation, ParameterInformation,
-  DocumentHighlight, CodeLens, SelectionRange, CallHierarchyIncomingCall, CallHierarchyOutgoingCall, SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
+  DocumentHighlightKind,
+  DocumentSymbol,
+  SignatureHelp,
+  SignatureInformation,
+  ParameterInformation,
+  DocumentHighlight,
+  CodeLens,
+  SelectionRange,
+  CallHierarchyIncomingCall,
+  CallHierarchyOutgoingCall,
+  SemanticTokensLegend,
+  SemanticTokens,
+  SemanticTokensBuilder,
 };

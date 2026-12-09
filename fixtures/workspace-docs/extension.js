@@ -53,9 +53,10 @@ function activate(context) {
         documents: workspace.textDocuments.map((d) => d.uri.toString()),
         folders: (workspace.workspaceFolders || []).map((f) => f.uri.toString()),
         relative: first ? workspace.asRelativePath(first.uri) : null,
-        folderOfFirst: first && workspace.getWorkspaceFolder(first.uri)
-          ? workspace.getWorkspaceFolder(first.uri).name
-          : null,
+        folderOfFirst:
+          first && workspace.getWorkspaceFolder(first.uri)
+            ? workspace.getWorkspaceFolder(first.uri).name
+            : null,
       });
     }),
 

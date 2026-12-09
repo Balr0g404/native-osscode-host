@@ -17,14 +17,22 @@ module.exports = function install(api) {
   const uriOf = (value) => {
     if (typeof value === 'string') return Uri.parse(value);
     // From the editor, a Uri arrives as plain data.
-    if (value && !(value instanceof Uri) && typeof value.scheme === 'string') return Uri.from(value);
+    if (value && !(value instanceof Uri) && typeof value.scheme === 'string')
+      return Uri.from(value);
     return value;
   };
-  const positionOf = (value) => (value instanceof Position ? value : new Position(value.line, value.character));
-  const rangeOf = (value) => (value instanceof Range ? value : new Range(positionOf(value.start), positionOf(value.end)));
+  const positionOf = (value) =>
+    value instanceof Position ? value : new Position(value.line, value.character);
+  const rangeOf = (value) =>
+    value instanceof Range ? value : new Range(positionOf(value.start), positionOf(value.end));
   const open = (uri) => api.workspace.openTextDocument(uriOf(uri));
 
-  const flatten = (lists) => lists.flatMap((list) => (list === undefined || list === null ? [] : Array.isArray(list) ? list : [list])).slice(0, MAX_ITEMS);
+  const flatten = (lists) =>
+    lists
+      .flatMap((list) =>
+        list === undefined || list === null ? [] : Array.isArray(list) ? list : [list],
+      )
+      .slice(0, MAX_ITEMS);
 
   // Runs `call(provider, document, token)` on every provider of `kinds` for
   // the document, all at once, and gathers the answers. A provider that
@@ -43,7 +51,9 @@ module.exports = function install(api) {
               resolve({ timedOut: true });
             }, timeoutMs(limit));
           });
-          const answered = Promise.resolve().then(() => call(provider, document, source.token)).then((value) => ({ value }));
+          const answered = Promise.resolve()
+            .then(() => call(provider, document, source.token))
+            .then((value) => ({ value }));
           const outcome = await Promise.race([answered, timeout]);
           if (outcome.timedOut) {
             process.stderr.write('a provider did not answer in time\n');
@@ -62,37 +72,68 @@ module.exports = function install(api) {
     return settled.map((entry) => entry.value);
   }
 
-  const aboutPosition = (kinds, method, extra = () => []) => async (uri, position, ...rest) => {
-    const document = await open(uri);
-    const at = positionOf(position);
-    return flatten(await ask(kinds, document, (provider, _doc, token) => (typeof provider[method] === 'function' ? provider[method](document, at, ...extra(...rest), token) : undefined)));
-  };
+  const aboutPosition =
+    (kinds, method, extra = () => []) =>
+    async (uri, position, ...rest) => {
+      const document = await open(uri);
+      const at = positionOf(position);
+      return flatten(
+        await ask(kinds, document, (provider, _doc, token) =>
+          typeof provider[method] === 'function'
+            ? provider[method](document, at, ...extra(...rest), token)
+            : undefined,
+        ),
+      );
+    };
 
   const handlers = {
     'vscode.executeDefinitionProvider': aboutPosition(['definition'], 'provideDefinition'),
     'vscode.executeDeclarationProvider': aboutPosition(['declaration'], 'provideDeclaration'),
-    'vscode.executeImplementationProvider': aboutPosition(['implementation'], 'provideImplementation'),
-    'vscode.executeTypeDefinitionProvider': aboutPosition(['type_definition'], 'provideTypeDefinition'),
-    'vscode.executeReferenceProvider': aboutPosition(['references'], 'provideReferences', () => [{ includeDeclaration: true }]),
+    'vscode.executeImplementationProvider': aboutPosition(
+      ['implementation'],
+      'provideImplementation',
+    ),
+    'vscode.executeTypeDefinitionProvider': aboutPosition(
+      ['type_definition'],
+      'provideTypeDefinition',
+    ),
+    'vscode.executeReferenceProvider': aboutPosition(['references'], 'provideReferences', () => [
+      { includeDeclaration: true },
+    ]),
     'vscode.executeHoverProvider': aboutPosition(['hover'], 'provideHover'),
-    'vscode.executeDocumentHighlights': aboutPosition(['document_highlight'], 'provideDocumentHighlights'),
+    'vscode.executeDocumentHighlights': aboutPosition(
+      ['document_highlight'],
+      'provideDocumentHighlights',
+    ),
 
-    async 'vscode.executeCompletionItemProvider'(uri, position, triggerCharacter, itemResolveCount) {
+    async 'vscode.executeCompletionItemProvider'(
+      uri,
+      position,
+      triggerCharacter,
+      itemResolveCount,
+    ) {
       const document = await open(uri);
       const at = positionOf(position);
       const context = { triggerKind: triggerCharacter ? 1 : 0, triggerCharacter };
-      const answers = await ask(['completion'], document, async (provider, _doc, token) => {
-        const list = await provider.provideCompletionItems(document, at, token, context);
-        // `itemResolveCount`: the first items come back resolved.
-        const items = Array.isArray(list) ? list : (list && list.items) || [];
-        if (typeof provider.resolveCompletionItem === 'function') {
-          for (const [index, item] of items.slice(0, Math.max(0, Number(itemResolveCount) || 0)).entries()) {
-            const resolved = await provider.resolveCompletionItem(item, token);
-            if (resolved) items[index] = resolved;
+      const answers = await ask(
+        ['completion'],
+        document,
+        async (provider, _doc, token) => {
+          const list = await provider.provideCompletionItems(document, at, token, context);
+          // `itemResolveCount`: the first items come back resolved.
+          const items = Array.isArray(list) ? list : (list && list.items) || [];
+          if (typeof provider.resolveCompletionItem === 'function') {
+            for (const [index, item] of items
+              .slice(0, Math.max(0, Number(itemResolveCount) || 0))
+              .entries()) {
+              const resolved = await provider.resolveCompletionItem(item, token);
+              if (resolved) items[index] = resolved;
+            }
           }
-        }
-        return list;
-      }, 10000);
+          return list;
+        },
+        10000,
+      );
       const items = [];
       let isIncomplete = false;
       for (const list of answers) {
@@ -113,68 +154,128 @@ module.exports = function install(api) {
     async 'vscode.executeSignatureHelpProvider'(uri, position, triggerCharacter) {
       const document = await open(uri);
       const at = positionOf(position);
-      const context = { triggerKind: triggerCharacter ? 2 : 1, triggerCharacter, isRetrigger: false };
-      const answers = await ask(['signature_help'], document, (provider, _doc, token) => provider.provideSignatureHelp(document, at, token, context));
+      const context = {
+        triggerKind: triggerCharacter ? 2 : 1,
+        triggerCharacter,
+        isRetrigger: false,
+      };
+      const answers = await ask(['signature_help'], document, (provider, _doc, token) =>
+        provider.provideSignatureHelp(document, at, token, context),
+      );
       return answers.find(Boolean);
     },
 
     async 'vscode.executeDocumentSymbolProvider'(uri) {
       const document = await open(uri);
-      return flatten(await ask(['document_symbol'], document, (provider, _doc, token) => provider.provideDocumentSymbols(document, token)));
+      return flatten(
+        await ask(['document_symbol'], document, (provider, _doc, token) =>
+          provider.provideDocumentSymbols(document, token),
+        ),
+      );
     },
 
     async 'vscode.executeWorkspaceSymbolProvider'(query) {
-      return flatten(await ask(['workspace_symbol'], undefined, (provider, _doc, token) => provider.provideWorkspaceSymbols(String(query === undefined ? '' : query), token)));
+      return flatten(
+        await ask(['workspace_symbol'], undefined, (provider, _doc, token) =>
+          provider.provideWorkspaceSymbols(String(query === undefined ? '' : query), token),
+        ),
+      );
     },
 
     async 'vscode.executeFormatDocumentProvider'(uri, options) {
       const document = await open(uri);
-      return flatten(await ask(['formatting'], document, (provider, _doc, token) => provider.provideDocumentFormattingEdits(document, options || {}, token)));
+      return flatten(
+        await ask(['formatting'], document, (provider, _doc, token) =>
+          provider.provideDocumentFormattingEdits(document, options || {}, token),
+        ),
+      );
     },
 
     async 'vscode.executeFormatRangeProvider'(uri, range, options) {
       const document = await open(uri);
-      return flatten(await ask(['range_formatting'], document, (provider, _doc, token) => provider.provideDocumentRangeFormattingEdits(document, rangeOf(range), options || {}, token)));
+      return flatten(
+        await ask(['range_formatting'], document, (provider, _doc, token) =>
+          provider.provideDocumentRangeFormattingEdits(
+            document,
+            rangeOf(range),
+            options || {},
+            token,
+          ),
+        ),
+      );
     },
 
     async 'vscode.executeCodeActionProvider'(uri, range, kind) {
       const document = await open(uri);
-      const context = { diagnostics: api.languages.getDiagnostics(document.uri), only: kind === undefined || kind === null ? undefined : typeof kind === 'string' ? new api.CodeActionKind(kind) : kind, triggerKind: 1 };
-      return flatten(await ask(['code_actions'], document, (provider, _doc, token) => provider.provideCodeActions(document, rangeOf(range), context, token)));
+      const context = {
+        diagnostics: api.languages.getDiagnostics(document.uri),
+        only:
+          kind === undefined || kind === null
+            ? undefined
+            : typeof kind === 'string'
+              ? new api.CodeActionKind(kind)
+              : kind,
+        triggerKind: 1,
+      };
+      return flatten(
+        await ask(['code_actions'], document, (provider, _doc, token) =>
+          provider.provideCodeActions(document, rangeOf(range), context, token),
+        ),
+      );
     },
 
     async 'vscode.executeCodeLensProvider'(uri) {
       const document = await open(uri);
-      return flatten(await ask(['code_lens'], document, (provider, _doc, token) => provider.provideCodeLenses(document, token)));
+      return flatten(
+        await ask(['code_lens'], document, (provider, _doc, token) =>
+          provider.provideCodeLenses(document, token),
+        ),
+      );
     },
 
     async 'vscode.executeInlayHintProvider'(uri, range) {
       const document = await open(uri);
-      return flatten(await ask(['inlay_hints'], document, (provider, _doc, token) => provider.provideInlayHints(document, rangeOf(range), token)));
+      return flatten(
+        await ask(['inlay_hints'], document, (provider, _doc, token) =>
+          provider.provideInlayHints(document, rangeOf(range), token),
+        ),
+      );
     },
 
     async 'vscode.executeLinkProvider'(uri) {
       const document = await open(uri);
-      return flatten(await ask(['document_link'], document, (provider, _doc, token) => provider.provideDocumentLinks(document, token)));
+      return flatten(
+        await ask(['document_link'], document, (provider, _doc, token) =>
+          provider.provideDocumentLinks(document, token),
+        ),
+      );
     },
 
     async 'vscode.executeFoldingRangeProvider'(uri) {
       const document = await open(uri);
-      return flatten(await ask(['folding_range'], document, (provider, _doc, token) => provider.provideFoldingRanges(document, {}, token)));
+      return flatten(
+        await ask(['folding_range'], document, (provider, _doc, token) =>
+          provider.provideFoldingRanges(document, {}, token),
+        ),
+      );
     },
 
     async 'vscode.executeSelectionRangeProvider'(uri, positions) {
       const document = await open(uri);
       const list = (positions || []).map(positionOf);
       // One chain of ranges per position: the first provider that has them.
-      const answers = await ask(['selection_range'], document, (provider, _doc, token) => provider.provideSelectionRanges(document, list, token));
+      const answers = await ask(['selection_range'], document, (provider, _doc, token) =>
+        provider.provideSelectionRanges(document, list, token),
+      );
       return answers.find((answer) => Array.isArray(answer) && answer.length) || [];
     },
 
     async 'vscode.executeDocumentRenameProvider'(uri, position, newName) {
       const document = await open(uri);
       const at = positionOf(position);
-      const answers = await ask(['rename'], document, (provider, _doc, token) => provider.provideRenameEdits(document, at, String(newName), token));
+      const answers = await ask(['rename'], document, (provider, _doc, token) =>
+        provider.provideRenameEdits(document, at, String(newName), token),
+      );
       return answers.find(Boolean);
     },
   };

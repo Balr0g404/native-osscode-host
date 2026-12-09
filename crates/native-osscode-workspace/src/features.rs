@@ -162,9 +162,19 @@ pub struct InlineCompletion {
 /// `InlineValue`: what a debugger shows next to the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineValue {
-    Text { range: Range, text: String },
-    VariableLookup { range: Range, variable_name: Option<String>, case_sensitive: bool },
-    EvaluatableExpression { range: Range, expression: Option<String> },
+    Text {
+        range: Range,
+        text: String,
+    },
+    VariableLookup {
+        range: Range,
+        variable_name: Option<String>,
+        case_sensitive: bool,
+    },
+    EvaluatableExpression {
+        range: Range,
+        expression: Option<String>,
+    },
 }
 
 /// Where the debugger stopped, for `InlineValuesProvider`.
@@ -295,4 +305,3 @@ pub struct OutgoingCall {
     pub to: HierarchyItem,
     pub from_ranges: Vec<Range>,
 }
-

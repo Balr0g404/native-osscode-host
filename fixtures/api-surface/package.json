@@ -24,6 +24,7 @@
     "onCommand:apiSurface.missing",
     "onCommand:apiSurface.prompts",
     "onCommand:apiSurface.noise",
-    "onCommand:apiSurface.builtins"
+    "onCommand:apiSurface.builtins",
+    "onCommand:apiSurface.trust"
   ]
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Node mini-host for the Node reference runtime (PLAN.md §29 / §35 reference:
+// Node mini-host for the Node reference runtime (docs/PLAN.md §29 / §35 reference:
 // "VS Code Hello World -> Node -> fake vscode API -> JSON Lines -> Rust
 // TestEditor"). It loads a real VS Code extension, shims just enough of the
 // `vscode` module for `commands.registerCommand` /
@@ -99,7 +99,9 @@ require('../shared/types.cjs').install(vscodeShim);
 const VSCODE_URL = 'native-osscode:vscode';
 if (typeof Module.registerHooks === 'function') {
   globalThis.__nativeOsscodeVscode = vscodeShim;
-  const names = Object.keys(vscodeShim).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default');
+  const names = Object.keys(vscodeShim).filter(
+    (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default',
+  );
   const source = [
     'const shim = globalThis.__nativeOsscodeVscode;',
     'export default shim;',
@@ -216,7 +218,12 @@ function respond(id, message) {
   send({ ...message, id });
 }
 
-const REQUEST_TYPES = new Set(['activate', 'execute_command', ...workspaceApi.requestTypes, ...languagesApi.requestTypes]);
+const REQUEST_TYPES = new Set([
+  'activate',
+  'execute_command',
+  ...workspaceApi.requestTypes,
+  ...languagesApi.requestTypes,
+]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
@@ -254,7 +261,10 @@ async function handleMessage(message) {
       }
       const returned = await callback(...(message.arguments || []));
       const result = commandResult(returned);
-      respond(message.id, result === undefined ? { type: 'command_executed' } : { type: 'command_executed', result });
+      respond(
+        message.id,
+        result === undefined ? { type: 'command_executed' } : { type: 'command_executed', result },
+      );
       break;
     }
     case 'cancel': {

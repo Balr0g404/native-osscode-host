@@ -1,4 +1,4 @@
-//! M12 (PLAN.md §29): `vscode.workspace.workspaceFolders`,
+//! M12 (docs/PLAN.md §29): `vscode.workspace.workspaceFolders`,
 //! `onDidChangeWorkspaceFolders` and `getWorkspaceFolder`, end to end on
 //! Node, using fixtures/workspace-folders. Ported from the M12 workspace
 //! folder work that was developed in parallel with the M10–M12 runtime

@@ -1,7 +1,7 @@
 'use strict';
 
 // API members that language clients and other extensions call while they
-// start, that this host does not route to the editor yet (PLAN.md §29 M12).
+// start, that this host does not route to the editor yet (docs/PLAN.md §29 M12).
 //
 // Calling them does not throw, so an extension starts; they just do
 // nothing: a registered provider is never asked, an event never fires.
@@ -15,17 +15,16 @@ const { Disposable, EventEmitter, Range, Position } = require('./workspace.cjs')
 // `languages.register*Provider` calls: the names are exactly `vscode.d.ts`'s
 // (a Rust test in native-osscode-compat checks every name in this file).
 const PROVIDERS = [
-  'registerDocumentDropEditProvider', 'registerDocumentPasteEditProvider',
+  'registerDocumentDropEditProvider',
+  'registerDocumentPasteEditProvider',
   'registerEvaluatableExpressionProvider',
 ];
 
 const EVENTS = {
-  workspace: [
-    'onDidGrantWorkspaceTrust',
-  ],
   window: [
     'onDidChangeTextEditorSelection',
-    'onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState',
+    'onDidChangeTextEditorVisibleRanges',
+    'onDidChangeWindowState',
   ],
 };
 
@@ -59,8 +58,12 @@ class CancellationError extends Error {
 
 class Selection extends Range {
   constructor(anchorOrLine, activeOrCharacter, endLine, endCharacter) {
-    const anchor = typeof anchorOrLine === 'number' ? new Position(anchorOrLine, activeOrCharacter) : anchorOrLine;
-    const active = typeof anchorOrLine === 'number' ? new Position(endLine, endCharacter) : activeOrCharacter;
+    const anchor =
+      typeof anchorOrLine === 'number'
+        ? new Position(anchorOrLine, activeOrCharacter)
+        : anchorOrLine;
+    const active =
+      typeof anchorOrLine === 'number' ? new Position(endLine, endCharacter) : activeOrCharacter;
     super(anchor, active);
     this.anchor = anchor;
     this.active = active;
@@ -98,7 +101,11 @@ module.exports = function addAccepted(api) {
     return Promise.resolve(task({ report() {} }, source.token));
   });
 
-  for (const [name, value] of Object.entries({ CancellationTokenSource, CancellationError, Selection })) {
+  for (const [name, value] of Object.entries({
+    CancellationTokenSource,
+    CancellationError,
+    Selection,
+  })) {
     if (!(name in api)) {
       api[name] = value;
     }

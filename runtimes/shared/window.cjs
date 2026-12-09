@@ -1,6 +1,6 @@
 'use strict';
 
-// The `vscode.window` part of the `vscode` shim (PLAN.md §29 M12), shared by
+// The `vscode.window` part of the `vscode` shim (docs/PLAN.md §29 M12), shared by
 // the Node and Deno mini-hosts: messages, output channels, the active text
 // editor, and the status bar objects extensions create.
 //
@@ -10,9 +10,15 @@
 // for them. `TextEditor` is minimal: its document and `edit()`.
 
 const createAsker = require('./ask.cjs');
-const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit, Uri } = require('./workspace.cjs').classes;
+const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit, Uri } =
+  require('./workspace.cjs').classes;
 
-const QuickPickItemKind = Object.freeze({ Separator: -1, Default: 0, [-1]: 'Separator', 0: 'Default' });
+const QuickPickItemKind = Object.freeze({
+  Separator: -1,
+  Default: 0,
+  [-1]: 'Separator',
+  0: 'Default',
+});
 
 class TabInputText {
   constructor(uri) {
@@ -25,14 +31,21 @@ function quickPickItemToWire(item) {
   if (typeof item === 'string') {
     return { label: item };
   }
-  const wire = { label: String(item.label), picked: !!item.picked, separator: item.kind === QuickPickItemKind.Separator };
+  const wire = {
+    label: String(item.label),
+    picked: !!item.picked,
+    separator: item.kind === QuickPickItemKind.Separator,
+  };
   if (item.description !== undefined) wire.description = String(item.description);
   if (item.detail !== undefined) wire.detail = String(item.detail);
   return wire;
 }
 
 function filtersToWire(filters) {
-  return Object.entries(filters || {}).map(([name, extensions]) => ({ name, extensions: [...extensions] }));
+  return Object.entries(filters || {}).map(([name, extensions]) => ({
+    name,
+    extensions: [...extensions],
+  }));
 }
 
 // A QuickPick object (`createQuickPick`): its state is plain properties; the
@@ -41,15 +54,36 @@ class QuickPick {
   constructor(asker) {
     this._asker = asker;
     this._events = {};
-    for (const name of ['DidChangeValue', 'DidAccept', 'DidHide', 'DidChangeSelection', 'DidChangeActive', 'DidTriggerButton', 'DidTriggerItemButton']) {
+    for (const name of [
+      'DidChangeValue',
+      'DidAccept',
+      'DidHide',
+      'DidChangeSelection',
+      'DidChangeActive',
+      'DidTriggerButton',
+      'DidTriggerItemButton',
+    ]) {
       this._events[name] = new EventEmitter();
       this['on' + name] = this._events[name].event;
     }
     Object.assign(this, {
-      title: undefined, step: undefined, totalSteps: undefined, value: '', placeholder: undefined,
-      buttons: [], items: [], canSelectMany: false, matchOnDescription: false, matchOnDetail: false,
-      keepScrollPosition: false, activeItems: [], selectedItems: [], enabled: true, busy: false,
-      ignoreFocusOut: false, sortByLabel: true,
+      title: undefined,
+      step: undefined,
+      totalSteps: undefined,
+      value: '',
+      placeholder: undefined,
+      buttons: [],
+      items: [],
+      canSelectMany: false,
+      matchOnDescription: false,
+      matchOnDetail: false,
+      keepScrollPosition: false,
+      activeItems: [],
+      selectedItems: [],
+      enabled: true,
+      busy: false,
+      ignoreFocusOut: false,
+      sortByLabel: true,
     });
     this._shown = false;
     this._session = 0;
@@ -76,7 +110,9 @@ class QuickPick {
         if (!this._shown || session !== this._session) {
           return;
         }
-        const chosen = ((answer && answer.indices) || []).map((index) => items[index]).filter((item) => item !== undefined);
+        const chosen = ((answer && answer.indices) || [])
+          .map((index) => items[index])
+          .filter((item) => item !== undefined);
         if (chosen.length) {
           this.selectedItems = chosen;
           this.activeItems = chosen;
@@ -114,8 +150,18 @@ class InputBox {
       this['on' + name] = this._events[name].event;
     }
     Object.assign(this, {
-      title: undefined, step: undefined, totalSteps: undefined, value: '', placeholder: undefined, password: false,
-      buttons: [], prompt: undefined, validationMessage: undefined, enabled: true, busy: false, ignoreFocusOut: false,
+      title: undefined,
+      step: undefined,
+      totalSteps: undefined,
+      value: '',
+      placeholder: undefined,
+      password: false,
+      buttons: [],
+      prompt: undefined,
+      validationMessage: undefined,
+      enabled: true,
+      busy: false,
+      ignoreFocusOut: false,
     });
     this._shown = false;
     this._session = 0;
@@ -208,8 +254,8 @@ module.exports = function createWindowApi(send, workspace) {
   let visibleUris = null; // null: the editor never said; only the active one is visible
   let tabGroupList = [];
   const activeEditorChanged = new EventEmitter();
-// The editor does not tell the runtime which theme is on yet: a dark one, and
-// the event that would announce a change, for the extensions that listen.
+  // The editor does not tell the runtime which theme is on yet: a dark one, and
+  // the event that would announce a change, for the extensions that listen.
   const colorThemeChanged = new EventEmitter();
   const activeColorTheme = Object.freeze({ kind: ColorThemeKind.Dark });
   const visibleEditorsChanged = new EventEmitter();
@@ -248,7 +294,10 @@ module.exports = function createWindowApi(send, workspace) {
     if (visibleUris === null) {
       return activeTextEditor ? [activeTextEditor] : [];
     }
-    return visibleUris.map((uri) => workspace.textDocuments.find((d) => d.uri.toString() === uri)).filter(Boolean).map(editorFor);
+    return visibleUris
+      .map((uri) => workspace.textDocuments.find((d) => d.uri.toString() === uri))
+      .filter(Boolean)
+      .map(editorFor);
   }
 
   // A closed document leaves no editor behind (nor an active one).
@@ -261,14 +310,18 @@ module.exports = function createWindowApi(send, workspace) {
   });
 
   const tabKey = (tab) => (tab.input ? tab.input.uri.toString() : 'label:' + tab.label);
-  const tabState = (tab) => `${tab.isActive}|${tab.isDirty}|${tab.isPinned}|${tab.isPreview}|${tab.label}`;
+  const tabState = (tab) =>
+    `${tab.isActive}|${tab.isDirty}|${tab.isPinned}|${tab.isPreview}|${tab.label}`;
 
   const tabGroups = {
     get all() {
       return tabGroupList;
     },
     get activeTabGroup() {
-      return tabGroupList.find((group) => group.isActive) || tabGroupList[0] || { tabs: [], isActive: true, viewColumn: 1, activeTab: undefined };
+      return (
+        tabGroupList.find((group) => group.isActive) ||
+        tabGroupList[0] || { tabs: [], isActive: true, viewColumn: 1, activeTab: undefined }
+      );
     },
     onDidChangeTabs: tabsChanged.event,
     onDidChangeTabGroups: tabGroupsChanged.event,
@@ -277,30 +330,37 @@ module.exports = function createWindowApi(send, workspace) {
   // `show*Message(message, [options], ...items)`. Without items (and not
   // modal) it is a notification and resolves at once; with items, the editor
   // is asked and the chosen item comes back (the very object given).
-  const message = (type, severity) => (text, ...rest) => {
-    let options = {};
-    if (rest.length && rest[0] !== null && typeof rest[0] === 'object' && typeof rest[0].title !== 'string') {
-      options = rest.shift();
-    }
-    const items = rest.filter((item) => item !== undefined && item !== null);
-    if (items.length === 0 && !options.modal) {
-      send({ type, message: text });
-      return Promise.resolve(undefined);
-    }
-    return asker
-      .ask({
-        kind: 'message',
-        severity,
-        message: String(text),
-        detail: options.detail === undefined ? undefined : String(options.detail),
-        modal: !!options.modal,
-        items: items.map((item) => (typeof item === 'string' ? item : String(item.title))),
-      })
-      .then((answer) => {
-        const index = ((answer && answer.indices) || [])[0];
-        return index === undefined ? undefined : items[index];
-      });
-  };
+  const message =
+    (type, severity) =>
+    (text, ...rest) => {
+      let options = {};
+      if (
+        rest.length &&
+        rest[0] !== null &&
+        typeof rest[0] === 'object' &&
+        typeof rest[0].title !== 'string'
+      ) {
+        options = rest.shift();
+      }
+      const items = rest.filter((item) => item !== undefined && item !== null);
+      if (items.length === 0 && !options.modal) {
+        send({ type, message: text });
+        return Promise.resolve(undefined);
+      }
+      return asker
+        .ask({
+          kind: 'message',
+          severity,
+          message: String(text),
+          detail: options.detail === undefined ? undefined : String(options.detail),
+          modal: !!options.modal,
+          items: items.map((item) => (typeof item === 'string' ? item : String(item.title))),
+        })
+        .then((answer) => {
+          const index = ((answer && answer.indices) || [])[0];
+          return index === undefined ? undefined : items[index];
+        });
+    };
 
   // One round of an input box: the typed text, or `undefined` when dismissed.
   async function askInput(fields, validationMessage) {
@@ -364,8 +424,16 @@ module.exports = function createWindowApi(send, workspace) {
         dispose() {},
       };
       if (options && typeof options === 'object' && options.log) {
-        const format = (value) => (value instanceof Error ? value.stack || value.message : typeof value === 'string' ? value : JSON.stringify(value));
-        const level = (tag) => (message, ...args) => channel.appendLine(`[${tag}] ${[message, ...args].map(format).join(' ')}`);
+        const format = (value) =>
+          value instanceof Error
+            ? value.stack || value.message
+            : typeof value === 'string'
+              ? value
+              : JSON.stringify(value);
+        const level =
+          (tag) =>
+          (message, ...args) =>
+            channel.appendLine(`[${tag}] ${[message, ...args].map(format).join(' ')}`);
         Object.assign(channel, {
           logLevel: 2, // LogLevel.Info
           onDidChangeLogLevel: new EventEmitter().event,
@@ -431,7 +499,9 @@ module.exports = function createWindowApi(send, workspace) {
         title: options.title,
         placeholder: options.placeHolder,
       });
-      const chosen = ((answer && answer.indices) || []).map((index) => items[index]).filter((item) => item !== undefined);
+      const chosen = ((answer && answer.indices) || [])
+        .map((index) => items[index])
+        .filter((item) => item !== undefined);
       if (chosen.length === 0) {
         return undefined;
       }
@@ -472,17 +542,24 @@ module.exports = function createWindowApi(send, workspace) {
     async showTextDocument(target, columnOrOptions, preserveFocus) {
       const document = documentOf(target);
       if (!document) {
-        throw new Error(`cannot show ${(target.uri || target).toString()}: only documents the editor has opened are available`);
+        throw new Error(
+          `cannot show ${(target.uri || target).toString()}: only documents the editor has opened are available`,
+        );
       }
       const options = columnOrOptions && typeof columnOrOptions === 'object' ? columnOrOptions : {};
       const answer = await asker.ask({
         kind: 'show_document',
         uri: document.uri.toString(),
         selection: options.selection && {
-          start: { line: options.selection.start.line, character: options.selection.start.character },
+          start: {
+            line: options.selection.start.line,
+            character: options.selection.start.character,
+          },
           end: { line: options.selection.end.line, character: options.selection.end.character },
         },
-        preserve_focus: !!(options.preserveFocus !== undefined ? options.preserveFocus : preserveFocus),
+        preserve_focus: !!(options.preserveFocus !== undefined
+          ? options.preserveFocus
+          : preserveFocus),
         preview: options.preview !== false,
       });
       if (!answer || !answer.done) {
@@ -493,7 +570,12 @@ module.exports = function createWindowApi(send, workspace) {
   };
 
   function tabGroupFrom(wire, index) {
-    const group = { isActive: !!wire.active, viewColumn: index + 1, tabs: [], activeTab: undefined };
+    const group = {
+      isActive: !!wire.active,
+      viewColumn: index + 1,
+      tabs: [],
+      activeTab: undefined,
+    };
     group.tabs = wire.tabs.map((tab) => ({
       label: tab.label,
       group,
@@ -550,7 +632,8 @@ module.exports = function createWindowApi(send, workspace) {
     }
     switch (message.type) {
       case 'active_editor': {
-        const document = message.uri && workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
+        const document =
+          message.uri && workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
         activeTextEditor = document ? editorFor(document) : undefined;
         activeEditorChanged.fire(activeTextEditor);
         return true;
@@ -572,7 +655,19 @@ module.exports = function createWindowApi(send, workspace) {
     }
   }
 
-  return { handle, asker, api: { window, StatusBarAlignment, ColorThemeKind, ThemeColor, ThemeIcon, QuickPickItemKind, TabInputText } };
+  return {
+    handle,
+    asker,
+    api: {
+      window,
+      StatusBarAlignment,
+      ColorThemeKind,
+      ThemeColor,
+      ThemeIcon,
+      QuickPickItemKind,
+      TabInputText,
+    },
+  };
 };
 
 module.exports.Disposable = Disposable;

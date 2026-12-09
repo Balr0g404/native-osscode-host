@@ -13,13 +13,18 @@ function activate(context) {
 
   push(
     languages.registerDeclarationProvider(SELECTOR, {
-      provideDeclaration: (document, position) => new Location(document.uri, new Position(position.line, 0)),
+      provideDeclaration: (document, position) =>
+        new Location(document.uri, new Position(position.line, 0)),
     }),
     languages.registerImplementationProvider(SELECTOR, {
       provideImplementation: () => [new Location(other, range(1, 0, 1, 2))],
     }),
     languages.registerTypeDefinitionProvider(SELECTOR, {
-      provideTypeDefinition: () => ({ targetUri: other, targetRange: range(0, 0, 5, 0), targetSelectionRange: range(2, 1, 2, 3) }),
+      provideTypeDefinition: () => ({
+        targetUri: other,
+        targetRange: range(0, 0, 5, 0),
+        targetSelectionRange: range(2, 1, 2, 3),
+      }),
     }),
     languages.registerReferenceProvider(SELECTOR, {
       provideReferences: (document, position, context) => [
@@ -35,15 +40,41 @@ function activate(context) {
     }),
     languages.registerDocumentSymbolProvider(SELECTOR, {
       provideDocumentSymbols: () => {
-        const parent = new vscode.DocumentSymbol('Outer', 'the outer', vscode.SymbolKind.Class, range(0, 0, 5, 0), range(0, 6, 0, 11));
-        parent.children.push(new vscode.DocumentSymbol('inner', '', vscode.SymbolKind.Method, range(1, 0, 2, 0), range(1, 2, 1, 7)));
+        const parent = new vscode.DocumentSymbol(
+          'Outer',
+          'the outer',
+          vscode.SymbolKind.Class,
+          range(0, 0, 5, 0),
+          range(0, 6, 0, 11),
+        );
+        parent.children.push(
+          new vscode.DocumentSymbol(
+            'inner',
+            '',
+            vscode.SymbolKind.Method,
+            range(1, 0, 2, 0),
+            range(1, 2, 1, 7),
+          ),
+        );
         // The flat form.
-        const flat = new vscode.SymbolInformation('flat', vscode.SymbolKind.Variable, 'container', new Location(Uri.file('/work/a.txt'), range(7, 0, 7, 4)));
+        const flat = new vscode.SymbolInformation(
+          'flat',
+          vscode.SymbolKind.Variable,
+          'container',
+          new Location(Uri.file('/work/a.txt'), range(7, 0, 7, 4)),
+        );
         return [parent, flat];
       },
     }),
     languages.registerWorkspaceSymbolProvider({
-      provideWorkspaceSymbols: (query) => [new vscode.SymbolInformation('match:' + query, vscode.SymbolKind.Function, '', new Location(other, range(3, 0, 3, 5)))],
+      provideWorkspaceSymbols: (query) => [
+        new vscode.SymbolInformation(
+          'match:' + query,
+          vscode.SymbolKind.Function,
+          '',
+          new Location(other, range(3, 0, 3, 5)),
+        ),
+      ],
     }),
     languages.registerFoldingRangeProvider(SELECTOR, {
       provideFoldingRanges: () => [
@@ -54,7 +85,13 @@ function activate(context) {
     }),
     languages.registerSelectionRangeProvider(SELECTOR, {
       provideSelectionRanges: (document, positions) =>
-        positions.map((p) => new vscode.SelectionRange(range(p.line, p.character, p.line, p.character + 1), new vscode.SelectionRange(range(p.line, 0, p.line, 80)))),
+        positions.map(
+          (p) =>
+            new vscode.SelectionRange(
+              range(p.line, p.character, p.line, p.character + 1),
+              new vscode.SelectionRange(range(p.line, 0, p.line, 80)),
+            ),
+        ),
     }),
     languages.registerDocumentLinkProvider(SELECTOR, {
       provideDocumentLinks: () => [
@@ -67,7 +104,8 @@ function activate(context) {
       },
     }),
     languages.registerRenameProvider(SELECTOR, {
-      prepareRename: (document, position) => (position.line === 0 ? { range: range(0, 0, 0, 3), placeholder: 'word' } : undefined),
+      prepareRename: (document, position) =>
+        position.line === 0 ? { range: range(0, 0, 0, 3), placeholder: 'word' } : undefined,
       provideRenameEdits: (document, position, newName) => {
         const edit = new vscode.WorkspaceEdit();
         edit.replace(document.uri, range(0, 0, 0, 3), newName);
@@ -79,8 +117,14 @@ function activate(context) {
       {
         provideSignatureHelp: (document, position, token, context) => {
           const help = new vscode.SignatureHelp();
-          const signature = new vscode.SignatureInformation('f(a, b)', new vscode.MarkdownString('**f** does things'));
-          signature.parameters.push(new vscode.ParameterInformation('a', 'first'), new vscode.ParameterInformation([5, 6]));
+          const signature = new vscode.SignatureInformation(
+            'f(a, b)',
+            new vscode.MarkdownString('**f** does things'),
+          );
+          signature.parameters.push(
+            new vscode.ParameterInformation('a', 'first'),
+            new vscode.ParameterInformation([5, 6]),
+          );
           help.signatures.push(signature);
           help.activeParameter = context.triggerCharacter === ',' ? 1 : 0;
           help.activeSignature = 0;
@@ -91,13 +135,21 @@ function activate(context) {
     ),
     languages.registerOnTypeFormattingEditProvider(
       SELECTOR,
-      { provideOnTypeFormattingEdits: (document, position, ch) => [vscode.TextEdit.insert(position, `<${ch}>`)] },
+      {
+        provideOnTypeFormattingEdits: (document, position, ch) => [
+          vscode.TextEdit.insert(position, `<${ch}>`),
+        ],
+      },
       ';',
       '}',
     ),
     languages.registerCodeLensProvider(SELECTOR, {
       provideCodeLenses: () => [
-        new vscode.CodeLens(range(0, 0, 0, 1), { command: 'lens.run', title: 'Run', arguments: [1, 'a'] }),
+        new vscode.CodeLens(range(0, 0, 0, 1), {
+          command: 'lens.run',
+          title: 'Run',
+          arguments: [1, 'a'],
+        }),
         new vscode.CodeLens(range(2, 0, 2, 1)), // resolved lazily
       ],
       resolveCodeLens: (lens) => {
@@ -107,7 +159,11 @@ function activate(context) {
     }),
     languages.registerInlayHintsProvider(SELECTOR, {
       provideInlayHints: (document, within) => {
-        const hint = new vscode.InlayHint(new Position(within.start.line, 4), [new vscode.InlayHintLabelPart(': '), new vscode.InlayHintLabelPart('number')], vscode.InlayHintKind.Type);
+        const hint = new vscode.InlayHint(
+          new Position(within.start.line, 4),
+          [new vscode.InlayHintLabelPart(': '), new vscode.InlayHintLabelPart('number')],
+          vscode.InlayHintKind.Type,
+        );
         hint.paddingLeft = true;
         hint.tooltip = 'a number';
         hint.textEdits = [vscode.TextEdit.insert(new Position(within.start.line, 4), ': number')];
@@ -116,7 +172,10 @@ function activate(context) {
     }),
     languages.registerInlineCompletionItemProvider(SELECTOR, {
       provideInlineCompletionItems: (document, position, context) => [
-        new vscode.InlineCompletionItem('suggested' + context.triggerKind, range(position.line, 0, position.line, position.character)),
+        new vscode.InlineCompletionItem(
+          'suggested' + context.triggerKind,
+          range(position.line, 0, position.line, position.character),
+        ),
         new vscode.InlineCompletionItem(new vscode.SnippetString('snip$1')),
       ],
     }),
@@ -128,12 +187,20 @@ function activate(context) {
       ],
     }),
     languages.registerLinkedEditingRangeProvider(SELECTOR, {
-      provideLinkedEditingRanges: (document, position) => new vscode.LinkedEditingRanges([range(position.line, 1, position.line, 4), range(position.line, 8, position.line, 11)], /[a-z]+/),
+      provideLinkedEditingRanges: (document, position) =>
+        new vscode.LinkedEditingRanges(
+          [range(position.line, 1, position.line, 4), range(position.line, 8, position.line, 11)],
+          /[a-z]+/,
+        ),
     }),
     languages.registerColorProvider(SELECTOR, {
-      provideDocumentColors: () => [new vscode.ColorInformation(range(0, 0, 0, 7), new vscode.Color(1, 0, 0.5, 1))],
+      provideDocumentColors: () => [
+        new vscode.ColorInformation(range(0, 0, 0, 7), new vscode.Color(1, 0, 0.5, 1)),
+      ],
       provideColorPresentations: (color, context) => {
-        const presentation = new vscode.ColorPresentation(`rgb(${Math.round(color.red * 255)}, ${Math.round(color.green * 255)}, ${Math.round(color.blue * 255)})`);
+        const presentation = new vscode.ColorPresentation(
+          `rgb(${Math.round(color.red * 255)}, ${Math.round(color.green * 255)}, ${Math.round(color.blue * 255)})`,
+        );
         presentation.textEdit = vscode.TextEdit.replace(context.range, presentation.label);
         return [presentation];
       },
@@ -153,23 +220,80 @@ function activate(context) {
     ),
     languages.registerDocumentRangeSemanticTokensProvider(
       SELECTOR,
-      { provideDocumentRangeSemanticTokens: () => new vscode.SemanticTokens(new Uint32Array([3, 1, 2, 1, 0])) },
+      {
+        provideDocumentRangeSemanticTokens: () =>
+          new vscode.SemanticTokens(new Uint32Array([3, 1, 2, 1, 0])),
+      },
       legend,
     ),
     languages.registerCallHierarchyProvider(SELECTOR, {
       prepareCallHierarchy: (document, position) =>
-        new vscode.CallHierarchyItem(vscode.SymbolKind.Function, 'main', 'file', document.uri, range(0, 0, 3, 0), range(0, 0, 0, 4)),
+        new vscode.CallHierarchyItem(
+          vscode.SymbolKind.Function,
+          'main',
+          'file',
+          document.uri,
+          range(0, 0, 3, 0),
+          range(0, 0, 0, 4),
+        ),
       provideCallHierarchyIncomingCalls: (item) => [
-        new vscode.CallHierarchyIncomingCall(new vscode.CallHierarchyItem(vscode.SymbolKind.Function, 'caller of ' + item.name, '', other, range(0, 0, 1, 0), range(0, 0, 0, 6)), [range(0, 1, 0, 2)]),
+        new vscode.CallHierarchyIncomingCall(
+          new vscode.CallHierarchyItem(
+            vscode.SymbolKind.Function,
+            'caller of ' + item.name,
+            '',
+            other,
+            range(0, 0, 1, 0),
+            range(0, 0, 0, 6),
+          ),
+          [range(0, 1, 0, 2)],
+        ),
       ],
       provideCallHierarchyOutgoingCalls: (item) => [
-        new vscode.CallHierarchyOutgoingCall(new vscode.CallHierarchyItem(vscode.SymbolKind.Function, 'callee of ' + item.name, '', other, range(4, 0, 5, 0), range(4, 0, 4, 6)), [range(1, 1, 1, 3)]),
+        new vscode.CallHierarchyOutgoingCall(
+          new vscode.CallHierarchyItem(
+            vscode.SymbolKind.Function,
+            'callee of ' + item.name,
+            '',
+            other,
+            range(4, 0, 5, 0),
+            range(4, 0, 4, 6),
+          ),
+          [range(1, 1, 1, 3)],
+        ),
       ],
     }),
     languages.registerTypeHierarchyProvider(SELECTOR, {
-      prepareTypeHierarchy: (document) => [new vscode.TypeHierarchyItem(vscode.SymbolKind.Class, 'Dog', '', document.uri, range(0, 0, 4, 0), range(0, 6, 0, 9))],
-      provideTypeHierarchySupertypes: (item) => [new vscode.TypeHierarchyItem(vscode.SymbolKind.Class, 'Animal (super of ' + item.name + ')', '', other, range(0, 0, 1, 0), range(0, 0, 0, 6))],
-      provideTypeHierarchySubtypes: (item) => [new vscode.TypeHierarchyItem(vscode.SymbolKind.Class, 'Puppy (sub of ' + item.name + ')', '', other, range(2, 0, 3, 0), range(2, 0, 2, 5))],
+      prepareTypeHierarchy: (document) => [
+        new vscode.TypeHierarchyItem(
+          vscode.SymbolKind.Class,
+          'Dog',
+          '',
+          document.uri,
+          range(0, 0, 4, 0),
+          range(0, 6, 0, 9),
+        ),
+      ],
+      provideTypeHierarchySupertypes: (item) => [
+        new vscode.TypeHierarchyItem(
+          vscode.SymbolKind.Class,
+          'Animal (super of ' + item.name + ')',
+          '',
+          other,
+          range(0, 0, 1, 0),
+          range(0, 0, 0, 6),
+        ),
+      ],
+      provideTypeHierarchySubtypes: (item) => [
+        new vscode.TypeHierarchyItem(
+          vscode.SymbolKind.Class,
+          'Puppy (sub of ' + item.name + ')',
+          '',
+          other,
+          range(2, 0, 3, 0),
+          range(2, 0, 2, 5),
+        ),
+      ],
     }),
   );
 }

@@ -1,4 +1,4 @@
-# cargo-about configuration (PLAN.md §9): generates THIRD_PARTY_NOTICES.md
+# cargo-about configuration (docs/PLAN.md §9): generates THIRD_PARTY_NOTICES.md
 # from `about.hbs`. Regenerate after any dependency change with
 #
 #     cargo about generate --offline --fail -o THIRD_PARTY_NOTICES.md about.hbs

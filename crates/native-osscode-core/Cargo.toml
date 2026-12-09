@@ -3,6 +3,8 @@ name = "native-osscode-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Extension host core: routes runtime messages to an EditorHost (native-osscode-host)."
 

@@ -201,9 +201,10 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
             | Ask::SetLanguage { .. },
             Answer::Done(done),
         ) => WireAnswer::Done { done: *done },
-        (Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. }, Answer::Text(text)) => {
-            WireAnswer::Text { text: text.clone() }
-        }
+        (
+            Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. },
+            Answer::Text(text),
+        ) => WireAnswer::Text { text: text.clone() },
         _ => wire_dismissed(question),
     }
 }
@@ -257,4 +258,3 @@ fn wire_tab(tab: &Tab) -> WireTab {
         preview: tab.preview,
     }
 }
-

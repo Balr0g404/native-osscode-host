@@ -16,19 +16,44 @@ function activate(context) {
   let counter = 1;
   const legend = new vscode.SemanticTokensLegend(['word']);
 
-  const lensRegistration = languages.registerCodeLensProvider('plaintext', { onDidChangeCodeLenses: lenses.event, provideCodeLenses: () => [] });
+  const lensRegistration = languages.registerCodeLensProvider('plaintext', {
+    onDidChangeCodeLenses: lenses.event,
+    provideCodeLenses: () => [],
+  });
   context.subscriptions.push(
     lensRegistration,
-    languages.registerInlayHintsProvider('plaintext', { onDidChangeInlayHints: hints.event, provideInlayHints: () => [] }),
-    languages.registerDocumentSemanticTokensProvider('plaintext', { onDidChangeSemanticTokens: tokens.event, provideDocumentSemanticTokens: () => undefined }, legend),
-    languages.registerFoldingRangeProvider('plaintext', { onDidChangeFoldingRanges: folding.event, provideFoldingRanges: () => [] }),
+    languages.registerInlayHintsProvider('plaintext', {
+      onDidChangeInlayHints: hints.event,
+      provideInlayHints: () => [],
+    }),
+    languages.registerDocumentSemanticTokensProvider(
+      'plaintext',
+      { onDidChangeSemanticTokens: tokens.event, provideDocumentSemanticTokens: () => undefined },
+      legend,
+    ),
+    languages.registerFoldingRangeProvider('plaintext', {
+      onDidChangeFoldingRanges: folding.event,
+      provideFoldingRanges: () => [],
+    }),
     workspace.registerTextDocumentContentProvider('virt', {
       onDidChange: virtualChanged.event,
       provideTextDocumentContent: (uri) => `content of ${uri.path} #${counter}`,
     }),
-    languages.onDidChangeDiagnostics((e) => report('diagnostics', { uris: e.uris.map((u) => u.toString()) })),
-    workspace.onDidChangeTextDocument((e) => report('changed', { uri: e.document.uri.toString(), text: e.document.getText(), version: e.document.version })),
-    workspace.onDidOpenTextDocument((d) => d.uri.scheme === 'virt' && report('opened', { uri: d.uri.toString(), text: d.getText(), languageId: d.languageId })),
+    languages.onDidChangeDiagnostics((e) =>
+      report('diagnostics', { uris: e.uris.map((u) => u.toString()) }),
+    ),
+    workspace.onDidChangeTextDocument((e) =>
+      report('changed', {
+        uri: e.document.uri.toString(),
+        text: e.document.getText(),
+        version: e.document.version,
+      }),
+    ),
+    workspace.onDidOpenTextDocument(
+      (d) =>
+        d.uri.scheme === 'virt' &&
+        report('opened', { uri: d.uri.toString(), text: d.getText(), languageId: d.languageId }),
+    ),
 
     commands.registerCommand('events.fire', () => {
       // Several changes in one turn are one message.
@@ -44,14 +69,20 @@ function activate(context) {
       const b = Uri.file('/work/b.txt');
       const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), 'x');
       collection.set(a, [diagnostic]);
-      collection.set([[a, [diagnostic]], [b, [diagnostic]]]);
+      collection.set([
+        [a, [diagnostic]],
+        [b, [diagnostic]],
+      ]);
       collection.delete(b);
       collection.clear();
       collection.dispose();
     }),
     commands.registerCommand('events.openVirtual', async () => {
       const document = await workspace.openTextDocument(Uri.parse('virt:/doc'));
-      report('read', { text: document.getText(), open: workspace.textDocuments.some((d) => d === document) });
+      report('read', {
+        text: document.getText(),
+        open: workspace.textDocuments.some((d) => d === document),
+      });
     }),
     commands.registerCommand('events.changeVirtual', () => {
       counter += 1;
@@ -108,7 +139,10 @@ function activate(context) {
     }),
     commands.registerCommand('events.textOf', (uri) => {
       const document = workspace.textDocuments.find((d) => d.uri.toString() === uri);
-      report('textOf', { text: document && document.getText(), version: document && document.version });
+      report('textOf', {
+        text: document && document.getText(),
+        version: document && document.version,
+      });
     }),
   );
 }

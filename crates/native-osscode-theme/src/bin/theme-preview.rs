@@ -1,7 +1,7 @@
 //! `theme-preview [--json] [--no-color] <extension folder or .vsix>...`
 //!
 //! Loads every theme an extension contributes, natively (no Node or Deno),
-//! and prints what an editor would get from it (PLAN.md §16, M9):
+//! and prints what an editor would get from it (docs/PLAN.md §16, M9):
 //! - color themes: how many of the theme's color ids map onto editor
 //!   surfaces, swatches of the main ones, the syntax highlight names in
 //!   their colors;

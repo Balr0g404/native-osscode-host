@@ -1,4 +1,4 @@
-//! Resident set size (RSS) measurement for a running process (PLAN.md §22,
+//! Resident set size (RSS) measurement for a running process (docs/PLAN.md §22,
 //! §33). No dependency is added for this — each OS is read the way its own
 //! tooling already exposes it, shelled out to rather than linked against,
 //! matching the rest of the workspace's zero-dependency-beyond-serde stance.
@@ -11,7 +11,7 @@ use std::process::Command;
 ///
 /// Only the Linux path (`/proc/<pid>/status`) has actually been run; the
 /// macOS (`ps`) and Windows (`Get-Process`) paths are implemented but
-/// unverified — PLAN.md §7's "declare Tested only once covered by CI"
+/// unverified — docs/PLAN.md §7's "declare Tested only once covered by CI"
 /// applies here as much as to a runtime.
 pub fn read_rss_kb(os: Os, pid: u32) -> Option<u64> {
     match os {

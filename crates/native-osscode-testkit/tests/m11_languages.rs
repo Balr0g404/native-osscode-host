@@ -1,4 +1,4 @@
-//! M11 (PLAN.md §29): `vscode.languages` end to end against real runtimes,
+//! M11 (docs/PLAN.md §29): `vscode.languages` end to end against real runtimes,
 //! using fixtures/language-features: diagnostics pushed to the editor, and
 //! completion, hover, definition and formatting providers the editor asks.
 
@@ -152,6 +152,7 @@ fn node_command_results() {
 
 #[test]
 fn deno_command_results() {
+    native_osscode_testkit::require!(Deno);
     command_results(&deno_runtime());
 }
 
@@ -250,6 +251,7 @@ fn node_diagnostics() {
 
 #[test]
 fn deno_diagnostics() {
+    native_osscode_testkit::require!(Deno);
     diagnostics(&deno_runtime());
 }
 
@@ -260,6 +262,7 @@ fn node_completion() {
 
 #[test]
 fn deno_completion() {
+    native_osscode_testkit::require!(Deno);
     completion(&deno_runtime());
 }
 
@@ -270,6 +273,7 @@ fn node_hover_and_definition() {
 
 #[test]
 fn deno_hover_and_definition() {
+    native_osscode_testkit::require!(Deno);
     hover_and_definition(&deno_runtime());
 }
 
@@ -280,5 +284,6 @@ fn node_formatting() {
 
 #[test]
 fn deno_formatting() {
+    native_osscode_testkit::require!(Deno);
     formatting(&deno_runtime());
 }

@@ -1,4 +1,4 @@
-//! M12 (PLAN.md §29), continued: two real language-client extensions, run
+//! M12 (docs/PLAN.md §29), continued: two real language-client extensions, run
 //! from their unmodified VSIX packages with their real servers —
 //! redhat.vscode-yaml 1.24.0 (yaml-language-server) and
 //! dbaeumer.vscode-eslint 3.0.34 (with the ESLint of
@@ -164,12 +164,8 @@ fn yaml_language_server_reports_diagnostics_and_formats() {
 
 #[test]
 fn eslint_server_reports_diagnostics_and_quick_fixes() {
+    native_osscode_testkit::require!(EslintProject);
     let project = fixture_dir("eslint-project");
-    assert!(
-        project.join("node_modules/eslint/package.json").is_file(),
-        "run `npm ci` in {} first",
-        project.display()
-    );
     let scratch = TempDir::new("eslint");
     let (mut host, report) = launch("dbaeumer.vscode-eslint-3.0.34.vsix", &project, &scratch);
     // Terminals and task providers are hosted since the API-surface work, so

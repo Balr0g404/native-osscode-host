@@ -1,4 +1,4 @@
-//! The compatibility report (PLAN.md §13–14): what an extension needs set
+//! The compatibility report (docs/PLAN.md §13–14): what an extension needs set
 //! against what the host provides, on separate axes — API coverage,
 //! runtimes, platforms, contributions, blockers, analysis confidence — and
 //! a status that favours critical dependencies over a global score.
@@ -61,7 +61,7 @@ const HOST_ACTIVATION: &[&str] = &[
     "workspaceContains",
 ];
 
-/// (OS, CPU) targets of PLAN.md §31, and the CPU CI runs each OS on.
+/// (OS, CPU) targets of docs/PLAN.md §31, and the CPU CI runs each OS on.
 const TARGETS: &[(Os, &str)] = &[
     (Os::Linux, "x86_64"),
     (Os::Linux, "aarch64"),
@@ -157,7 +157,7 @@ impl HostSupport {
     }
 }
 
-/// Overall verdict (PLAN.md §13).
+/// Overall verdict (docs/PLAN.md §13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -203,7 +203,7 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Support level of one thing (PLAN.md §27).
+/// Support level of one thing (docs/PLAN.md §27).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
@@ -306,7 +306,7 @@ pub struct ApiUsage {
 }
 
 /// Distinct APIs used and how many the host implements. Not a probability
-/// that the extension works (PLAN.md §13).
+/// that the extension works (docs/PLAN.md §13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ApiCoverage {
     pub apis: Vec<ApiUsage>,
@@ -366,7 +366,7 @@ pub struct CompatibilityReport {
     pub id: String,
     pub version: String,
     pub display_name: Option<String>,
-    /// `declarative`, `executable` or `hybrid` (PLAN.md §5).
+    /// `declarative`, `executable` or `hybrid` (docs/PLAN.md §5).
     pub extension_type: String,
     pub status: Status,
     /// Capability blockers are present (status `PARTIAL / BLOCKED`).
@@ -384,7 +384,7 @@ pub struct CompatibilityReport {
     /// The activation events VS Code would use; empty without desktop code.
     pub activation: Vec<ActivationFit>,
     pub blockers: Vec<Blocker>,
-    /// Runtime observation (PLAN.md §12 C) comes with the compatibility
+    /// Runtime observation (docs/PLAN.md §12 C) comes with the compatibility
     /// database (M20); always `None` for now.
     pub observed: Option<String>,
     /// `vscode.d.ts` version the APIs were checked against.
@@ -932,7 +932,7 @@ fn build(
     // Hard blockers: it cannot work here.
     if scan.workbench_markers.iter().next().is_some() && scan.api_uses.contains_key("env.appRoot") {
         blockers.push(hard(
-            "modifies VS Code's own workbench files, which this host does not have (PLAN.md §17)"
+            "modifies VS Code's own workbench files, which this host does not have (docs/PLAN.md §17)"
                 .into(),
         ));
     }
@@ -973,7 +973,7 @@ fn build(
         && contribution_gaps.len() == contributions.len()
     {
         blockers.push(hard(format!(
-            "nothing it contributes is supported yet: {} (native loaders arrive with PLAN.md M9)",
+            "nothing it contributes is supported yet: {} (native loaders arrive with docs/PLAN.md M9)",
             contribution_gaps.join(", ")
         )));
     }
@@ -1166,7 +1166,7 @@ impl CompatibilityReport {
         serde_json::to_string_pretty(self).expect("the report serializes")
     }
 
-    /// The layout of PLAN.md §13's example.
+    /// The layout of docs/PLAN.md §13's example.
     pub fn to_text(&self) -> String {
         use std::fmt::Write;
         let mut out = String::new();
@@ -1582,7 +1582,7 @@ mod tests {
 
     #[test]
     fn registering_what_the_host_cannot_host_blocks() {
-        // PLAN.md §14: high coverage does not help if the core feature is
+        // docs/PLAN.md §14: high coverage does not help if the core feature is
         // a WebView or a formatter.
         for (api, capability) in [
             (
@@ -1713,7 +1713,7 @@ mod tests {
 
     #[test]
     fn workbench_patching_is_unsupported() {
-        // PLAN.md §17.
+        // docs/PLAN.md §17.
         let report = Extension::code(
             "const v = require('vscode'); \
              require('fs').writeFileSync(require('path').join(v.env.appRoot, \

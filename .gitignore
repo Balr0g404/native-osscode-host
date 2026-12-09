@@ -12,3 +12,4 @@ fixtures/native-addon/build/
 # (M4: exercising npm/node_modules resolution without network access in CI).
 !fixtures/npm-dependency/node_modules/
 !fixtures/npm-dependency/node_modules/**
+.ruff_cache/

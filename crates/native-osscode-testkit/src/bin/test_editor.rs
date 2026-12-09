@@ -1,4 +1,4 @@
-//! Manual runnable demo for PLAN.md §29: "VS Code Hello World → Node →
+//! Manual runnable demo for docs/PLAN.md §29: "VS Code Hello World → Node →
 //! fake vscode API → JSON Lines → Rust TestEditor", going through the M2
 //! abstractions (Platform, ExtensionRuntime, Transport, EditorHost).
 //!

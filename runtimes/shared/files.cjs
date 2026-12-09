@@ -24,17 +24,58 @@ const WATCHER_SKIPS = new Set(['.git', 'node_modules', '.hg', '.svn', 'target', 
 // Language ids by extension, for documents read from disk. The editor knows
 // better when it opened the file; this is the fallback.
 const LANGUAGE_BY_EXTENSION = {
-  '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascriptreact',
-  '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'typescriptreact',
-  '.json': 'json', '.jsonc': 'jsonc', '.md': 'markdown', '.markdown': 'markdown', '.html': 'html', '.htm': 'html',
-  '.css': 'css', '.scss': 'scss', '.less': 'less', '.py': 'python', '.rs': 'rust', '.go': 'go', '.java': 'java',
-  '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cc': 'cpp', '.hpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby', '.php': 'php',
-  '.sh': 'shellscript', '.bash': 'shellscript', '.yml': 'yaml', '.yaml': 'yaml', '.toml': 'toml', '.xml': 'xml',
-  '.sql': 'sql', '.lua': 'lua', '.swift': 'swift', '.kt': 'kotlin', '.vue': 'vue', '.svelte': 'svelte',
+  '.js': 'javascript',
+  '.mjs': 'javascript',
+  '.cjs': 'javascript',
+  '.jsx': 'javascriptreact',
+  '.ts': 'typescript',
+  '.mts': 'typescript',
+  '.cts': 'typescript',
+  '.tsx': 'typescriptreact',
+  '.json': 'json',
+  '.jsonc': 'jsonc',
+  '.md': 'markdown',
+  '.markdown': 'markdown',
+  '.html': 'html',
+  '.htm': 'html',
+  '.css': 'css',
+  '.scss': 'scss',
+  '.less': 'less',
+  '.py': 'python',
+  '.rs': 'rust',
+  '.go': 'go',
+  '.java': 'java',
+  '.c': 'c',
+  '.h': 'c',
+  '.cpp': 'cpp',
+  '.cc': 'cpp',
+  '.hpp': 'cpp',
+  '.cs': 'csharp',
+  '.rb': 'ruby',
+  '.php': 'php',
+  '.sh': 'shellscript',
+  '.bash': 'shellscript',
+  '.yml': 'yaml',
+  '.yaml': 'yaml',
+  '.toml': 'toml',
+  '.xml': 'xml',
+  '.sql': 'sql',
+  '.lua': 'lua',
+  '.swift': 'swift',
+  '.kt': 'kotlin',
+  '.vue': 'vue',
+  '.svelte': 'svelte',
   '.txt': 'plaintext',
 };
 
-const DEFAULT_FILES_EXCLUDE = ['**/.git', '**/.svn', '**/.hg', '**/CVS', '**/.DS_Store', '**/Thumbs.db'];
+const DEFAULT_FILES_EXCLUDE = [
+  '**/.git',
+  '**/.svn',
+  '**/.hg',
+  '**/CVS',
+  '**/.DS_Store',
+  '**/Thumbs.db',
+];
 
 module.exports = function addFiles(api, internals) {
   const { workspace } = api;
@@ -49,18 +90,25 @@ module.exports = function addFiles(api, internals) {
     if (exclude === null) return [];
     if (exclude === undefined) {
       const configured = workspace.getConfiguration('files').get('exclude');
-      const patterns = configured && typeof configured === 'object'
-        ? Object.entries(configured).filter(([, on]) => on === true).map(([glob]) => glob)
-        : [];
+      const patterns =
+        configured && typeof configured === 'object'
+          ? Object.entries(configured)
+              .filter(([, on]) => on === true)
+              .map(([glob]) => glob)
+          : [];
       return patterns.length ? patterns : DEFAULT_FILES_EXCLUDE;
     }
     return [exclude];
   }
 
-  const isExcluded = (patterns, fsPath, root) => patterns.some((pattern) => matches(pattern, fsPath, root));
+  const isExcluded = (patterns, fsPath, root) =>
+    patterns.some((pattern) => matches(pattern, fsPath, root));
 
   async function findFiles(include, exclude, maxResults, token) {
-    const limit = Math.min(maxResults === undefined ? DEFAULT_MAX_RESULTS : Math.max(0, maxResults), DEFAULT_MAX_RESULTS);
+    const limit = Math.min(
+      maxResults === undefined ? DEFAULT_MAX_RESULTS : Math.max(0, maxResults),
+      DEFAULT_MAX_RESULTS,
+    );
     const excluded = excludePatterns(exclude);
     const results = [];
     if (limit === 0) return results;
@@ -109,14 +157,18 @@ module.exports = function addFiles(api, internals) {
       if (watchedDirectories.size >= MAX_WATCHED_DIRECTORIES) {
         if (!warnedAboutLimit) {
           warnedAboutLimit = true;
-          process.stderr.write(`file watchers: more than ${MAX_WATCHED_DIRECTORIES} directories; the rest are not watched\n`);
+          process.stderr.write(
+            `file watchers: more than ${MAX_WATCHED_DIRECTORIES} directories; the rest are not watched\n`,
+          );
         }
         return null;
       }
       let fsWatcher;
       try {
         fsWatcher = nodeFs.watch(directory, { persistent: false }, (event, name) => {
-          if (name) for (const each of [...watched.listeners]) each(event, nodePath.join(directory, String(name)));
+          if (name)
+            for (const each of [...watched.listeners])
+              each(event, nodePath.join(directory, String(name)));
         });
         fsWatcher.on('error', () => {});
       } catch {
@@ -139,7 +191,12 @@ module.exports = function addFiles(api, internals) {
     };
   }
 
-  function createFileSystemWatcher(globPattern, ignoreCreateEvents, ignoreChangeEvents, ignoreDeleteEvents) {
+  function createFileSystemWatcher(
+    globPattern,
+    ignoreCreateEvents,
+    ignoreChangeEvents,
+    ignoreDeleteEvents,
+  ) {
     const created = new EventEmitter();
     const changed = new EventEmitter();
     const deleted = new EventEmitter();
@@ -148,7 +205,8 @@ module.exports = function addFiles(api, internals) {
     let disposed = false;
     const known = new Set(); // files seen, to tell created from changed
     // A watcher that names a skipped directory (`**/node_modules/**`) wants it.
-    const patternText = typeof globPattern === 'string' ? globPattern : String(globPattern.pattern || '');
+    const patternText =
+      typeof globPattern === 'string' ? globPattern : String(globPattern.pattern || '');
     const skipped = (name) => WATCHER_SKIPS.has(name) && !patternText.includes(name);
 
     const base = globPattern instanceof RelativePattern ? [globPattern.baseUri.fsPath] : roots();
@@ -245,7 +303,14 @@ module.exports = function addFiles(api, internals) {
   // untitled document.
   workspace.openTextDocument = async function openTextDocument(target) {
     const virtual = workspace._virtualDocuments;
-    if (target === undefined || (target && typeof target === 'object' && !target.scheme && !target.uri && ('content' in target || 'language' in target))) {
+    if (
+      target === undefined ||
+      (target &&
+        typeof target === 'object' &&
+        !target.scheme &&
+        !target.uri &&
+        ('content' in target || 'language' in target))
+    ) {
       const options = target || {};
       const uri = Uri.from({ scheme: 'untitled', path: `Untitled-${++untitled.count}` });
       return virtual.open(uri, options.content || '', options.language || 'plaintext');
@@ -262,10 +327,12 @@ module.exports = function addFiles(api, internals) {
         throw new Error(`cannot open ${uri.toString()}: file not found`);
       }
       if (!stats.isFile()) throw new Error(`cannot open ${uri.toString()}: not a file`);
-      if (stats.size > MAX_DOCUMENT_BYTES) throw new Error(`cannot open ${uri.toString()}: larger than ${MAX_DOCUMENT_BYTES} bytes`);
+      if (stats.size > MAX_DOCUMENT_BYTES)
+        throw new Error(`cannot open ${uri.toString()}: larger than ${MAX_DOCUMENT_BYTES} bytes`);
       const buffer = await nodeFs.promises.readFile(uri.fsPath);
       if (buffer.includes(0)) throw new Error(`cannot open ${uri.toString()}: it is a binary file`);
-      const language = LANGUAGE_BY_EXTENSION[nodePath.extname(uri.fsPath).toLowerCase()] || 'plaintext';
+      const language =
+        LANGUAGE_BY_EXTENSION[nodePath.extname(uri.fsPath).toLowerCase()] || 'plaintext';
       return virtual.open(uri, buffer.toString('utf8'), language);
     }
   };

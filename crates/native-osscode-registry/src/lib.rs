@@ -1,4 +1,4 @@
-//! Extension registries (PLAN.md §10, M19): Open VSX, or any server that
+//! Extension registries (docs/PLAN.md §10, M19): Open VSX, or any server that
 //! speaks its API (a private registry, a mirror).
 //!
 //! What this crate does, and does not:

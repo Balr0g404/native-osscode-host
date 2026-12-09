@@ -1,4 +1,4 @@
-//! Node reference runtime (PLAN.md §6): runs `runtimes/node/host.js`, which
+//! Node reference runtime (docs/PLAN.md §6): runs `runtimes/node/host.js`, which
 //! shims the `vscode` module and speaks JSON Lines on stdin/stdout.
 
 use crate::{
@@ -55,7 +55,7 @@ impl NodeRuntime {
     }
 
     /// Uses a specific `node` binary instead of the one on `PATH` (e.g. a
-    /// runtime bundled with the application, PLAN.md §30).
+    /// runtime bundled with the application, docs/PLAN.md §30).
     pub fn with_executable(mut self, executable: impl Into<PathBuf>) -> Self {
         self.executable = Some(executable.into());
         self

@@ -1,0 +1,15 @@
+name: Feature request
+description: A VS Code API, editor integration or capability the host lacks.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: The problem to solve, and the extensions or editors it matters for.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work

@@ -1,5 +1,5 @@
 //! Activation events (`activationEvents`): what makes VS Code start an
-//! extension's code (PLAN.md §23: the runtime starts only when one fires).
+//! extension's code (docs/PLAN.md §23: the runtime starts only when one fires).
 
 use std::fmt;
 

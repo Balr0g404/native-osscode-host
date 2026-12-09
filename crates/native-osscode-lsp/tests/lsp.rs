@@ -825,7 +825,10 @@ fn a_message_without_buttons_is_a_notification_even_for_a_client_that_answers() 
     assert_eq!(response["result"], "sent", "{response}");
     let shown = client.notification("window/showMessage");
     assert!(
-        shown["message"].as_str().unwrap().contains("just so you know"),
+        shown["message"]
+            .as_str()
+            .unwrap()
+            .contains("just so you know"),
         "{shown}"
     );
     assert!(client.questions.is_empty(), "{:?}", client.questions);
@@ -883,7 +886,10 @@ fn an_added_folder_can_start_an_extension_that_waits_for_a_file() {
     let mut client = Client::start_in("added", "workspace-contains", &uri(&without), json!({}));
     let asked = || json!({ "command": "workspaceContains.alive" });
     let response = client.request("workspace/executeCommand", asked());
-    assert!(response.get("error").is_some(), "not started yet: {response}");
+    assert!(
+        response.get("error").is_some(),
+        "not started yet: {response}"
+    );
     client.notify(
         "workspace/didChangeWorkspaceFolders",
         json!({ "event": { "added": [{ "uri": uri(&with), "name": "more" }], "removed": [] } }),

@@ -41,16 +41,12 @@ pub(crate) fn folders_contain_before(
             .all(|part| matches!(part, std::path::Component::Normal(_)));
         return !relative.is_empty()
             && inside
-            && folders
-                .iter()
-                .any(|folder| folder.join(relative).exists());
+            && folders.iter().any(|folder| folder.join(relative).exists());
     }
     let Some(glob) = Glob::new(pattern.trim_start_matches("./")) else {
         return false;
     };
-    folders
-        .iter()
-        .any(|folder| search(folder, &glob, deadline))
+    folders.iter().any(|folder| search(folder, &glob, deadline))
 }
 
 fn search(root: &Path, glob: &Glob, deadline: Instant) -> bool {
@@ -96,10 +92,22 @@ mod tests {
     #[test]
     fn a_plain_path_cannot_leave_the_folder() {
         let folder = scratch("escape");
-        assert!(folders_contain(&[folder.clone()], "package.json"));
-        assert!(!folders_contain(&[folder.clone()], "/etc/passwd"));
-        assert!(!folders_contain(&[folder.clone()], "../Cargo.toml"));
-        assert!(!folders_contain(&[folder.clone()], "src/../../x"));
+        assert!(folders_contain(
+            std::slice::from_ref(&folder),
+            "package.json"
+        ));
+        assert!(!folders_contain(
+            std::slice::from_ref(&folder),
+            "/etc/passwd"
+        ));
+        assert!(!folders_contain(
+            std::slice::from_ref(&folder),
+            "../Cargo.toml"
+        ));
+        assert!(!folders_contain(
+            std::slice::from_ref(&folder),
+            "src/../../x"
+        ));
         std::fs::remove_dir_all(folder).ok();
     }
 
@@ -135,7 +143,10 @@ mod tests {
         let folders = [folder.clone()];
         assert!(folders_contain(&folders, "**/*.rs"));
         assert!(folders_contain(&folders, "**/lib.{rs,go}"));
-        assert!(!folders_contain(&folders, "**/*.vue"), "node_modules is skipped");
+        assert!(
+            !folders_contain(&folders, "**/*.vue"),
+            "node_modules is skipped"
+        );
         assert!(!folders_contain(&folders, "**/*.py"));
         assert!(!folders_contain(&[], "**/*.rs"));
         std::fs::remove_dir_all(folder).ok();

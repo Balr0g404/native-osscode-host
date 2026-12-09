@@ -1,4 +1,4 @@
-//! M12 (PLAN.md §29): the first real extension, end to end —
+//! M12 (docs/PLAN.md §29): the first real extension, end to end —
 //!
 //! ```text
 //! VSIX → Compatibility Analyzer → runtime selection → ExtensionHost

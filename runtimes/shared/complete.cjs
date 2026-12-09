@@ -2,7 +2,7 @@
 
 const { killGroup, trackGroup } = require('./process-groups.cjs');
 
-// The rest of the `vscode` API surface (PLAN.md): what `workspace.cjs`,
+// The rest of the `vscode` API surface (docs/PLAN.md): what `workspace.cjs`,
 // `languages.cjs`, `window.cjs` and `environment.cjs` leave out. Installed
 // by both mini-hosts after the main shim, before the generated data classes.
 //
@@ -28,7 +28,10 @@ const addFiles = require('./files.cjs');
 const commandResult = require('./command-result.cjs');
 
 const MAX_TERMINALS = 32;
-const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: new EventEmitter().event });
+const NEVER_CANCELLED = Object.freeze({
+  isCancellationRequested: false,
+  onCancellationRequested: new EventEmitter().event,
+});
 
 const noop = () => {};
 const disposable = () => new Disposable(noop);
@@ -49,7 +52,10 @@ function createTerminals(send) {
     if (terminals.length >= MAX_TERMINALS) {
       throw new Error(`too many terminals are open (${MAX_TERMINALS})`);
     }
-    const options = typeof nameOrOptions === 'object' && nameOrOptions !== null ? nameOrOptions : { name: nameOrOptions, shellPath, shellArgs };
+    const options =
+      typeof nameOrOptions === 'object' && nameOrOptions !== null
+        ? nameOrOptions
+        : { name: nameOrOptions, shellPath, shellArgs };
     const name = options.name || 'Terminal';
     const channel = `Terminal: ${name}`;
     const write = (text) => send({ type: 'append_output', channel, text: String(text) });
@@ -245,11 +251,18 @@ module.exports.install = function install(api, internals) {
   Object.assign(workspace, {
     // The editor owns the documents: it saves them, or says it did not.
     async save(uri) {
-      const answer = await asker.ask({ kind: 'save_documents', uri: uri.toString(), include_untitled: false });
+      const answer = await asker.ask({
+        kind: 'save_documents',
+        uri: uri.toString(),
+        include_untitled: false,
+      });
       return answer && answer.done ? uri : undefined;
     },
     async saveAll(includeUntitled = false) {
-      const answer = await asker.ask({ kind: 'save_documents', include_untitled: !!includeUntitled });
+      const answer = await asker.ask({
+        kind: 'save_documents',
+        include_untitled: !!includeUntitled,
+      });
       return !!(answer && answer.done);
     },
     async saveAs(uri) {
@@ -261,13 +274,21 @@ module.exports.install = function install(api, internals) {
     async updateWorkspaceFolders(start, deleteCount, ...toAdd) {
       const folders = workspace.workspaceFolders || [];
       const remove = typeof deleteCount === 'number' ? deleteCount : 0;
-      if (!Number.isInteger(start) || start < 0 || start > folders.length || remove < 0 || start + remove > folders.length) {
+      if (
+        !Number.isInteger(start) ||
+        start < 0 ||
+        start > folders.length ||
+        remove < 0 ||
+        start + remove > folders.length
+      ) {
         return false;
       }
       if (remove === 0 && toAdd.length === 0) {
         return false;
       }
-      const kept = folders.filter((_, index) => index < start || index >= start + remove).map((folder) => folder.uri.toString());
+      const kept = folders
+        .filter((_, index) => index < start || index >= start + remove)
+        .map((folder) => folder.uri.toString());
       const added = toAdd.map((folder) => asUri(folder.uri).toString());
       if (new Set([...kept, ...added]).size !== kept.length + added.length) {
         return false;
@@ -313,14 +334,23 @@ module.exports.install = function install(api, internals) {
       case 'vscode.open': {
         const target = args[0];
         const uri = typeof target === 'string' ? Uri.parse(target) : target;
-        const answer = await asker.ask({ kind: 'show_document', uri: uri.toString(), preserve_focus: false, preview: true });
+        const answer = await asker.ask({
+          kind: 'show_document',
+          uri: uri.toString(),
+          preserve_focus: false,
+          preview: true,
+        });
         if (!answer || !answer.done) {
           throw new Error(`the editor could not open ${uri.toString()}`);
         }
         return undefined;
       }
       default: {
-        const answer = await asker.ask({ kind: 'execute_command', command: String(command), arguments: args.map((arg) => commandResult(arg)) });
+        const answer = await asker.ask({
+          kind: 'execute_command',
+          command: String(command),
+          arguments: args.map((arg) => commandResult(arg)),
+        });
         if (!answer || typeof answer.text !== 'string') {
           throw new Error(`command '${command}' not found`);
         }
@@ -331,7 +361,10 @@ module.exports.install = function install(api, internals) {
   Object.assign(api.commands, {
     // The commands this runtime knows: the extension's own. The editor's are
     // not reachable from here.
-    getCommands: (filterInternal) => Promise.resolve([...commands.keys()].filter((name) => !filterInternal || !name.startsWith('_'))),
+    getCommands: (filterInternal) =>
+      Promise.resolve(
+        [...commands.keys()].filter((name) => !filterInternal || !name.startsWith('_')),
+      ),
     registerTextEditorCommand(command, callback, thisArg) {
       return api.commands.registerCommand(command, (...args) => {
         const editor = activeEditor();
@@ -344,7 +377,19 @@ module.exports.install = function install(api, internals) {
           setEndOfLine: noop,
         };
         const result = callback.call(thisArg, editor, builder, ...args);
-        return Promise.resolve(result).then(() => (edits.length ? editor.edit((b) => edits.forEach(([where, value]) => (value === '' && where.start ? b.delete(where) : where.start ? b.replace(where, value) : b.insert(where, value)))) : undefined));
+        return Promise.resolve(result).then(() =>
+          edits.length
+            ? editor.edit((b) =>
+                edits.forEach(([where, value]) =>
+                  value === '' && where.start
+                    ? b.delete(where)
+                    : where.start
+                      ? b.replace(where, value)
+                      : b.insert(where, value),
+                ),
+              )
+            : undefined,
+        );
       });
     },
   });
@@ -357,7 +402,11 @@ module.exports.install = function install(api, internals) {
       return new Disposable(() => languageConfigurations.delete(languageId));
     },
     async setTextDocumentLanguage(document, languageId) {
-      const answer = await asker.ask({ kind: 'set_language', uri: document.uri.toString(), language_id: String(languageId) });
+      const answer = await asker.ask({
+        kind: 'set_language',
+        uri: document.uri.toString(),
+        language_id: String(languageId),
+      });
       if (!answer || !answer.done) {
         throw new Error(`the editor did not change the language of ${document.uri.toString()}`);
       }
@@ -374,7 +423,14 @@ module.exports.install = function install(api, internals) {
     onDidChangeLogLevel: never(),
     createTelemetryLogger() {
       const states = never();
-      return { isUsageEnabled: false, isErrorsEnabled: false, onDidChangeEnableStates: states, logUsage: noop, logError: noop, dispose: noop };
+      return {
+        isUsageEnabled: false,
+        isErrorsEnabled: false,
+        onDidChangeEnableStates: states,
+        logUsage: noop,
+        logError: noop,
+        dispose: noop,
+      };
     },
   });
   Object.defineProperty(api.env, 'logLevel', { enumerable: true, get: () => 3 });
@@ -394,11 +450,16 @@ module.exports.install = function install(api, internals) {
       item.text = text;
       item.show();
       const hide = () => item.dispose();
-      if (typeof hideAfterTimeoutOrThenable === 'number') setTimeout(hide, hideAfterTimeoutOrThenable).unref();
-      else if (hideAfterTimeoutOrThenable && typeof hideAfterTimeoutOrThenable.then === 'function') hideAfterTimeoutOrThenable.then(hide, hide);
+      if (typeof hideAfterTimeoutOrThenable === 'number')
+        setTimeout(hide, hideAfterTimeoutOrThenable).unref();
+      else if (hideAfterTimeoutOrThenable && typeof hideAfterTimeoutOrThenable.then === 'function')
+        hideAfterTimeoutOrThenable.then(hide, hide);
       return new Disposable(hide);
     },
-    createTextEditorDecorationType: () => ({ key: `decoration-${nextDecoration++}`, dispose: noop }),
+    createTextEditorDecorationType: () => ({
+      key: `decoration-${nextDecoration++}`,
+      dispose: noop,
+    }),
     // The editor may not know about folders the extension names; the pick is
     // among the workspace's own.
     async showWorkspaceFolderPick(options) {
@@ -442,7 +503,12 @@ module.exports.install = function install(api, internals) {
         visible: false,
         webview: {
           html: '',
-          options: (options && { enableScripts: options.enableScripts, enableCommandUris: options.enableCommandUris }) || {},
+          options:
+            (options && {
+              enableScripts: options.enableScripts,
+              enableCommandUris: options.enableCommandUris,
+            }) ||
+            {},
           cspSource: 'native-osscode:',
           asWebviewUri: (uri) => uri,
           postMessage: () => Promise.resolve(false),
@@ -477,7 +543,10 @@ module.exports.install = function install(api, internals) {
     onDidChangeTextEditorOptions: never(),
     onDidChangeTextEditorViewColumn: never(),
   });
-  Object.defineProperty(window, 'terminals', { enumerable: true, get: () => [...terminals.terminals] });
+  Object.defineProperty(window, 'terminals', {
+    enumerable: true,
+    get: () => [...terminals.terminals],
+  });
 
   // ----------------------------------------------------------------- tasks
   api.tasks = { ...(api.tasks || {}), ...tasks };
@@ -487,7 +556,14 @@ module.exports.install = function install(api, internals) {
   api.authentication = createAuthentication();
 
   // ----------------------------------------------------- accepted subsystems
-  const debugEvents = ['onDidChangeActiveDebugSession', 'onDidStartDebugSession', 'onDidReceiveDebugSessionCustomEvent', 'onDidTerminateDebugSession', 'onDidChangeBreakpoints', 'onDidChangeActiveStackItem'];
+  const debugEvents = [
+    'onDidChangeActiveDebugSession',
+    'onDidStartDebugSession',
+    'onDidReceiveDebugSessionCustomEvent',
+    'onDidTerminateDebugSession',
+    'onDidChangeBreakpoints',
+    'onDidChangeActiveStackItem',
+  ];
   api.debug = {
     activeDebugSession: undefined,
     activeDebugConsole: { append: noop, appendLine: noop },
@@ -495,7 +571,8 @@ module.exports.install = function install(api, internals) {
     breakpoints: [],
     addBreakpoints: noop,
     removeBreakpoints: noop,
-    asDebugSourceUri: (source) => Uri.from({ scheme: 'debug', path: `/${source.path || source.name || ''}` }),
+    asDebugSourceUri: (source) =>
+      Uri.from({ scheme: 'debug', path: `/${source.path || source.name || ''}` }),
     startDebugging: () => Promise.resolve(false),
     stopDebugging: () => Promise.resolve(),
     registerDebugAdapterDescriptorFactory: disposable,
@@ -506,11 +583,27 @@ module.exports.install = function install(api, internals) {
 
   api.notebooks = {
     createNotebookController: (id, notebookType, label) => ({
-      id, notebookType, label, supportedLanguages: undefined, supportsExecutionOrder: false, description: undefined, detail: undefined,
-      executeHandler: undefined, interruptHandler: undefined, onDidChangeSelectedNotebooks: never(),
-      updateNotebookAffinity: noop, createNotebookCellExecution: () => { throw new Error('notebooks are not supported'); }, dispose: noop,
+      id,
+      notebookType,
+      label,
+      supportedLanguages: undefined,
+      supportsExecutionOrder: false,
+      description: undefined,
+      detail: undefined,
+      executeHandler: undefined,
+      interruptHandler: undefined,
+      onDidChangeSelectedNotebooks: never(),
+      updateNotebookAffinity: noop,
+      createNotebookCellExecution: () => {
+        throw new Error('notebooks are not supported');
+      },
+      dispose: noop,
     }),
-    createRendererMessaging: (rendererId) => ({ rendererId, onDidReceiveMessage: never(), postMessage: () => Promise.resolve(false) }),
+    createRendererMessaging: (rendererId) => ({
+      rendererId,
+      onDidReceiveMessage: never(),
+      postMessage: () => Promise.resolve(false),
+    }),
     registerNotebookCellStatusBarItemProvider: disposable,
   };
 
@@ -518,10 +611,22 @@ module.exports.install = function install(api, internals) {
     inputBox: { value: '', placeholder: '', enabled: true, visible: true },
     createSourceControl(id, label, rootUri) {
       return {
-        id, label, rootUri,
+        id,
+        label,
+        rootUri,
         inputBox: { value: '', placeholder: '', enabled: true, visible: true },
-        count: undefined, quickDiffProvider: undefined, commitTemplate: undefined, acceptInputCommand: undefined, statusBarCommands: undefined,
-        createResourceGroup: (groupId, groupLabel) => ({ id: groupId, label: groupLabel, hideWhenEmpty: false, resourceStates: [], dispose: noop }),
+        count: undefined,
+        quickDiffProvider: undefined,
+        commitTemplate: undefined,
+        acceptInputCommand: undefined,
+        statusBarCommands: undefined,
+        createResourceGroup: (groupId, groupLabel) => ({
+          id: groupId,
+          label: groupLabel,
+          hideWhenEmpty: false,
+          resourceStates: [],
+          dispose: noop,
+        }),
         dispose: noop,
       };
     },
@@ -531,8 +636,16 @@ module.exports.install = function install(api, internals) {
 
   api.chat = {
     createChatParticipant: (id, handler) => ({
-      id, requestHandler: handler, iconPath: undefined, followupProvider: undefined, helpTextPrefix: undefined,
-      additionalWelcomeMessage: undefined, titleProvider: undefined, summarizer: undefined, onDidReceiveFeedback: never(), dispose: noop,
+      id,
+      requestHandler: handler,
+      iconPath: undefined,
+      followupProvider: undefined,
+      helpTextPrefix: undefined,
+      additionalWelcomeMessage: undefined,
+      titleProvider: undefined,
+      summarizer: undefined,
+      onDidReceiveFeedback: never(),
+      dispose: noop,
     }),
   };
 
