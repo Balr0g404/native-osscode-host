@@ -241,7 +241,13 @@ fn terminals(runtime: &dyn ExtensionRuntime) {
             .map(|(_, text)| text.as_str())
             .collect::<String>()
     };
-    assert_eq!(text("Terminal: fixture").trim(), "from-terminal");
+    let shown = text("Terminal: fixture");
+    if cfg!(windows) {
+        // cmd.exe also shows its banner and prompt, as in a terminal.
+        assert!(shown.contains("from-terminal\r\n"), "{shown:?}");
+    } else {
+        assert_eq!(shown, "from-terminal\n");
+    }
     assert_eq!(text("Terminal: pty"), "pty says hi\r\n");
 }
 
