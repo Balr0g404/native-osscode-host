@@ -103,6 +103,8 @@ impl Client {
             .arg(host_root().join("runtimes/node/host.js"))
             .arg("--extension")
             .arg(&directory)
+            .arg("--storage-dir")
+            .arg(directory.join(".storage"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

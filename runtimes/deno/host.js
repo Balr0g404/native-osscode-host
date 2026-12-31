@@ -32,7 +32,7 @@ import { pathToFileURL } from 'node:url';
 
 const extensionDir = process.argv[2];
 if (!extensionDir) {
-  process.stderr.write('usage: host.js <extension-dir>\n');
+  process.stderr.write('usage: host.js <extension-dir> [<storage-dir>]\n');
   process.exit(1);
 }
 
@@ -69,6 +69,7 @@ const windowApi = createRequire(import.meta.url)('../shared/window.cjs')(
 const environmentApi = createRequire(import.meta.url)('../shared/environment.cjs')(
   extensionDir,
   windowApi.asker,
+  { storageRoot: process.argv[3], workspace: workspaceApi.api.workspace },
 );
 
 const vscodeShim = {

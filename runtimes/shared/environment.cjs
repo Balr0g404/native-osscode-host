@@ -6,14 +6,16 @@
 //
 // `env` describes this host honestly: `appName` is not "Visual Studio
 // Code", telemetry is off, and nothing leaves the machine unless the editor
-// opens a link (`openExternal` asks it). State a context offers
-// (`globalState`, `workspaceState`, `secrets`) lives in memory for the
-// session; storage folders are under the OS temp directory.
+// opens a link (`openExternal` asks it). A context's state and folders are
+// kept by storage.cjs; its `secrets` live in memory for the session, as VS
+// Code's do when the OS offers no encryption (platform/secrets/common/
+// secrets.ts): they are never written to disk in clear.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const createStorage = require('./storage.cjs');
 const { EventEmitter, Uri } = require('./workspace.cjs').classes;
 
 // The version of the `vscode` API the shim stands for: the one the
@@ -28,32 +30,9 @@ function readManifest(extensionDir) {
   }
 }
 
-class Memento {
-  constructor() {
-    this._values = new Map();
-  }
-
-  keys() {
-    return [...this._values.keys()];
-  }
-
-  get(key, defaultValue) {
-    return this._values.has(key) ? this._values.get(key) : defaultValue;
-  }
-
-  update(key, value) {
-    if (value === undefined) {
-      this._values.delete(key);
-    } else {
-      this._values.set(key, value);
-    }
-    return Promise.resolve();
-  }
-
-  setKeysForSync() {}
-}
-
-module.exports = function createEnvironmentApi(extensionDir, asker) {
+// `storageRoot` is where the extension's state is kept, undefined for nowhere;
+// `workspace` the `vscode.workspace` shim.
+module.exports = function createEnvironmentApi(extensionDir, asker, { storageRoot, workspace }) {
   const manifest = readManifest(extensionDir);
   const id = `${manifest.publisher || 'undefined_publisher'}.${manifest.name || path.basename(extensionDir)}`;
   const extensionUri = Uri.file(extensionDir);
@@ -71,12 +50,11 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
     activate: () => Promise.resolve(undefined),
   };
 
-  const storageRoot = path.join(os.tmpdir(), 'native-osscode-host', id.toLowerCase());
-  const storage = (name) => {
-    const dir = path.join(storageRoot, name);
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  };
+  const storage = createStorage({
+    root: storageRoot,
+    id,
+    workspaceFolders: () => workspace.workspaceFolders,
+  });
 
   const env = {
     appName: 'native-osscode-host',
@@ -130,6 +108,21 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
 
   function createContext() {
     self.isActive = true;
+    // Read when the extension first asks: the workspace is not known yet when
+    // the runtime starts, and most extensions never use some of these.
+    const lazy = (create) => {
+      let value;
+      let created = false;
+      return () => {
+        if (!created) {
+          value = create();
+          created = true;
+        }
+        return value;
+      };
+    };
+    const globalState = lazy(storage.globalState);
+    const workspaceState = lazy(storage.workspaceState);
     return {
       subscriptions: [],
       extension: self,
@@ -137,8 +130,12 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
       extensionPath: extensionDir,
       extensionMode: 1, // ExtensionMode.Production
       asAbsolutePath: (relative) => path.join(extensionDir, relative),
-      globalState: new Memento(),
-      workspaceState: new Memento(),
+      get globalState() {
+        return globalState();
+      },
+      get workspaceState() {
+        return workspaceState();
+      },
       secrets: {
         _values: new Map(),
         get(key) {
@@ -164,12 +161,25 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
         delete() {},
         clear() {},
       },
-      globalStorageUri: Uri.file(storage('global')),
-      globalStoragePath: storage('global'),
-      storageUri: Uri.file(storage('workspace')),
-      storagePath: storage('workspace'),
-      logUri: Uri.file(storage('log')),
-      logPath: storage('log'),
+      get globalStorageUri() {
+        return Uri.file(storage.globalStorage());
+      },
+      get globalStoragePath() {
+        return storage.globalStorage();
+      },
+      get storageUri() {
+        const directory = storage.workspaceStorage();
+        return directory && Uri.file(directory);
+      },
+      get storagePath() {
+        return storage.workspaceStorage();
+      },
+      get logUri() {
+        return Uri.file(storage.log());
+      },
+      get logPath() {
+        return storage.log();
+      },
     };
   }
 

@@ -24,7 +24,7 @@ use native_osscode_api::{
 use native_osscode_core::{ExtensionHost, HostError, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::NativePlatform;
-use native_osscode_runtime::NodeRuntime;
+use native_osscode_runtime::{NodeRuntime, Storage};
 use serde_json::{json, Value};
 
 use crate::convert;
@@ -58,6 +58,8 @@ pub struct ServerConfig {
     /// Say `false` for a folder they did not create or vet, such as a freshly
     /// cloned repository: extensions then refuse to run what it configures.
     pub workspace_trusted: bool,
+    /// Where the extensions keep their state and files.
+    pub storage: Storage,
 }
 
 /// What one extension's runtime does in the editor, as a standalone server
@@ -198,7 +200,8 @@ impl Server {
     /// Starts the extensions' runtimes.
     pub fn launch(config: &ServerConfig) -> Self {
         let hub = Hub::new();
-        let runtime = NodeRuntime::new(config.runtime_script.clone());
+        let runtime =
+            NodeRuntime::new(config.runtime_script.clone()).with_storage(config.storage.clone());
         for directory in &config.extensions {
             let manifest = match Manifest::load(directory) {
                 Ok(manifest) => manifest,

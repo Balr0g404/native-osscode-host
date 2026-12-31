@@ -7,6 +7,28 @@ minor version may break the API or the protocol.
 
 ## [Unreleased]
 
+### Added
+
+- Extensions keep `globalState`, `workspaceState` and their storage folders
+  from one run to the next, in the person's data directory; an editor picks
+  another place with `with_storage` or `native-osscode-lsp --storage-dir`.
+  `secrets` still last one session.
+
+### Changed
+
+- `storageUri` is `undefined` when no folder is open, as in VS Code.
+
+### Fixed
+
+- Formatting (and every other language feature) no longer fails with
+  "unknown provider" when an extension replaces its provider while the
+  request is on its way, as Prettier does when the active editor changes.
+
+### Security
+
+- Extension storage is no longer at a fixed path in the shared temporary
+  directory, where another user of the machine could plant files.
+
 ## [0.1.0] - Unreleased
 
 First public release.

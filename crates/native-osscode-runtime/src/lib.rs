@@ -13,7 +13,7 @@ use native_osscode_platform::{self as platform, Os, Platform};
 use native_osscode_protocol::{HostMessage, RuntimeMessage, Transport};
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::sync::Arc;
 use std::time::Duration;
@@ -453,6 +453,34 @@ impl std::error::Error for LaunchError {
 impl From<io::Error> for LaunchError {
     fn from(error: io::Error) -> Self {
         LaunchError::Io(error)
+    }
+}
+
+/// Where a runtime keeps what extensions store: `globalState`,
+/// `workspaceState` and their storage folders. Secrets are never written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Storage {
+    /// `native-osscode-host/extension-storage` in the person's data
+    /// directory ([`Platform::user_data_dir`]), shared by every editor that
+    /// says nothing else; [`Storage::Session`] when there is none.
+    #[default]
+    UserData,
+    /// This folder, created if needed. It must be one only the person can
+    /// write to: extensions run programs they downloaded there.
+    Directory(PathBuf),
+    /// A private temporary folder, removed when the runtime exits.
+    Session,
+}
+
+impl Storage {
+    fn directory(&self, platform: &dyn Platform) -> Option<PathBuf> {
+        match self {
+            Storage::UserData => platform
+                .user_data_dir("native-osscode-host")
+                .map(|directory| directory.join("extension-storage")),
+            Storage::Directory(directory) => Some(directory.clone()),
+            Storage::Session => None,
+        }
     }
 }
 

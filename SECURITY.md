@@ -84,6 +84,11 @@ a vulnerability worth reporting:
   socket in a directory only the person can enter (`$XDG_RUNTIME_DIR`, mode
   `0700`) and give it mode `0600`: whoever can connect can run the
   extensions' commands.
+- **Extension storage.** Extensions run programs they downloaded to their
+  storage folder. By default it is in the person's data directory, with mode
+  `0700`; an editor that chooses another (`Storage::Directory`,
+  `--storage-dir`) must choose one nobody else can write to, never a fixed
+  path in a shared temporary directory.
 - **Prompts.** `openExternal` and the editor's own commands are requested by
   extensions. The bundled integrations open only `http`, `https` and
   `mailto` links and run only commands from a fixed list, never through a
@@ -96,6 +101,11 @@ a vulnerability worth reporting:
   intact, not who published it. A compromised or malicious registry can
   serve any package. `native_osscode_registry::Installed::signature_checked` is `false`
   until Open VSX signature verification is implemented.
+- **Extension secrets are not kept.** `context.secrets` lasts as long as the
+  runtime: the host has no access to the system's keyring and does not write
+  secrets to disk in clear, so an extension asks for them again. What an
+  extension puts in `globalState` or `workspaceState` is readable by any
+  program of the person, as in VS Code.
 - Extensions read the clipboard without asking, as in VS Code.
 
 ## Dependencies

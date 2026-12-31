@@ -28,7 +28,7 @@ use native_osscode_api::{
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
 use native_osscode_platform::{NativePlatform, Platform};
-use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind};
+use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind, Storage};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -348,7 +348,7 @@ impl EditorHost for TestEditor {
 }
 
 /// The Node reference runtime, using `runtimes/node/host.js` from this
-/// workspace.
+/// workspace. Extensions keep nothing from one test to the next.
 pub fn node_runtime() -> NodeRuntime {
     NodeRuntime::new(
         workspace_root()
@@ -356,6 +356,7 @@ pub fn node_runtime() -> NodeRuntime {
             .join("node")
             .join("host.js"),
     )
+    .with_storage(Storage::Session)
 }
 
 /// The Deno alternative runtime (docs/PLAN.md §29, M3), using
@@ -367,6 +368,7 @@ pub fn deno_runtime() -> DenoRuntime {
             .join("deno")
             .join("host.js"),
     )
+    .with_storage(Storage::Session)
 }
 
 /// Something a test needs that `cargo test` cannot set up by itself.

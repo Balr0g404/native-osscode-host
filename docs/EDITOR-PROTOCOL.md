@@ -30,6 +30,12 @@ for a folder the person did not create or vet, such as a repository they just
 cloned. Without it the workspace is trusted. Extensions are not sandboxed
 either way; see [SECURITY.md](../SECURITY.md).
 
+What extensions store (`globalState`, `workspaceState`, downloaded tools) is
+kept in the person's data directory, under
+`native-osscode-host/extension-storage`. `--storage-dir <folder>` keeps it
+elsewhere, for instance to give an editor its own; only the person may be able
+to write to that folder.
+
 The socket behind `--connect` is served by the program that runs the
 extensions, and whoever can connect to it can run their commands. Create it in
 a directory only the person can enter (`$XDG_RUNTIME_DIR` on Linux, mode

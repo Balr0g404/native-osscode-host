@@ -23,7 +23,7 @@ const { pathToFileURL } = require('url');
 
 const extensionDir = process.argv[2];
 if (!extensionDir) {
-  process.stderr.write('usage: host.js <extension-dir>\n');
+  process.stderr.write('usage: host.js <extension-dir> [<storage-dir>]\n');
   process.exit(1);
 }
 
@@ -49,7 +49,10 @@ const workspaceApi = require('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = require('../shared/languages.cjs')(send, workspaceApi.api.workspace);
 const windowApi = require('../shared/window.cjs')(send, workspaceApi.api.workspace);
-const environmentApi = require('../shared/environment.cjs')(extensionDir, windowApi.asker);
+const environmentApi = require('../shared/environment.cjs')(extensionDir, windowApi.asker, {
+  storageRoot: process.argv[3],
+  workspace: workspaceApi.api.workspace,
+});
 
 const vscodeShim = {
   ...workspaceApi.api,

@@ -117,6 +117,7 @@ runtimes/
 ├── shared/ask.cjs              Questions to the person or desktop (quick pick, dialogs, showTextDocument, openExternal)
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
+├── shared/storage.cjs         An extension's state and folders (`globalState`, `globalStorageUri`, ...), kept between runs
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
 ├── shared/complete.cjs         The rest of the surface: terminals as headless shells, tasks, l10n, authentication, the editor's own
 │                               commands, and the subsystems the editor shows nothing of (tree views, webviews, SCM, tests,
@@ -147,6 +148,7 @@ fixtures/
 ├── eslint-project/              A workspace with ESLint installed, for the real ESLint extension (`npm ci` first)
 ├── workspace-docs/              Reports vscode.workspace documents, events and applyEdit (M10)
 ├── api-surface/                 findFiles, watchers, tasks, terminals, l10n, authentication, prompts, accepted subsystems
+├── extension-storage/           Keeps values in globalState, workspaceState and secrets, and reports them
 ├── workspace-contains/          Activates on `workspaceContains:**/*.marker`
 ├── language-features/           Diagnostics and completion/hover/definition/formatting providers (M11)
 ├── language-ini/                VS Code's Ini language extension (see its README)
