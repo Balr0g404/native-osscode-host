@@ -2,6 +2,8 @@
 
 54 popular extensions (benchmarks/corpus.txt) from Open VSX, run on Linux x86_64 with Node v24.13.0. Regenerate with `script/fetch-corpus.py` then `cargo run --release -p native-osscode-benchmarks --bin corpus -- ~/.cache/native-osscode-corpus`. 2026-12-31.
 
+The machine was busy during this run (load average around 7): the `ms` column is not comparable with other runs.
+
 Two extensions do not start, neither for want of a `vscode` API:
 
 - `foxundermoon.shell-format` 7.2.8: its package lacks the `one_ini_bg.wasm` it reads;
