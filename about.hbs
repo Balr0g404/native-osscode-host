@@ -69,7 +69,7 @@ own license; provenance, checksums and license files are next to it.
 |---|---|---|
 | `fixtures/file-icon-theme/` | VS Code's Seti file icon theme, icons from Seti UI | MIT (`LICENSE.txt`, `ThirdPartyNotices.txt`) |
 | `fixtures/product-icon-theme/` | Fluent Icons (`miguelsolorio.fluent-icons` 0.0.19) | MIT (`LICENSE.txt`) |
-| `fixtures/vsix/` | Catppuccin for VSCode 3.19.0, as published | MIT (see its `README.md`) |
+| `fixtures/vsix/` | Catppuccin for VSCode 3.19.0, Prettier 12.4.0, YAML 1.24.0 and ESLint 3.0.34, as published | MIT (see its `README.md`) |
 | `fixtures/manifests/` | `package.json` of five published extensions | MIT each (see its `README.md`) |
 | `fixtures/language-ini/` | VS Code's Ini language extension, grammar from textmate/ini.tmbundle | MIT (`LICENSE.txt`); TextMate bundle license (`cgmanifest.json`) |
 

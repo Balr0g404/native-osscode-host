@@ -35,6 +35,10 @@ language features, prompts, edits. An editor plugs in either as a Rust crate
   `native-osscode-lsp`, each with a headless test. Any LSP client works for
   language features; [docs/EDITOR-PROTOCOL.md](docs/EDITOR-PROTOCOL.md) is
   all an editor needs to know.
+- **Embedded in a Rust editor:** [Codoxa](https://github.com/Balr0g404/codoxa),
+  a proof-of-concept fork of Zed, plugs the crates in directly: extensions
+  view, palette, themes, formatting, language features, prompts. It is the
+  worked example for `EditorHost`.
 - **Registry:** search, download (SHA-256 checked) and install from Open VSX
   or any server speaking its API.
 - **Linux, Windows and macOS**, all three in CI.
