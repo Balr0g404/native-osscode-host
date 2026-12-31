@@ -66,6 +66,35 @@ jobs:
         # Every failing test binary is reported, not just the first.
         run: cargo test --workspace --no-fail-fast
 
+  integrations:
+    name: editor integrations (Neovim, Emacs, proxy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Neovim 0.10 and Emacs 30 at least (integrations/*/README.md).
+      - name: Install Neovim and Emacs
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends neovim emacs-nox
+          nvim --version | head -n 1
+          emacs --version | head -n 1
+      - name: cargo build
+        run: cargo build -p native-osscode-lsp
+      - name: Neovim
+        run: timeout 120 integrations/neovim/test.sh
+      - name: Emacs
+        if: ${{ !cancelled() }}
+        run: timeout 120 integrations/emacs/test.sh
+      - name: Proxy (Kate)
+        if: ${{ !cancelled() }}
+        run: timeout 120 integrations/proxy/test.sh
+
   msrv:
     name: minimum Rust version (1.93)
     runs-on: ubuntu-latest
