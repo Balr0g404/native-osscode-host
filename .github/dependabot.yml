@@ -1,0 +1,20 @@
+# Weekly pull requests for outdated dependencies. Security fixes come as
+# soon as an advisory is published, whatever the schedule.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # One pull request for all compatible (non-breaking) updates.
+      cargo-compatible:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /fixtures/eslint-project
+    schedule:
+      interval: monthly

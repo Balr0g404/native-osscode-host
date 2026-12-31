@@ -465,11 +465,7 @@ impl Hub {
     pub(crate) fn ask(&self, extension: &str, ask: &Ask) -> Option<Answer> {
         let session = self.asking_session()?;
         let _slot = PendingAsk::take(&self.pending_asks)?;
-        let result = session.request(
-            "osscode/ask",
-            asks::ask_params(extension, ask),
-            ASK_TIMEOUT,
-        );
+        let result = session.request("osscode/ask", asks::ask_params(extension, ask), ASK_TIMEOUT);
         Some(asks::answer_from(ask, result.as_ref()))
     }
 

@@ -54,6 +54,10 @@ pub struct ServerConfig {
     /// Extension folders (each with its `package.json`). Those without code
     /// have no language features to offer and are skipped.
     pub extensions: Vec<PathBuf>,
+    /// Whether the person trusts the workspace (`vscode.workspace.isTrusted`).
+    /// Say `false` for a folder they did not create or vet, such as a freshly
+    /// cloned repository: extensions then refuse to run what it configures.
+    pub workspace_trusted: bool,
 }
 
 /// What one extension's runtime does in the editor, as a standalone server
@@ -99,7 +103,10 @@ impl PromptHost for HubEditor {
                     severity, message, ..
                 } = &ask
                 {
-                    hub.broadcast("window/showMessage", &message_json(&extension, *severity, message));
+                    hub.broadcast(
+                        "window/showMessage",
+                        &message_json(&extension, *severity, message),
+                    );
                 }
                 ask.dismissed()
             });
@@ -214,6 +221,11 @@ impl Server {
                     continue;
                 }
             };
+            // Before anything is activated, so no extension sees the wrong
+            // answer.
+            if let Err(error) = host.set_workspace_trusted(config.workspace_trusted) {
+                eprintln!("native-osscode-lsp: {}: {error}", manifest.id());
+            }
             let host = Arc::new(host);
             let editor = HubEditor {
                 extension: manifest.id().to_string(),
@@ -586,7 +598,11 @@ impl Session {
             if !new.is_empty() {
                 block_on(async {
                     let _one_at_a_time = hosted.activation.lock().await;
-                    hosted.host.activate_for_workspace_before(&new, deadline).await.ok();
+                    hosted
+                        .host
+                        .activate_for_workspace_before(&new, deadline)
+                        .await
+                        .ok();
                 });
             }
         }
@@ -617,7 +633,11 @@ impl Session {
                     // `workspaceContains:` — the folders the client opened.
                     block_on(async {
                         let _one_at_a_time = hosted.activation.lock().await;
-                        hosted.host.activate_for_workspace_before(&folders, deadline).await.ok();
+                        hosted
+                            .host
+                            .activate_for_workspace_before(&folders, deadline)
+                            .await
+                            .ok();
                     });
                 }
                 // What the extensions reported before this client came.
@@ -1271,7 +1291,8 @@ impl Session {
                         .await
                     {
                         Ok(result) => return Ok(result.unwrap_or(Value::Null)),
-                        Err(HostError::Runtime(message)) if message == format!("unknown command: {command}") => {}
+                        Err(HostError::Runtime(message))
+                            if message == format!("unknown command: {command}") => {}
                         Err(error) => return Err(internal(&error)),
                     }
                 }

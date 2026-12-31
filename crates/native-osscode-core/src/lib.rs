@@ -1,5 +1,5 @@
 //! Extension host core: drives one [`RuntimeSession`] and turns what the
-//! extension does into editor [`Notification`]s (PLAN.md §4). This is the
+//! extension does into editor [`Notification`]s (docs/PLAN.md §4). This is the
 //! piece that ties the M2 abstractions together:
 //!
 //! ```text
@@ -10,10 +10,10 @@
 //!
 //! The API is asynchronous and executor-agnostic: requests return plain
 //! [`Future`]s (no tokio, no async runtime required), so the host fits
-//! whatever executor the editor already runs — GPUI's for Zed (PLAN.md §8,
+//! whatever executor the editor already runs — GPUI's for Zed (docs/PLAN.md §8,
 //! M15). Several requests can be in flight at once; dropping a request's
 //! future cancels it. The runtime is never on the editor's critical path
-//! (PLAN.md §3): a per-session driver thread reads the runtime, and the
+//! (docs/PLAN.md §3): a per-session driver thread reads the runtime, and the
 //! editor pulls [`Notifications`] on its own thread.
 
 pub mod declarative;
@@ -237,13 +237,12 @@ impl Notification {
                         }));
                     }
                 }
-                return editor
-                    .prompts()
-                    .ask(*ask_id, ask)
-                    .map(|answer| HostReply::Answer(AskReply {
+                return editor.prompts().ask(*ask_id, ask).map(|answer| {
+                    HostReply::Answer(AskReply {
                         ask_id: *ask_id,
                         answer,
-                    }));
+                    })
+                });
             }
             Notification::AppendOutput { channel, text } => {
                 editor.window().append_output(channel, text);
@@ -618,13 +617,11 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                 selector,
                 trigger_characters,
                 options,
-            } => shared.providers.register(
-                provider_id,
-                kind,
-                &selector,
-                trigger_characters,
-                options,
-            ),
+            } => {
+                shared
+                    .providers
+                    .register(provider_id, kind, &selector, trigger_characters, options)
+            }
             RuntimeMessage::UnregisterProvider { provider_id } => {
                 shared.providers.unregister(provider_id);
             }
@@ -900,6 +897,18 @@ impl ExtensionHost {
     /// extension reads is these over its own declared defaults.
     pub fn set_configuration(&self, values: serde_json::Value) -> Result<(), HostError> {
         self.send_notification(&HostMessage::Configuration { values })
+    }
+
+    /// Tells the runtime whether the person trusts the workspace
+    /// (`vscode.workspace.isTrusted`). Send it right after launch, before
+    /// activating anything: until it arrives the runtime reports a trusted
+    /// workspace, which is the safe choice only for folders the person
+    /// opened knowingly. Extensions read it to refuse running what a
+    /// cloned repository configures (a linter binary, a task). Once
+    /// untrusted, trust can be granted later; it cannot be withdrawn
+    /// without restarting the runtime.
+    pub fn set_workspace_trusted(&self, trusted: bool) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::WorkspaceTrust { trusted })
     }
 
     /// Tells the runtime which document the active text editor shows
@@ -1584,7 +1593,10 @@ mod tests {
                     RuntimeMessage::ShowInformationMessage {
                         message: "hi".into(),
                     },
-                    RuntimeMessage::CommandExecuted { id: RequestId(2), result: None },
+                    RuntimeMessage::CommandExecuted {
+                        id: RequestId(2),
+                        result: None,
+                    },
                 ],
             ),
         ]);
@@ -1702,12 +1714,18 @@ mod tests {
         let (host, _, _) = host(vec![(
             execute(1, "a.run"),
             vec![
-                RuntimeMessage::CommandExecuted { id: RequestId(41), result: None },
+                RuntimeMessage::CommandExecuted {
+                    id: RequestId(41),
+                    result: None,
+                },
                 RuntimeMessage::Error {
                     id: Some(RequestId(42)),
                     message: "stale".into(),
                 },
-                RuntimeMessage::CommandExecuted { id: RequestId(1), result: None },
+                RuntimeMessage::CommandExecuted {
+                    id: RequestId(1),
+                    result: None,
+                },
             ],
         )]);
         block_on(host.execute_command("a.run")).unwrap();
@@ -1722,11 +1740,17 @@ mod tests {
             ),
             (
                 execute(2, "a"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(2), result: None }],
+                vec![RuntimeMessage::CommandExecuted {
+                    id: RequestId(2),
+                    result: None,
+                }],
             ),
             (
                 execute(3, "a"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(3), result: None }],
+                vec![RuntimeMessage::CommandExecuted {
+                    id: RequestId(3),
+                    result: None,
+                }],
             ),
         ]);
         block_on(host.activate()).unwrap();
@@ -1742,7 +1766,10 @@ mod tests {
             (execute(1, "slow"), vec![]),
             (
                 execute(2, "fast"),
-                vec![RuntimeMessage::CommandExecuted { id: RequestId(2), result: None }],
+                vec![RuntimeMessage::CommandExecuted {
+                    id: RequestId(2),
+                    result: None,
+                }],
             ),
         ]);
         let slow = host.execute_command("slow");
@@ -1775,7 +1802,10 @@ mod tests {
     fn a_completed_request_is_not_cancelled() {
         let (host, _, sent) = host(vec![(
             execute(1, "a"),
-            vec![RuntimeMessage::CommandExecuted { id: RequestId(1), result: None }],
+            vec![RuntimeMessage::CommandExecuted {
+                id: RequestId(1),
+                result: None,
+            }],
         )]);
         block_on(host.execute_command("a")).unwrap();
         assert_eq!(*sent.lock().unwrap(), vec![execute(1, "a")]);

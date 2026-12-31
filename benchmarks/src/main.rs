@@ -1,7 +1,7 @@
-//! Startup/RAM comparison between the Node and Deno runtimes (PLAN.md §29
+//! Startup/RAM comparison between the Node and Deno runtimes (docs/PLAN.md §29
 //! M4, §33): launches `fixtures/hello-world` under each, times launch to
 //! activation, and reads the child process's RSS right after activation.
-//! This only measures — PLAN.md §38: no optimization without measurement,
+//! This only measures — docs/PLAN.md §38: no optimization without measurement,
 //! and these numbers are the first measurement, not a target.
 //!
 //! Run with: `cargo run -p native-osscode-benchmarks --bin compare`

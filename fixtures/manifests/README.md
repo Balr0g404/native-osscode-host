@@ -13,4 +13,4 @@ nobody wrote for this project. Only the manifest is vendored — no code.
 | `Catppuccin.catppuccin-vsc.package.json` | Catppuccin for VSCode | 3.19.0 | MIT |
 | `vscode-icons-team.vscode-icons.package.json` | vscode-icons | 12.19.0 | MIT |
 
-Each file remains under its extension's own license (PLAN.md §10).
+Each file remains under its extension's own license (docs/PLAN.md §10).

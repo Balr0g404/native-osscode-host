@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): while at 0.x, a
+minor version may break the API or the protocol.
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+First public release.
+
+### Added
+
+- **Extension runtimes**: Node (reference) and Deno mini-hosts behind a
+  `vscode` API shim, over a JSON Lines protocol with request IDs, timeouts and
+  cancellation, driven by an async, executor-agnostic `ExtensionHost`.
+- **`vscode` API**: commands, workspace and documents, configuration,
+  diagnostics, completion, hover, definition, formatting and 23 other
+  language-feature providers, `execute*Provider` commands, prompts (input
+  boxes, quick picks, messages with buttons, dialogs), the clipboard, file
+  watchers, `findFiles`, tasks, headless terminals, `l10n`,
+  `authentication`, Workspace Trust; tree views, WebViews, SCM, testing,
+  debugging, notebooks and chat as accepted objects nothing displays.
+- **Manifests** read and validated as VS Code does (`engines.vscode`,
+  localization, activation events, declarative / executable / hybrid
+  classification), including `workspaceContains:` activation.
+- **VSIX** install, stricter than VS Code against crafted packages.
+- **Compatibility analyzer** (`compat`): static analysis of an extension's
+  code with Oxc against VS Code's `vscode.d.ts`, with blockers and confidence.
+- **Declarative extensions** without a JS runtime: color, file icon and
+  product icon themes (`theme-preview`), languages, grammars, snippets.
+- **Registry**: Open VSX, or any server speaking its API: search, details,
+  SHA-256-checked download and install.
+- **LSP server** (`native-osscode-lsp`) serving the extensions' language
+  features to any LSP editor, with the `osscode/ask` extension for prompts, a
+  `Hub` shared by several sessions, and a socket relay; integrations for
+  Neovim, Emacs and Kate.
+- **Benchmarks**: Node vs Deno startup and memory, LSP latency, and a corpus
+  of 54 real extensions.
+
+### Security
+
+- `vscode.workspace.isTrusted` is no longer always `true`: the editor states
+  it (`ExtensionHost::set_workspace_trusted`, `native-osscode-lsp
+  --untrusted`), and `onDidGrantWorkspaceTrust` fires when trust is granted.
+- `serde_json` updated to 1.0.157 (RUSTSEC-2026-0650: stack overflow when
+  parsing untrusted input, which LSP clients and runtimes send) and `zip` to
+  9.9 (RUSTSEC-2026-0367 and others; the host's own extraction was not
+  affected, as it masks permission bits and never creates symbolic links).
+- CI fails on any RustSec advisory affecting a dependency.
+
+[Unreleased]: https://github.com/Balr0g404/native-osscode-host/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Balr0g404/native-osscode-host/releases/tag/v0.1.0

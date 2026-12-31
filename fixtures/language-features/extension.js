@@ -38,7 +38,9 @@ function activate(context) {
         resolveCompletionItem(item) {
           if (item.label !== 'alpha') return item;
           item.documentation = new vscode.MarkdownString('*resolved*');
-          item.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(0, 0), 'import alpha\n')];
+          item.additionalTextEdits = [
+            vscode.TextEdit.insert(new vscode.Position(0, 0), 'import alpha\n'),
+          ];
           return item;
         },
       },
@@ -84,19 +86,22 @@ function activate(context) {
     commands.registerCommand('languageFeatures.lint', () => {
       for (const document of workspace.textDocuments) {
         const found = [];
-        document.getText().split(/\r\n|\r|\n/).forEach((line, index) => {
-          for (let at = line.indexOf('TODO'); at !== -1; at = line.indexOf('TODO', at + 4)) {
-            const diagnostic = new vscode.Diagnostic(
-              new vscode.Range(index, at, index, at + 4),
-              'TODO left in the text',
-              vscode.DiagnosticSeverity.Warning,
-            );
-            diagnostic.source = 'todo-lint';
-            diagnostic.code = 42;
-            diagnostic.tags = [vscode.DiagnosticTag.Unnecessary];
-            found.push(diagnostic);
-          }
-        });
+        document
+          .getText()
+          .split(/\r\n|\r|\n/)
+          .forEach((line, index) => {
+            for (let at = line.indexOf('TODO'); at !== -1; at = line.indexOf('TODO', at + 4)) {
+              const diagnostic = new vscode.Diagnostic(
+                new vscode.Range(index, at, index, at + 4),
+                'TODO left in the text',
+                vscode.DiagnosticSeverity.Warning,
+              );
+              diagnostic.source = 'todo-lint';
+              diagnostic.code = 42;
+              diagnostic.tags = [vscode.DiagnosticTag.Unnecessary];
+              found.push(diagnostic);
+            }
+          });
         diagnostics.set(document.uri, found);
       }
     }),
@@ -105,7 +110,12 @@ function activate(context) {
     }),
     commands.registerCommand('languageFeatures.clear', () => diagnostics.clear()),
     // A command's value goes back to whoever ran it.
-    commands.registerCommand('languageFeatures.answer', (extra) => ({ answer: 42, list: [1, 2], extra, skipped: () => 0 })),
+    commands.registerCommand('languageFeatures.answer', (extra) => ({
+      answer: 42,
+      list: [1, 2],
+      extra,
+      skipped: () => 0,
+    })),
     commands.registerCommand('languageFeatures.nothing', () => {}),
     // Edits the document the way an extension does: through the editor.
     commands.registerCommand('languageFeatures.insertHeader', async (text) => {
@@ -119,7 +129,11 @@ function activate(context) {
       const name = await vscode.window.showInputBox({ prompt: 'Name?' });
       const pick = await vscode.window.showQuickPick(['alpha', 'beta'], { placeHolder: 'one' });
       const button = await vscode.window.showInformationMessage('Sure?', 'Yes', 'No');
-      return { name: name === undefined ? null : name, pick: pick === undefined ? null : pick, button: button === undefined ? null : button };
+      return {
+        name: name === undefined ? null : name,
+        pick: pick === undefined ? null : pick,
+        button: button === undefined ? null : button,
+      };
     }),
     // A plain notification: asks nothing.
     commands.registerCommand('languageFeatures.notify', () => {

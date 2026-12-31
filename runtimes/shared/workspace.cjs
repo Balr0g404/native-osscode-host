@@ -1,6 +1,6 @@
 'use strict';
 
-// The `vscode.workspace` part of the `vscode` shim (PLAN.md §29 M10), shared
+// The `vscode.workspace` part of the `vscode` shim (docs/PLAN.md §29 M10), shared
 // by the Node and Deno mini-hosts: Uri, Position, Range, TextEdit,
 // WorkspaceEdit, TextDocument and the workspace events. A `.cjs` file so
 // that both runtimes load it as CommonJS whatever package.json is nearby.
@@ -20,7 +20,6 @@
 const nodeFs = require('fs');
 const nodePath = require('path');
 const builtinDefaults = require('./settings-defaults.cjs');
-
 
 class Disposable {
   constructor(callOnDispose) {
@@ -60,7 +59,9 @@ class EventEmitter {
       try {
         listener(data);
       } catch (error) {
-        process.stderr.write(`event listener failed: ${error && error.stack ? error.stack : error}\n`);
+        process.stderr.write(
+          `event listener failed: ${error && error.stack ? error.stack : error}\n`,
+        );
       }
     }
   }
@@ -78,15 +79,27 @@ class EventEmitter {
 const { URI: Uri, Utils: UriUtils } = require('./vendor/vscode-uri/index.js');
 Uri.joinPath = (base, ...segments) => UriUtils.joinPath(base, ...segments);
 
-
 // ------------------------ Position, Range, TextEdit, WorkspaceEdit, ...
 //
 // VS Code's own classes (`extHostTypes/*.ts`, MIT), bundled by
 // vendor/vscode-types/build.mjs. Only what the host uses is in the bundle.
 const {
-  Position, Range, Selection, TextEdit, WorkspaceEdit, Location, EndOfLine,
-  Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
-  SnippetString, FileEditType, SymbolInformation, SymbolKind, SymbolTag,
+  Position,
+  Range,
+  Selection,
+  TextEdit,
+  WorkspaceEdit,
+  Location,
+  EndOfLine,
+  Diagnostic,
+  DiagnosticRelatedInformation,
+  DiagnosticSeverity,
+  DiagnosticTag,
+  SnippetString,
+  FileEditType,
+  SymbolInformation,
+  SymbolKind,
+  SymbolTag,
 } = require('./vendor/vscode-types/exthost-types.cjs');
 
 // A WorkspaceEdit as the host wants it: text edits grouped by document in
@@ -116,11 +129,27 @@ function workspaceEditToWire(edit) {
       case FileEditType.File: {
         const options = entry.options || {};
         if (!entry.from) {
-          file_operations.push({ kind: 'create', uri: entry.to.toString(), overwrite: !!options.overwrite, ignore_if_exists: !!options.ignoreIfExists });
+          file_operations.push({
+            kind: 'create',
+            uri: entry.to.toString(),
+            overwrite: !!options.overwrite,
+            ignore_if_exists: !!options.ignoreIfExists,
+          });
         } else if (!entry.to) {
-          file_operations.push({ kind: 'delete', uri: entry.from.toString(), recursive: !!options.recursive, ignore_if_not_exists: !!options.ignoreIfNotExists });
+          file_operations.push({
+            kind: 'delete',
+            uri: entry.from.toString(),
+            recursive: !!options.recursive,
+            ignore_if_not_exists: !!options.ignoreIfNotExists,
+          });
         } else {
-          file_operations.push({ kind: 'rename', old_uri: entry.from.toString(), new_uri: entry.to.toString(), overwrite: !!options.overwrite, ignore_if_exists: !!options.ignoreIfExists });
+          file_operations.push({
+            kind: 'rename',
+            old_uri: entry.from.toString(),
+            new_uri: entry.to.toString(),
+            overwrite: !!options.overwrite,
+            ignore_if_exists: !!options.ignoreIfExists,
+          });
         }
         break;
       }
@@ -130,7 +159,6 @@ function workspaceEditToWire(edit) {
   }
   return { text_edits: [...documents.values()], file_operations };
 }
-
 
 // -------------------------------------------------------- TextDocument
 
@@ -157,7 +185,11 @@ class TextDocument {
       const lines = [];
       let start = 0;
       for (const match of this._text.matchAll(LINE_BREAK)) {
-        lines.push({ start, text: this._text.slice(start, match.index), breakLength: match[0].length });
+        lines.push({
+          start,
+          text: this._text.slice(start, match.index),
+          breakLength: match[0].length,
+        });
         start = match.index + match[0].length;
       }
       lines.push({ start, text: this._text.slice(start), breakLength: 0 });
@@ -246,7 +278,10 @@ class TextDocument {
       lineNumber: line,
       text,
       range: new Range(line, 0, line, text.length),
-      rangeIncludingLineBreak: line < lines.length - 1 ? new Range(line, 0, line + 1, 0) : new Range(line, 0, line, text.length),
+      rangeIncludingLineBreak:
+        line < lines.length - 1
+          ? new Range(line, 0, line + 1, 0)
+          : new Range(line, 0, line, text.length),
       firstNonWhitespaceCharacterIndex: first,
       isEmptyOrWhitespace: first === text.length,
       _breakLength: breakLength,
@@ -286,12 +321,15 @@ function implicitDefault(type) {
 function declaredDefaults(extensionDir) {
   const defaults = {};
   try {
-    const manifest = JSON.parse(nodeFs.readFileSync(nodePath.join(extensionDir, 'package.json'), 'utf8'));
+    const manifest = JSON.parse(
+      nodeFs.readFileSync(nodePath.join(extensionDir, 'package.json'), 'utf8'),
+    );
     const configuration = manifest.contributes && manifest.contributes.configuration;
     for (const section of [].concat(configuration || [])) {
       for (const [key, schema] of Object.entries(section.properties || {})) {
         if (schema && typeof schema === 'object') {
-          defaults[key] = schema.default !== undefined ? schema.default : implicitDefault(schema.type);
+          defaults[key] =
+            schema.default !== undefined ? schema.default : implicitDefault(schema.type);
         }
       }
     }
@@ -320,7 +358,10 @@ async function fireWaitUntil(emitter, event) {
   event.waitUntil = (promise) => {
     waiting.push(Promise.resolve(promise));
   };
-  event.token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) };
+  event.token = {
+    isCancellationRequested: false,
+    onCancellationRequested: () => new Disposable(() => {}),
+  };
   emitter.fire(event);
   // `waitUntil` only works while the event is being fired, as in VS Code.
   event.waitUntil = () => {
@@ -333,7 +374,9 @@ async function fireWaitUntil(emitter, event) {
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(undefined), WAIT_UNTIL_MS);
   });
-  const results = await Promise.all(waiting.map((promise) => Promise.race([promise.catch(() => undefined), timeout])));
+  const results = await Promise.all(
+    waiting.map((promise) => Promise.race([promise.catch(() => undefined), timeout])),
+  );
   clearTimeout(timer);
   return results;
 }
@@ -359,7 +402,10 @@ function mergeWireEdits(edits) {
 
 function createWorkspace(send, options) {
   // VS Code's own settings underneath the extension's declared ones.
-  const defaults = { ...builtinDefaults, ...(options.extensionDir ? declaredDefaults(options.extensionDir) : {}) };
+  const defaults = {
+    ...builtinDefaults,
+    ...(options.extensionDir ? declaredDefaults(options.extensionDir) : {}),
+  };
   let settings = {};
   // What the extension wrote with `update()`: the highest layer, kept here.
   const written = {};
@@ -381,13 +427,23 @@ function createWorkspace(send, options) {
   const willDeleteFiles = new EventEmitter();
   const willRenameFiles = new EventEmitter();
   const foldersChanged = new EventEmitter();
+  // Workspace Trust: the editor says whether the person trusts the folder
+  // (`workspace_trust`). Trusted until told otherwise, as before the editor
+  // could say it; as in VS Code, trust can be granted during a session but
+  // only withdrawn by a restart, so a `false` after a `true` is ignored.
+  let trusted = true;
+  let trustStated = false;
+  const trustGranted = new EventEmitter();
 
   const folderOf = (uri) => {
     const path = uri.path;
     let best;
     for (const folder of folders) {
       const root = folder.uri.path.replace(/\/+$/, '');
-      const inside = folder.uri.scheme === uri.scheme && folder.uri.authority === uri.authority && (path === root || path.startsWith(root + '/'));
+      const inside =
+        folder.uri.scheme === uri.scheme &&
+        folder.uri.authority === uri.authority &&
+        (path === root || path.startsWith(root + '/'));
       if (inside && (!best || root.length > best.uri.path.replace(/\/+$/, '').length)) {
         best = folder;
       }
@@ -412,7 +468,11 @@ function createWorkspace(send, options) {
     const prefix = path + '.';
     const nested = {};
     let found = false;
-    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings), ...Object.keys(written)])) {
+    for (const key of new Set([
+      ...Object.keys(defaults),
+      ...Object.keys(settings),
+      ...Object.keys(written),
+    ])) {
       if (!key.startsWith(prefix)) {
         continue;
       }
@@ -451,7 +511,11 @@ function createWorkspace(send, options) {
     const configuration = {};
     // Own properties, like VS Code's: `{ ...configuration }` copies the
     // values (an extension does this to override a few of them).
-    for (const key of new Set([...Object.keys(defaults), ...Object.keys(settings), ...Object.keys(written)])) {
+    for (const key of new Set([
+      ...Object.keys(defaults),
+      ...Object.keys(settings),
+      ...Object.keys(written),
+    ])) {
       if (key.startsWith(prefix)) {
         const [head] = key.slice(prefix.length).split('.');
         configuration[head] = valueAt(full(head));
@@ -465,7 +529,8 @@ function createWorkspace(send, options) {
       has: (key) => read(full(key)) !== undefined,
       inspect: (key) => {
         const name = full(key);
-        const user = name in written ? written[name] : name in settings ? settings[name] : undefined;
+        const user =
+          name in written ? written[name] : name in settings ? settings[name] : undefined;
         return { key: name, defaultValue: defaults[name], globalValue: user };
       },
       // Kept in the runtime, over the editor's settings and the declared
@@ -479,7 +544,8 @@ function createWorkspace(send, options) {
           written[name] = value;
         }
         configurationChanged.fire({
-          affectsConfiguration: (asked) => name === asked || name.startsWith(asked + '.') || asked.startsWith(name + '.'),
+          affectsConfiguration: (asked) =>
+            name === asked || name.startsWith(asked + '.') || asked.startsWith(name + '.'),
         });
         return Promise.resolve();
       },
@@ -494,7 +560,9 @@ function createWorkspace(send, options) {
     return uri.fsPath;
   };
   const typeOf = (stats) =>
-    (stats.isSymbolicLink() ? FileType.SymbolicLink : 0) | (stats.isDirectory() ? FileType.Directory : stats.isFile() ? FileType.File : 0) || FileType.Unknown;
+    (stats.isSymbolicLink() ? FileType.SymbolicLink : 0) |
+      (stats.isDirectory() ? FileType.Directory : stats.isFile() ? FileType.File : 0) ||
+    FileType.Unknown;
   const fs = {
     async readFile(uri) {
       return new Uint8Array(await nodeFs.promises.readFile(fsPath(uri)));
@@ -514,7 +582,10 @@ function createWorkspace(send, options) {
       await nodeFs.promises.mkdir(fsPath(uri), { recursive: true });
     },
     async delete(uri, delOptions) {
-      await nodeFs.promises.rm(fsPath(uri), { recursive: !!(delOptions && delOptions.recursive), force: false });
+      await nodeFs.promises.rm(fsPath(uri), {
+        recursive: !!(delOptions && delOptions.recursive),
+        force: false,
+      });
     },
     async rename(source, target, renameOptions) {
       if (!(renameOptions && renameOptions.overwrite) && nodeFs.existsSync(fsPath(target))) {
@@ -523,12 +594,18 @@ function createWorkspace(send, options) {
       await nodeFs.promises.rename(fsPath(source), fsPath(target));
     },
     async copy(source, target, copyOptions) {
-      await nodeFs.promises.cp(fsPath(source), fsPath(target), { recursive: true, force: !!(copyOptions && copyOptions.overwrite) });
+      await nodeFs.promises.cp(fsPath(source), fsPath(target), {
+        recursive: true,
+        force: !!(copyOptions && copyOptions.overwrite),
+      });
     },
   };
 
   const workspace = {
-    isTrusted: true,
+    get isTrusted() {
+      return trusted;
+    },
+    onDidGrantWorkspaceTrust: trustGranted.event,
     fs,
     getConfiguration,
     onDidChangeConfiguration: configurationChanged.event,
@@ -580,7 +657,9 @@ function createWorkspace(send, options) {
       if (!folder) {
         return typeof pathOrUri === 'string' ? pathOrUri : uri.fsPath;
       }
-      const relative = uri.path.slice(folder.uri.path.replace(/\/+$/, '').length).replace(/^\/+/, '');
+      const relative = uri.path
+        .slice(folder.uri.path.replace(/\/+$/, '').length)
+        .replace(/^\/+/, '');
       return includeWorkspaceFolder && folders.length > 1 ? `${folder.name}/${relative}` : relative;
     },
     openTextDocument(target) {
@@ -588,7 +667,11 @@ function createWorkspace(send, options) {
       const document = documents.get(uri.toString());
       return document
         ? Promise.resolve(document)
-        : Promise.reject(new Error(`cannot open ${uri.toString()}: only documents the editor has opened are available`));
+        : Promise.reject(
+            new Error(
+              `cannot open ${uri.toString()}: only documents the editor has opened are available`,
+            ),
+          );
     },
     applyEdit(edit) {
       const edit_id = nextEditId++;
@@ -614,14 +697,31 @@ function createWorkspace(send, options) {
           // below it.
           configurationChanged.fire({
             affectsConfiguration: (section) =>
-              changedKeys.some((key) => key === section || key.startsWith(section + '.') || section.startsWith(key + '.')),
+              changedKeys.some(
+                (key) =>
+                  key === section || key.startsWith(section + '.') || section.startsWith(key + '.'),
+              ),
           });
+        }
+        return true;
+      }
+      case 'workspace_trust': {
+        if (!trustStated) {
+          trustStated = true;
+          trusted = message.trusted === true;
+        } else if (!trusted && message.trusted === true) {
+          trusted = true;
+          trustGranted.fire();
         }
         return true;
       }
       case 'workspace_folders': {
         const before = folders;
-        folders = message.folders.map((f) => ({ uri: Uri.parse(f.uri), name: f.name, index: f.index }));
+        folders = message.folders.map((f) => ({
+          uri: Uri.parse(f.uri),
+          name: f.name,
+          index: f.index,
+        }));
         const same = (a, b) => a.uri.toString() === b.uri.toString();
         const added = folders.filter((f) => !before.some((b) => same(f, b)));
         const removed = before.filter((b) => !folders.some((f) => same(f, b)));
@@ -645,9 +745,22 @@ function createWorkspace(send, options) {
         const contentChanges = [];
         let text = document._text;
         for (const change of message.changes) {
-          const range = new Range(change.range.start.line, change.range.start.character, change.range.end.line, change.range.end.character);
-          text = text.slice(0, change.range_offset) + change.text + text.slice(change.range_offset + change.range_length);
-          contentChanges.push({ range, rangeOffset: change.range_offset, rangeLength: change.range_length, text: change.text });
+          const range = new Range(
+            change.range.start.line,
+            change.range.start.character,
+            change.range.end.line,
+            change.range.end.character,
+          );
+          text =
+            text.slice(0, change.range_offset) +
+            change.text +
+            text.slice(change.range_offset + change.range_length);
+          contentChanges.push({
+            range,
+            rangeOffset: change.range_offset,
+            rangeLength: change.range_length,
+            text: change.text,
+          });
         }
         document._set(text);
         document.version = message.version;
@@ -674,23 +787,44 @@ function createWorkspace(send, options) {
         return true;
       }
       case 'files_changed': {
-        const files = message.files.map((file) => ({ oldUri: file.old_uri && Uri.parse(file.old_uri), newUri: Uri.parse(file.uri) }));
+        const files = message.files.map((file) => ({
+          oldUri: file.old_uri && Uri.parse(file.old_uri),
+          newUri: Uri.parse(file.uri),
+        }));
         if (message.operation === 'rename') {
           filesRenamed.fire({ files: files.map(({ oldUri, newUri }) => ({ oldUri, newUri })) });
         } else {
-          (message.operation === 'create' ? filesCreated : filesDeleted).fire({ files: files.map((file) => file.newUri) });
+          (message.operation === 'create' ? filesCreated : filesDeleted).fire({
+            files: files.map((file) => file.newUri),
+          });
         }
         return true;
       }
       case 'will_change_files':
         return (async () => {
-          const files = message.files.map((file) => ({ oldUri: file.old_uri && Uri.parse(file.old_uri), newUri: Uri.parse(file.uri) }));
+          const files = message.files.map((file) => ({
+            oldUri: file.old_uri && Uri.parse(file.old_uri),
+            newUri: Uri.parse(file.uri),
+          }));
           const rename = message.operation === 'rename';
-          const emitter = rename ? willRenameFiles : message.operation === 'create' ? willCreateFiles : willDeleteFiles;
-          const event = { files: rename ? files.map(({ oldUri, newUri }) => ({ oldUri, newUri })) : files.map((file) => file.newUri) };
+          const emitter = rename
+            ? willRenameFiles
+            : message.operation === 'create'
+              ? willCreateFiles
+              : willDeleteFiles;
+          const event = {
+            files: rename
+              ? files.map(({ oldUri, newUri }) => ({ oldUri, newUri }))
+              : files.map((file) => file.newUri),
+          };
           const results = await fireWaitUntil(emitter, event);
-          const edits = results.filter((result) => result && typeof result._allEntries === 'function').map(workspaceEditToWire);
-          return { type: 'will_files_edit', edit: edits.length ? mergeWireEdits(edits) : undefined };
+          const edits = results
+            .filter((result) => result && typeof result._allEntries === 'function')
+            .map(workspaceEditToWire);
+          return {
+            type: 'will_files_edit',
+            edit: edits.length ? mergeWireEdits(edits) : undefined,
+          };
         })();
       case 'will_save':
         return (async () => {
@@ -704,7 +838,10 @@ function createWorkspace(send, options) {
             .flat()
             .filter((edit) => edit && edit.range)
             .map((edit) => ({
-              range: { start: { line: edit.range.start.line, character: edit.range.start.character }, end: { line: edit.range.end.line, character: edit.range.end.character } },
+              range: {
+                start: { line: edit.range.start.line, character: edit.range.start.character },
+                end: { line: edit.range.end.line, character: edit.range.end.character },
+              },
               new_text: edit.newText,
             }));
           return { type: 'will_save_edits', edits };
@@ -768,7 +905,11 @@ function createWorkspace(send, options) {
         const range = new Range(document.positionAt(0), document.positionAt(old.length));
         document._set(text);
         document.version += 1;
-        changed.fire({ document, contentChanges: [{ range, rangeOffset: 0, rangeLength: old.length, text }], reason: undefined });
+        changed.fire({
+          document,
+          contentChanges: [{ range, rangeOffset: 0, rangeLength: old.length, text }],
+          reason: undefined,
+        });
       },
       isVirtual: (uri) => owned(uri.toString()),
     },
@@ -779,14 +920,44 @@ function createWorkspace(send, options) {
 }
 
 // The classes, for `languages.cjs` to build on.
-const classes = { Disposable, EventEmitter, Uri, Position, Range, TextEdit, WorkspaceEdit, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire };
+const classes = {
+  Disposable,
+  EventEmitter,
+  Uri,
+  Position,
+  Range,
+  TextEdit,
+  WorkspaceEdit,
+  Location,
+  Diagnostic,
+  DiagnosticSeverity,
+  DiagnosticTag,
+  SnippetString,
+  workspaceEditToWire,
+};
 
 module.exports = function createWorkspaceApi(send, options = {}) {
   const { workspace, handle, requestTypes } = createWorkspace(send, options);
   return {
     handle,
     requestTypes,
-    api: { Disposable, EventEmitter, Uri, Position, Range, Selection, TextEdit, WorkspaceEdit, Location, SymbolInformation, SymbolKind, SymbolTag, EndOfLine, FileType, workspace },
+    api: {
+      Disposable,
+      EventEmitter,
+      Uri,
+      Position,
+      Range,
+      Selection,
+      TextEdit,
+      WorkspaceEdit,
+      Location,
+      SymbolInformation,
+      SymbolKind,
+      SymbolTag,
+      EndOfLine,
+      FileType,
+      workspace,
+    },
   };
 };
 

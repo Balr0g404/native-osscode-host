@@ -2,11 +2,12 @@ use native_osscode_api::MessageSeverity;
 use native_osscode_core::HostError;
 use native_osscode_testkit::{deno_runtime, launch_fixture_with_runtime};
 
-/// Same end-to-end scenario as `hello_world.rs` (PLAN.md §29, M3), run under
+/// Same end-to-end scenario as `hello_world.rs` (docs/PLAN.md §29, M3), run under
 /// the Deno runtime instead of Node — proof the fixture and the wire
 /// protocol are runtime-agnostic.
 #[test]
 fn hello_world_extension_shows_information_message() {
+    native_osscode_testkit::require!(Deno);
     let mut host =
         launch_fixture_with_runtime(&deno_runtime(), "hello-world").expect("launch deno runtime");
     assert!(host.pid().is_some(), "deno runs as a local process");
@@ -35,6 +36,7 @@ fn hello_world_extension_shows_information_message() {
 
 #[test]
 fn unknown_command_is_reported_as_runtime_error() {
+    native_osscode_testkit::require!(Deno);
     let mut host =
         launch_fixture_with_runtime(&deno_runtime(), "hello-world").expect("launch deno runtime");
     host.activate().expect("activate extension");
@@ -55,6 +57,7 @@ fn unknown_command_is_reported_as_runtime_error() {
 
 #[test]
 fn dropping_the_host_does_not_leak_the_runtime() {
+    native_osscode_testkit::require!(Deno);
     let host =
         launch_fixture_with_runtime(&deno_runtime(), "hello-world").expect("launch deno runtime");
     let pid = host.pid().expect("local process");

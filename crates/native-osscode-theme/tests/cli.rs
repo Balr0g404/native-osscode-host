@@ -151,7 +151,11 @@ fn previews_a_file_icon_theme() {
     let all: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     let seti = &all["file_icon_themes"][0];
     assert_eq!(seti["id"], "vs-seti");
-    assert_eq!(seti["fonts"][0]["sources"][0]["path"], "icons/seti.woff");
+    // A path, written with the OS's separator.
+    assert_eq!(
+        std::path::Path::new(seti["fonts"][0]["sources"][0]["path"].as_str().unwrap()),
+        std::path::Path::new("icons/seti.woff")
+    );
     let package = &seti["samples"][0];
     assert_eq!(package["item"], "package.json");
     assert!(package["icon"]["glyph"].is_string(), "{package}");

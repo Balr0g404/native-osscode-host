@@ -1,28 +1,78 @@
 # native-osscode-host
 
-Runtime/bridge for running VS Code extensions outside of VS Code/Electron —
-without depending on Electron, Tauri, or VS Code as the GUI. See
-[`PLAN.md`](./PLAN.md) for the full architecture and roadmap.
+[![CI](https://github.com/Balr0g404/native-osscode-host/actions/workflows/ci.yml/badge.svg)](https://github.com/Balr0g404/native-osscode-host/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust 1.93+](https://img.shields.io/badge/rust-1.93%2B-orange.svg)](rust-toolchain.toml)
 
-This repository currently implements **M0** through **M8** from the roadmap
-(`PLAN.md` §29, §39 steps 1–16): a Rust workspace, a JSON Lines wire
-protocol, a Node "mini-host" that loads a real VS Code extension, an
-end-to-end Hello World scenario tested on Linux, Windows and macOS, the core
-abstractions (`Platform`, `Transport`, `ExtensionRuntime`,
-`RuntimeCapabilities`, `EditorHost`) the next runtimes and editors plug
-into, a second runtime — Deno — running the same Hello World scenario
-through those abstractions, dedicated fixtures exercising ESM entry
-points, npm dependencies, `child_process`, `worker_threads`, module hooks,
-and a native (N-API) addon under both runtimes so every
-`RuntimeCapabilities` claim in `node.rs`/`deno.rs` is backed by a real run,
-a startup/RAM comparison between the two runtimes, a real RPC protocol
-(request IDs, responses, notifications, per-request timeouts,
-cancellation) behind an async API, and extension manifests read without
-running any JS: validated, localized and classified as VS Code does it —
-installed from VSIX packages, and analyzed for compatibility before they
-run. What extensions declare without code — color, file icon and product
-icon themes, languages, grammars and snippets — loads natively, with no
-JS runtime, and reaches the editor through `EditorHost`.
+Run VS Code extensions in any editor: no Electron, no Tauri, no VS Code.
+
+`native-osscode-host` is a Rust library and an LSP server. It reads extension
+manifests and VSIX packages, loads what extensions declare (themes, icon
+themes, languages, grammars, snippets) natively, runs their code in Node or
+Deno behind a `vscode` API shim, and hands the editor what they do: commands,
+diagnostics, completion, formatting, code actions and two dozen other
+language features, prompts, edits. An editor plugs in either as a Rust crate
+(`EditorHost`) or, in any language, through the Language Server Protocol.
+
+> **Status: experimental (0.x).** The API and the protocol will change.
+> Extensions are **not sandboxed**: they run with your full user rights, as
+> in VS Code. Read [SECURITY.md](SECURITY.md) before running extensions you
+> do not trust.
+
+## What works today
+
+- **Extensions with code.** Of 54 popular extensions from Open VSX
+  (Prettier, ESLint, rust-analyzer, clangd, GitLens, Go, Java, Pyright, YAML,
+  Tailwind, ...), 50 activate, 2 are declarative and 2 fail; details in
+  [benchmarks/CORPUS-RESULTS.md](benchmarks/CORPUS-RESULTS.md). Prettier
+  formats, and ESLint and YAML start their real language servers and report
+  diagnostics, end to end in the tests. What an extension needs and does not
+  get is reported before it runs (`compat`, below).
+- **Declarative extensions** (color, file icon and product icon themes,
+  languages, grammars, snippets) load without any JS runtime, following
+  VS Code's own code, quirks included.
+- **Editors:** [Neovim, Emacs and Kate](integrations/README.md) through
+  `native-osscode-lsp`, each with a headless test. Any LSP client works for
+  language features; [docs/EDITOR-PROTOCOL.md](docs/EDITOR-PROTOCOL.md) is
+  all an editor needs to know.
+- **Registry:** search, download (SHA-256 checked) and install from Open VSX
+  or any server speaking its API.
+- **Linux, Windows and macOS**, all three in CI.
+
+Not there yet: WebViews, tree views, debugging, SCM and notebooks exist only
+as objects nothing displays; no sandbox or per-extension permissions;
+publisher signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
+design and the roadmap (§29 says where each milestone stands).
+
+This project is not affiliated with or endorsed by Microsoft. "Visual Studio
+Code" and "VS Code" are trademarks of Microsoft Corporation; this project
+builds on the MIT-licensed Code-OSS sources and Open VSX, never on the
+Visual Studio Marketplace.
+
+## Quick start
+
+Requirements: Rust 1.93 or later and a recent Node.js (CI uses Node 22;
+Deno 2.x for the Deno runtime).
+
+```bash
+git clone https://github.com/Balr0g404/native-osscode-host
+cd native-osscode-host
+# A VS Code extension's command shows a message, with no VS Code involved:
+cargo run -p native-osscode-testkit --bin test-editor
+# What an extension needs, and what the host gives it:
+cargo run -p native-osscode-compat --bin compat -- fixtures/vsix/esbenp.prettier-vscode-12.4.0.vsix
+# Serve the extensions of a folder to an LSP client on stdin/stdout:
+cargo run -p native-osscode-lsp -- --runtime runtimes/node/host.js --extensions-dir ~/.vscode/extensions
+```
+
+## Architecture
+
+```text
+editor ──LSP──▶ native-osscode-lsp ─┐
+                                    ├─▶ ExtensionHost ──JSON Lines──▶ Node / Deno ──▶ extension code
+editor (Rust) ──EditorHost trait ───┘        │                          (vscode API shim)
+                                             └─▶ manifests, VSIX, themes, languages: native, no JS
+```
 
 ## Layout
 
@@ -32,9 +82,11 @@ crates/
 ├── native-osscode-compat     Compatibility analyzer: static JS analysis (Oxc), report, `compat` CLI
 ├── native-osscode-core       ExtensionHost (async requests + Notifications) and DeclarativeExtension loader
 ├── native-osscode-languages  Language declarations and configurations, detection, grammars, snippets
+├── native-osscode-lsp        LSP server (`native-osscode-lsp`) serving the extensions to any editor, Hub shared by sessions
 ├── native-osscode-manifest   package.json: validation, engines.vscode, activation events, classification
 ├── native-osscode-platform   Platform: executables, processes, user dirs per OS
 ├── native-osscode-protocol   JSON Lines messages + Transport trait
+├── native-osscode-registry   Open VSX (or compatible) registries: search, release lookup, checked download, install
 ├── native-osscode-runtime    ExtensionRuntime, RuntimeCapabilities, RuntimeSession, Node, Deno
 ├── native-osscode-theme      Color, file icon and product icon themes → editor-agnostic data, `theme-preview` CLI
 ├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
@@ -44,6 +96,9 @@ crates/
 benchmarks/                   `compare`: Node vs Deno startup and memory (M4);
                               `corpus`: ~55 real extensions through the host (fetch them with
                               `script/fetch-corpus.py`); `lsp_latency`: what the LSP bridge adds per request
+
+docs/                         PLAN.md (design and roadmap), EDITOR-PROTOCOL.md (what an editor implements)
+integrations/                 Neovim, Emacs and Kate (through osscode-lsp-proxy), each with a headless test
 
 script/fetch-corpus.py        Downloads the latest VSIX of each extension in benchmarks/corpus.txt from Open VSX
 
@@ -110,28 +165,35 @@ and no Electron involved. The same scenario also runs under `DenoRuntime`
 `deno` binary on `PATH`.
 
 Neither runtime isolates an extension yet. Deno is launched with unscoped
-`--allow-read --allow-run --allow-env --allow-ffi`: only file writes and
-the network are denied, and a subprocess or native code escapes even that.
-Its `RuntimeCapabilities` say so (`permissions: Partial`,
-`sandbox: Unsupported`) until per-extension permissions land (M21).
+`--allow-read --allow-write --allow-run --allow-env --allow-ffi --allow-sys`:
+only the network is denied, and a subprocess or native code escapes even
+that. Its `RuntimeCapabilities` say so (`permissions: Partial`,
+`sandbox: Unsupported`) until per-extension permissions land (M21). See
+[SECURITY.md](SECURITY.md).
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-npx prettier --check "runtimes/**/*.js" "fixtures/**/*.{js,mjs}"
+npx prettier --check "runtimes/**/*.{js,cjs,mjs}" "fixtures/**/*.{js,mjs,cjs}"
 ruff format --check . && ruff check .
 ```
+
+Tests that need Deno, the compiled native addon or `npm ci` in
+`fixtures/eslint-project` skip themselves, saying why, when it is missing;
+CI sets `OSSCODE_REQUIRE_ALL=1` so that none is skipped there.
 
 The JavaScript and Python formats are set by `.prettierrc.json` and
 `ruff.toml`.
 
-Requires a `node` binary and a `deno` binary on `PATH` (any recent Node.js
-and Deno 2.x work; neither mini-host has dependencies of its own). CI
-(`.github/workflows/ci.yml`) runs the same checks on Linux, Windows, and
-macOS.
+The full suite needs a `node` binary and a `deno` binary on `PATH` (a recent
+Node.js and Deno 2.x; neither mini-host has dependencies of its own).
+CI (`.github/workflows/ci.yml`) runs the same checks on Linux, Windows, and
+macOS, plus a build with the minimum Rust version.
 
 `fixtures/native-addon` also needs to be compiled once before its tests can
 pass (it is a real N-API addon, so the compiled `.node` binary is
@@ -157,7 +219,7 @@ approximating them — its `engines.vscode` checks run VS Code's test table
 - `package.nls.json` / `package.nls.<locale>.json` placeholder resolution;
 - activation events, including those implied by contributed commands and
   languages (other implicit sources, e.g. views, are not derived yet);
-- the declarative / executable / hybrid classification of PLAN.md §5.
+- the declarative / executable / hybrid classification of docs/PLAN.md §5.
 
 `package.json` and message bundles are read up to 16 MiB each, never
 further: a larger manifest is refused, a larger bundle ignored like an
@@ -211,12 +273,12 @@ cargo run -p native-osscode-compat --bin compat -- --vscode-version 1.90.0 some-
 ```
 
 `native-osscode-compat` says, without running an extension, what it needs
-and what this host gives it today (PLAN.md §12–15). Its code is parsed with
+and what this host gives it today (docs/PLAN.md §12–15). Its code is parsed with
 [Oxc](https://oxc.rs) from the `main` entry point through every local file
 and bundled package; `vscode` API uses are found through `require`/`import`,
 destructuring, aliases, bundler interop and webpack module tables, with
 scope resolution, and checked against VS Code's own `vscode.d.ts` (pinned in
-`crates/native-osscode-compat/vscode-api/`). The report keeps PLAN.md §13's
+`crates/native-osscode-compat/vscode-api/`). The report keeps docs/PLAN.md §13's
 axes separate — API coverage, runtimes, platforms (including the targets of
 shipped `.node` binaries), contributions, blockers, analysis confidence —
 and its status favours critical dependencies over a global score: an
@@ -227,16 +289,15 @@ using proposed APIs. Code the analysis cannot see — worker scripts, child
 processes, non-JavaScript files, other extensions it depends on, a
 `vscode` module only passed around — lowers its confidence, and a status
 is only `COMPATIBLE` when nothing was hidden. Platforms are OS + CPU pairs
-(PLAN.md §31), checked against the targets of shipped `.node` binaries.
+(docs/PLAN.md §31), checked against the targets of shipped `.node` binaries.
 
 Declarative extensions — themes, icon themes, languages, grammars,
 snippets — come out `COMPATIBLE`: the host loads them natively (below).
-Every real extension with code tried comes out `PARTIAL` or
-`UNSUPPORTED`: the `vscode` shim only implements `commands.registerCommand`
-and `window.showInformationMessage`, there is no command palette, and no
-runtime resolves `import ... from 'vscode'` in an ES module (Prettier's
-case) — the report says exactly which, and that is the work of M10–M12. Runtime observation (§12 C) comes
-with the compatibility database (M20).
+Extensions with code mostly come out `PARTIAL`: the shim covers the
+`vscode` API they call (the report counts it), but the subsystems an
+editor would have to draw — WebViews, tree views, debugging, SCM — are
+only accepted, so the report never claims more than that. Runtime
+observation (§12 C) comes with the compatibility database (M20).
 
 ## Themes
 
@@ -346,7 +407,7 @@ cargo run -p native-osscode-benchmarks --bin compare
 
 Launches `fixtures/hello-world` under Node and then Deno, times launch to
 activation, and reads each process's RSS right after — a first measurement
-(PLAN.md §38: no optimization without measurement), not a target or a
+(docs/PLAN.md §38: no optimization without measurement), not a target or a
 claim that either runtime is faster in general.
 
 ## Async API
@@ -360,7 +421,7 @@ default). The host is `Send + Sync` with `&self` methods throughout
 (`shutdown` included), so it can live in an `Arc` shared with spawned
 tasks. Nothing it does blocks the caller's executor: sending only queues
 the message for a writer thread, and a runtime that stops reading its stdin
-cannot freeze the editor (PLAN.md §3). What the extension does arrives through the separate
+cannot freeze the editor (docs/PLAN.md §3). What the extension does arrives through the separate
 `Notifications` stream, which the editor consumes on its own thread —
 `Notifications::dispatch_ready(&editor)` applies what was received so far
 to an `EditorHost`, at most 64 notifications per call (it returns `true`
@@ -372,10 +433,12 @@ behind, the host stops reading the runtime, whose writes then block,
 instead of buffering. `native-osscode-testkit`'s `TestHost` is a blocking
 wrapper over all this for tests.
 
-License checks (PLAN.md §9): `cargo deny check licenses bans sources`
-(configuration in `deny.toml`, also run in CI) only lets in licenses
-compatible with distributing this project as MIT OR Apache-2.0 (MIT,
-Apache-2.0, BSL-1.0, Unicode-3.0, Unlicense, Zlib).
+## Dependencies and licenses
+
+`cargo deny check` (configuration in `deny.toml`, run in CI) refuses
+dependencies with a known vulnerability (RustSec), from outside crates.io,
+or under a license incompatible with distributing this project as MIT OR
+Apache-2.0 (MIT, Apache-2.0, BSL-1.0, Unicode-3.0, Unlicense, Zlib).
 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) consolidates the
 notices: material taken from VS Code, the test fixtures' provenance, and
 the license of every Rust crate compiled into the host. Its crate part is
@@ -387,7 +450,19 @@ cargo fetch
 cargo about generate --offline --fail -o THIRD_PARTY_NOTICES.md about.hbs
 ```
 
+## Contributing and security
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as
+[SECURITY.md](SECURITY.md) explains. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](./LICENSE-APACHE) or
 [MIT license](./LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this project by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.

@@ -3,6 +3,8 @@ name = "native-osscode-manifest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "VS Code extension manifest (package.json) parsing, validation and classification, without running any JS (native-osscode-host)."
 

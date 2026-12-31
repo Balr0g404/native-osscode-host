@@ -1,15 +1,15 @@
-//! `EditorHost` API (PLAN.md §20): the surface an IDE implements so that
+//! `EditorHost` API (docs/PLAN.md §20): the surface an IDE implements so that
 //! native-osscode-host can reflect what VS Code extensions do. It contains
 //! no Zed, GPUI or OS-specific types, so any editor (Zed, Lapce, the Rust
 //! `TestEditor`, ...) can implement it.
 //!
 //! Methods take `&self`: the host calls them from its extension-runtime side,
-//! off the editor's critical path (PLAN.md §3), and implementations are
+//! off the editor's critical path (docs/PLAN.md §3), and implementations are
 //! expected to forward to their UI thread (or record, for tests).
 //!
 //! Only the areas the protocol covers today exist, plus
 //! [`EditorHost::contributions`] for what extensions declare without code
-//! (themes, languages, grammars, snippets — PLAN.md §18, M9), whose types
+//! (themes, languages, grammars, snippets — docs/PLAN.md §18, M9), whose types
 //! come from the editor-agnostic `native-osscode-theme` and
 //! `native-osscode-languages` crates, and [`EditorHost::workspace`] for
 //! what extensions ask of the workspace (M10; its data types come from
@@ -326,7 +326,7 @@ impl Ask {
     }
 }
 
-/// What an extension asks of the person at the keyboard (PLAN.md §20).
+/// What an extension asks of the person at the keyboard (docs/PLAN.md §20).
 pub trait PromptHost {
     /// An extension asks `ask`, identified by `ask_id`. Return the answer
     /// when it is known now; return `None` to answer later with

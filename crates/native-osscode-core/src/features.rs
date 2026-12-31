@@ -12,8 +12,8 @@ use crate::workspace;
 use crate::{ExtensionHost, HostError, ProviderAnswers};
 use native_osscode_api::workspace::features::{
     CodeLens, Color, ColorInformation, ColorPresentation, DocumentHighlight, DocumentLink,
-    DocumentSymbol, FoldingRange, FoldingRangeKind, HierarchyItem, HighlightKind,
-    IncomingCall, InlayHint, InlayHintKind, InlineCompletion, InlineValue, InlineValueContext,
+    DocumentSymbol, FoldingRange, FoldingRangeKind, HierarchyItem, HighlightKind, IncomingCall,
+    InlayHint, InlayHintKind, InlineCompletion, InlineValue, InlineValueContext,
     LinkedEditingRanges, OutgoingCall, ParameterInformation, ParameterLabel, PrepareRename,
     SemanticTokens, SemanticTokensLegend, SignatureHelp, SignatureInformation, WorkspaceSymbol,
 };
@@ -430,7 +430,11 @@ impl ExtensionHost {
         positions: &[Position],
     ) -> Result<Vec<Vec<Range>>, HostError> {
         let request = WireFeatureRequest::SelectionRanges {
-            positions: positions.iter().copied().map(language::wire_position).collect(),
+            positions: positions
+                .iter()
+                .copied()
+                .map(language::wire_position)
+                .collect(),
         };
         let mut chains: Vec<Vec<Range>> = vec![Vec::new(); positions.len()];
         self.feature_all(
@@ -503,12 +507,15 @@ impl ExtensionHost {
                 .feature_first(ProviderKind::Rename, document, request, "prepare rename")
                 .await?
             {
-                Some((_, WireFeatureResult::PrepareRename { rename: Some(rename) })) => {
-                    Some(PrepareRename {
-                        range: range(rename.range),
-                        placeholder: rename.placeholder,
-                    })
-                }
+                Some((
+                    _,
+                    WireFeatureResult::PrepareRename {
+                        rename: Some(rename),
+                    },
+                )) => Some(PrepareRename {
+                    range: range(rename.range),
+                    placeholder: rename.placeholder,
+                }),
                 _ => None,
             },
         )
@@ -530,9 +537,11 @@ impl ExtensionHost {
             .feature_first(ProviderKind::Rename, document, request, "rename")
             .await?
         {
-            Some((_, WireFeatureResult::Rename { edit: Some(edit) })) => workspace::workspace_edit(&edit)
-                .map(Some)
-                .map_err(|error| HostError::Runtime(format!("invalid rename edit: {error}"))),
+            Some((_, WireFeatureResult::Rename { edit: Some(edit) })) => {
+                workspace::workspace_edit(&edit)
+                    .map(Some)
+                    .map_err(|error| HostError::Runtime(format!("invalid rename edit: {error}")))
+            }
             _ => Ok(None),
         }
     }
@@ -571,7 +580,12 @@ impl ExtensionHost {
         };
         Ok(
             match self
-                .feature_first(ProviderKind::SignatureHelp, document, request, "signature help")
+                .feature_first(
+                    ProviderKind::SignatureHelp,
+                    document,
+                    request,
+                    "signature help",
+                )
                 .await?
             {
                 Some((_, WireFeatureResult::SignatureHelp { help: Some(help) })) => {
@@ -749,7 +763,10 @@ impl ExtensionHost {
                 if let WireFeatureResult::InlineValues { values } = result {
                     found.extend(values.into_iter().map(|value| match value {
                         native_osscode_protocol::WireInlineValue::Text { range: r, text } => {
-                            InlineValue::Text { range: range(r), text }
+                            InlineValue::Text {
+                                range: range(r),
+                                text,
+                            }
                         }
                         native_osscode_protocol::WireInlineValue::VariableLookup {
                             range: r,
@@ -794,12 +811,15 @@ impl ExtensionHost {
                 )
                 .await?
             {
-                Some((_, WireFeatureResult::LinkedEditingRanges { ranges: Some(found) })) => {
-                    Some(LinkedEditingRanges {
-                        ranges: found.ranges.iter().copied().map(range).collect(),
-                        word_pattern: found.word_pattern,
-                    })
-                }
+                Some((
+                    _,
+                    WireFeatureResult::LinkedEditingRanges {
+                        ranges: Some(found),
+                    },
+                )) => Some(LinkedEditingRanges {
+                    ranges: found.ranges.iter().copied().map(range).collect(),
+                    word_pattern: found.word_pattern,
+                }),
                 _ => None,
             },
         )
@@ -837,7 +857,11 @@ impl ExtensionHost {
         document: &TextDocument,
         information: &ColorInformation,
     ) -> Result<Vec<ColorPresentation>, HostError> {
-        if !self.shared.providers.is(information.provider_id, ProviderKind::Color) {
+        if !self
+            .shared
+            .providers
+            .is(information.provider_id, ProviderKind::Color)
+        {
             return Err(HostError::Runtime(
                 "the provider of this color is no longer registered".to_string(),
             ));
@@ -881,8 +905,16 @@ impl ExtensionHost {
         waiting_for: &'static str,
     ) -> Result<Option<SemanticTokens>, HostError> {
         Ok(
-            match self.feature_first(kind, document, request, waiting_for).await? {
-                Some((provider_id, WireFeatureResult::SemanticTokens { tokens: Some(tokens) })) => {
+            match self
+                .feature_first(kind, document, request, waiting_for)
+                .await?
+            {
+                Some((
+                    provider_id,
+                    WireFeatureResult::SemanticTokens {
+                        tokens: Some(tokens),
+                    },
+                )) => {
                     Some(SemanticTokens {
                         result_id: tokens.result_id,
                         data: tokens.data,
@@ -942,11 +974,21 @@ impl ExtensionHost {
         waiting_for: &'static str,
     ) -> Result<Vec<HierarchyItem>, HostError> {
         let mut found = Vec::new();
-        self.feature_all(kind, Some(document), request, waiting_for, |provider_id, result| {
-            if let WireFeatureResult::HierarchyItems { items } = result {
-                found.extend(items.iter().filter_map(|item| hierarchy_item(provider_id, item)));
-            }
-        })
+        self.feature_all(
+            kind,
+            Some(document),
+            request,
+            waiting_for,
+            |provider_id, result| {
+                if let WireFeatureResult::HierarchyItems { items } = result {
+                    found.extend(
+                        items
+                            .iter()
+                            .filter_map(|item| hierarchy_item(provider_id, item)),
+                    );
+                }
+            },
+        )
         .await?;
         Ok(found)
     }
@@ -1005,7 +1047,10 @@ impl ExtensionHost {
     }
 
     /// `CallHierarchyProvider.provideCallHierarchyIncomingCalls`.
-    pub async fn incoming_calls(&self, item: &HierarchyItem) -> Result<Vec<IncomingCall>, HostError> {
+    pub async fn incoming_calls(
+        &self,
+        item: &HierarchyItem,
+    ) -> Result<Vec<IncomingCall>, HostError> {
         let request = WireFeatureRequest::IncomingCalls {
             item: wire_hierarchy_item(item),
         };
@@ -1029,7 +1074,10 @@ impl ExtensionHost {
     }
 
     /// `CallHierarchyProvider.provideCallHierarchyOutgoingCalls`.
-    pub async fn outgoing_calls(&self, item: &HierarchyItem) -> Result<Vec<OutgoingCall>, HostError> {
+    pub async fn outgoing_calls(
+        &self,
+        item: &HierarchyItem,
+    ) -> Result<Vec<OutgoingCall>, HostError> {
         let request = WireFeatureRequest::OutgoingCalls {
             item: wire_hierarchy_item(item),
         };

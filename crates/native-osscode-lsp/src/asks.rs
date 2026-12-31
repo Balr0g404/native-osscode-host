@@ -377,7 +377,12 @@ mod tests {
             password: false,
             validation_message: None,
         };
-        for result in [None, Some(json!(null)), Some(json!({ "done": true })), Some(json!({ "text": 3 }))] {
+        for result in [
+            None,
+            Some(json!(null)),
+            Some(json!({ "done": true })),
+            Some(json!({ "text": 3 })),
+        ] {
             assert_eq!(answer_from(&input, result.as_ref()), Answer::Text(None));
         }
         assert_eq!(
@@ -392,8 +397,14 @@ mod tests {
             uri: Uri::parse("file:///a").unwrap(),
             language_id: "x".into(),
         };
-        assert_eq!(answer_from(&done, Some(&json!({ "done": "yes" }))), Answer::Done(false));
-        assert_eq!(answer_from(&done, Some(&json!({ "done": true }))), Answer::Done(true));
+        assert_eq!(
+            answer_from(&done, Some(&json!({ "done": "yes" }))),
+            Answer::Done(false)
+        );
+        assert_eq!(
+            answer_from(&done, Some(&json!({ "done": true }))),
+            Answer::Done(true)
+        );
     }
 
     #[test]
@@ -421,7 +432,7 @@ mod tests {
             placeholder: None,
         };
         let sent = ask_params("e", &ask)["items"].as_array().unwrap().len();
-        assert!(sent < 100 && sent >= 10, "{sent}");
+        assert!((10..100).contains(&sent), "{sent}");
     }
 
     #[test]

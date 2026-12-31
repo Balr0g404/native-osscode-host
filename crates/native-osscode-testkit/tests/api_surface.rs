@@ -35,6 +35,20 @@ fn l10n(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn workspace_trust(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    let trust = |host: &mut TestHost| run(host, "apiSurface.trust");
+    // Trusted until the editor says otherwise.
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 0 }));
+    host.set_workspace_trusted(false).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": false, "grants": 0 }));
+    host.set_workspace_trusted(true).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 1 }));
+    // Withdrawing trust takes a restart, as in VS Code.
+    host.set_workspace_trusted(false).unwrap();
+    assert_eq!(trust(&mut host), json!({ "trusted": true, "grants": 1 }));
+}
+
 fn authentication(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let result = run(&mut host, "apiSurface.authentication");
@@ -152,7 +166,11 @@ fn provider_commands_ask_the_registered_providers(runtime: &dyn ExtensionRuntime
     assert_eq!(result["none"], json!([]), "{result}");
     assert_eq!(result["references"], 2, "{result}");
     assert_eq!(result["renamed"], 1, "{result}");
-    assert_eq!(result["actions"], json!(["fix it", "refactor it"]), "{result}");
+    assert_eq!(
+        result["actions"],
+        json!(["fix it", "refactor it"]),
+        "{result}"
+    );
 }
 
 fn ending_a_task_ends_what_it_started(runtime: &dyn ExtensionRuntime) {
@@ -194,12 +212,14 @@ fn tasks(runtime: &dyn ExtensionRuntime) {
             .map(|(_, text)| text.as_str())
             .collect::<String>()
     };
-    assert_eq!(
-        text("Task - shell"),
-        "it works quote'd\n",
-        "arguments are quoted"
-    );
-    assert_eq!(text("Task - process"), "from node\n");
+    // cmd.exe's echo prints the quotes it was given.
+    let echoed = if cfg!(windows) {
+        "\"it works\" \"quote'd\"\r\n"
+    } else {
+        "it works quote'd\n"
+    };
+    assert_eq!(text("Task - shell"), echoed, "arguments are quoted");
+    assert_eq!(text("Task - process").trim_end(), "from node");
 }
 
 fn terminals(runtime: &dyn ExtensionRuntime) {
@@ -221,7 +241,13 @@ fn terminals(runtime: &dyn ExtensionRuntime) {
             .map(|(_, text)| text.as_str())
             .collect::<String>()
     };
-    assert_eq!(text("Terminal: fixture"), "from-terminal\n");
+    let shown = text("Terminal: fixture");
+    if cfg!(windows) {
+        // cmd.exe also shows its banner and prompt, as in a terminal.
+        assert!(shown.contains("from-terminal\r\n"), "{shown:?}");
+    } else {
+        assert_eq!(shown, "from-terminal\n");
+    }
     assert_eq!(text("Terminal: pty"), "pty says hi\r\n");
 }
 
@@ -259,7 +285,9 @@ fn classes(runtime: &dyn ExtensionRuntime) {
         json!([true, "FileNotFound", "FileNotFound (FileSystemError)", "/x"])
     );
     assert_eq!(result["message"], json!(["e", "a"]));
-    assert_eq!(result["relative"], json!(["/base", "/base"]));
+    // `base` is the fsPath, written the OS's way, as in VS Code.
+    let base = if cfg!(windows) { "\\base" } else { "/base" };
+    assert_eq!(result["relative"], json!([base, "/base"]));
 }
 
 fn commands(runtime: &dyn ExtensionRuntime) {
@@ -397,13 +425,14 @@ macro_rules! both_runtimes {
         }
         mod deno {
             use super::*;
-            $(#[test] fn $name() { super::$name(&deno_runtime()); })*
+            $(#[test] fn $name() { native_osscode_testkit::require!(Deno); super::$name(&deno_runtime()); })*
         }
     };
 }
 
 both_runtimes!(
     l10n,
+    workspace_trust,
     authentication,
     files,
     watch,

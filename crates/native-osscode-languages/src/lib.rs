@@ -1,4 +1,4 @@
-//! The language side of declarative extensions (PLAN.md §18, M9), loaded
+//! The language side of declarative extensions (docs/PLAN.md §18, M9), loaded
 //! natively without any JS runtime, following VS Code's own rules:
 //!
 //! - [`language`]: `contributes.languages` entries and their

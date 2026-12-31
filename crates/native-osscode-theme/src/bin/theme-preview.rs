@@ -1,7 +1,7 @@
 //! `theme-preview [--json] [--no-color] <extension folder or .vsix>...`
 //!
 //! Loads every theme an extension contributes, natively (no Node or Deno),
-//! and prints what an editor would get from it (PLAN.md §16, M9):
+//! and prints what an editor would get from it (docs/PLAN.md §16, M9):
 //! - color themes: how many of the theme's color ids map onto editor
 //!   surfaces, swatches of the main ones, the syntax highlight names in
 //!   their colors;
@@ -199,6 +199,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> std::io::Result<Self> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

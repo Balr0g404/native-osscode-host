@@ -3,6 +3,8 @@ name = "native-osscode-testkit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "Minimal fake editor host used to validate extension runtimes end-to-end (native-osscode-host)."
 
@@ -20,7 +22,7 @@ native-osscode-runtime = { path = "../native-osscode-runtime" }
 native-osscode-protocol = { path = "../native-osscode-protocol" }
 native-osscode-compat = { path = "../native-osscode-compat" }
 native-osscode-vsix = { path = "../native-osscode-vsix" }
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bin]]
 name = "test-editor"

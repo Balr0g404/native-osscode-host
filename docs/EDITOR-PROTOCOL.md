@@ -24,6 +24,17 @@ can offer a socket and let editors connect to it with
 `native-osscode-lsp --connect <socket>`: every connection shares the same
 running extensions.
 
+`--untrusted` tells the extensions the workspace is not trusted
+(`vscode.workspace.isTrusted` is `false`, VS Code's Restricted Mode): pass it
+for a folder the person did not create or vet, such as a repository they just
+cloned. Without it the workspace is trusted. Extensions are not sandboxed
+either way; see [SECURITY.md](../SECURITY.md).
+
+The socket behind `--connect` is served by the program that runs the
+extensions, and whoever can connect to it can run their commands. Create it in
+a directory only the person can enter (`$XDG_RUNTIME_DIR` on Linux, mode
+`0700`) and give it mode `0600`.
+
 ## 2. What plain LSP already gives
 
 Nothing to write in the editor: completion (with `completionItem/resolve`),

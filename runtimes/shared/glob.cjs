@@ -64,7 +64,12 @@ function segmentSource(segment) {
       if (close === -1) {
         out += '\\{';
       } else {
-        out += '(?:' + alternatives(segment.slice(i + 1, close)).map(segmentOrPathSource).join('|') + ')';
+        out +=
+          '(?:' +
+          alternatives(segment.slice(i + 1, close))
+            .map(segmentOrPathSource)
+            .join('|') +
+          ')';
         i = close;
       }
     } else {

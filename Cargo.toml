@@ -19,8 +19,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
+# Oldest Rust the workspace builds with (the Oxc parser needs 1.93); CI
+# checks it.
+rust-version = "1.93"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Balr0g404/native-osscode-host"
 # Nothing is on crates.io yet; internal crates depend on each other by path.
 publish = false

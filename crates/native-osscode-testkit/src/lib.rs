@@ -1,7 +1,7 @@
 //! `TestEditor`: a minimal fake [`EditorHost`] that records what extensions
 //! do, and [`TestHost`], a blocking harness over the asynchronous
 //! [`ExtensionHost`] that feeds it — used to drive extension runtimes
-//! end-to-end without a real IDE (PLAN.md §29).
+//! end-to-end without a real IDE (docs/PLAN.md §29).
 
 use futures::executor::block_on;
 use futures::StreamExt;
@@ -22,12 +22,12 @@ use native_osscode_api::workspace::{
 };
 use native_osscode_api::{
     Answer, Ask, CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost,
-    FileChange, FileOperationKind, LanguageHost, MessageSeverity, PromptHost, SaveReason,
-    TabGroup, WindowHost, WorkspaceHost,
+    FileChange, FileOperationKind, LanguageHost, MessageSeverity, PromptHost, SaveReason, TabGroup,
+    WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
-use native_osscode_platform::NativePlatform;
+use native_osscode_platform::{NativePlatform, Platform};
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -358,7 +358,7 @@ pub fn node_runtime() -> NodeRuntime {
     )
 }
 
-/// The Deno alternative runtime (PLAN.md §29, M3), using
+/// The Deno alternative runtime (docs/PLAN.md §29, M3), using
 /// `runtimes/deno/host.js` from this workspace.
 pub fn deno_runtime() -> DenoRuntime {
     DenoRuntime::new(
@@ -367,6 +367,82 @@ pub fn deno_runtime() -> DenoRuntime {
             .join("deno")
             .join("host.js"),
     )
+}
+
+/// Something a test needs that `cargo test` cannot set up by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prerequisite {
+    /// A `deno` binary on `PATH`.
+    Deno,
+    /// `fixtures/native-addon` compiled with `npx node-gyp rebuild`.
+    NativeAddon,
+    /// `npm ci` run in `fixtures/eslint-project`.
+    EslintProject,
+}
+
+impl Prerequisite {
+    fn is_met(self) -> bool {
+        match self {
+            Prerequisite::Deno => NativePlatform.find_executable("deno").is_some(),
+            Prerequisite::NativeAddon => fixture_dir("native-addon")
+                .join("build")
+                .join("Release")
+                .join("addon.node")
+                .is_file(),
+            Prerequisite::EslintProject => fixture_dir("eslint-project")
+                .join("node_modules")
+                .join("eslint")
+                .join("package.json")
+                .is_file(),
+        }
+    }
+
+    fn how_to_meet(self) -> &'static str {
+        match self {
+            Prerequisite::Deno => "install Deno 2.x and put `deno` on PATH",
+            Prerequisite::NativeAddon => {
+                "run `npx --yes node-gyp rebuild` in fixtures/native-addon"
+            }
+            Prerequisite::EslintProject => "run `npm ci` in fixtures/eslint-project",
+        }
+    }
+}
+
+/// Set (to anything but `0`) to make a missing [`Prerequisite`] fail the
+/// test instead of skipping it. CI sets it, so nothing is skipped there.
+pub const REQUIRE_ALL_ENV: &str = "OSSCODE_REQUIRE_ALL";
+
+/// Whether `prerequisite` is met. When it is not, the test should return
+/// at once (see [`require!`]): this prints why it is skipped, or panics if
+/// [`REQUIRE_ALL_ENV`] is set.
+pub fn prerequisite_met(prerequisite: Prerequisite) -> bool {
+    if prerequisite.is_met() {
+        return true;
+    }
+    let required = std::env::var_os(REQUIRE_ALL_ENV).is_some_and(|value| value != "0");
+    assert!(
+        !required,
+        "{prerequisite:?} is missing ({REQUIRE_ALL_ENV} is set): {}",
+        prerequisite.how_to_meet()
+    );
+    eprintln!(
+        "skipped: {prerequisite:?} is missing; {}",
+        prerequisite.how_to_meet()
+    );
+    false
+}
+
+/// Returns from the current test, which then passes, when a
+/// [`Prerequisite`] is missing; see [`prerequisite_met`].
+#[macro_export]
+macro_rules! require {
+    ($($prerequisite:ident),+ $(,)?) => {
+        $(
+            if !$crate::prerequisite_met($crate::Prerequisite::$prerequisite) {
+                return;
+            }
+        )+
+    };
 }
 
 /// Path of `fixtures/<name>` in this workspace.
@@ -503,6 +579,13 @@ impl TestHost {
         }
     }
 
+    /// Whether the person trusts the workspace.
+    pub fn set_workspace_trusted(&mut self, trusted: bool) -> Result<(), String> {
+        self.host
+            .set_workspace_trusted(trusted)
+            .map_err(|error| error.to_string())
+    }
+
     /// Sets the editor's settings (dotted keys: `{"prettier.semi": false}`).
     pub fn set_configuration(&mut self, values: serde_json::Value) -> Result<(), String> {
         self.host
@@ -584,7 +667,9 @@ impl TestHost {
     /// For the language features that have no method of their own here.
     pub fn call<'a, T>(
         &'a mut self,
-        make: impl FnOnce(&'a ExtensionHost) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>,
+        make: impl FnOnce(
+            &'a ExtensionHost,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>,
     ) -> T {
         let Self {
             host,

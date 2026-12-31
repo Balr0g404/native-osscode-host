@@ -1,7 +1,7 @@
 //! JSON Lines wire protocol between the editor host (Rust) and an extension
 //! runtime (Node/Deno/Edge): one JSON object per line on stdin/stdout.
 //!
-//! Since M5 (PLAN.md §29) it is a real RPC: every host *request* carries a
+//! Since M5 (docs/PLAN.md §29) it is a real RPC: every host *request* carries a
 //! [`RequestId`] that the runtime echoes in its *response* (or in an
 //! [`RuntimeMessage::Error`]); everything else is a *notification* with no
 //! id and no reply (`Shutdown`, `Cancel`, `RegisterCommand`,
@@ -71,6 +71,12 @@ pub enum HostMessage {
     /// false`). Replaces the previous ones; the runtime layers them over the
     /// defaults of the extension's `contributes.configuration`.
     Configuration { values: serde_json::Value },
+    /// Notification: whether the person trusts the workspace (VS Code's
+    /// Workspace Trust). Until the first one arrives the runtime reports a
+    /// trusted workspace. After that, only `false` → `true` is honoured
+    /// (and fires `onDidGrantWorkspaceTrust`): as in VS Code, withdrawing
+    /// trust takes a restart of the runtime.
+    WorkspaceTrust { trusted: bool },
     /// Notification: the document of the editor's active text editor, or
     /// none.
     ActiveEditor {
@@ -583,22 +589,36 @@ pub struct WireSemanticLegend {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "feature", rename_all = "snake_case")]
 pub enum WireFeatureRequest {
-    Declaration { position: WirePosition },
-    Implementation { position: WirePosition },
-    TypeDefinition { position: WirePosition },
+    Declaration {
+        position: WirePosition,
+    },
+    Implementation {
+        position: WirePosition,
+    },
+    TypeDefinition {
+        position: WirePosition,
+    },
     References {
         position: WirePosition,
         #[serde(default)]
         include_declaration: bool,
     },
-    DocumentHighlights { position: WirePosition },
+    DocumentHighlights {
+        position: WirePosition,
+    },
     DocumentSymbols,
-    WorkspaceSymbols { query: String },
+    WorkspaceSymbols {
+        query: String,
+    },
     FoldingRanges,
     /// One chain of ranges (innermost first) per position.
-    SelectionRanges { positions: Vec<WirePosition> },
+    SelectionRanges {
+        positions: Vec<WirePosition>,
+    },
     DocumentLinks,
-    PrepareRename { position: WirePosition },
+    PrepareRename {
+        position: WirePosition,
+    },
     Rename {
         position: WirePosition,
         new_name: String,
@@ -617,7 +637,9 @@ pub enum WireFeatureRequest {
         insert_spaces: bool,
     },
     CodeLenses,
-    InlayHints { range: WireRange },
+    InlayHints {
+        range: WireRange,
+    },
     /// `automatic` is `InlineCompletionTriggerKind.Automatic`.
     InlineCompletions {
         position: WirePosition,
@@ -629,17 +651,36 @@ pub enum WireFeatureRequest {
         frame_id: i64,
         stopped_location: WireRange,
     },
-    LinkedEditingRanges { position: WirePosition },
+    LinkedEditingRanges {
+        position: WirePosition,
+    },
     DocumentColors,
-    ColorPresentations { color: WireColor, range: WireRange },
+    ColorPresentations {
+        color: WireColor,
+        range: WireRange,
+    },
     SemanticTokens,
-    SemanticTokensRange { range: WireRange },
-    PrepareCallHierarchy { position: WirePosition },
-    IncomingCalls { item: WireHierarchyItem },
-    OutgoingCalls { item: WireHierarchyItem },
-    PrepareTypeHierarchy { position: WirePosition },
-    Supertypes { item: WireHierarchyItem },
-    Subtypes { item: WireHierarchyItem },
+    SemanticTokensRange {
+        range: WireRange,
+    },
+    PrepareCallHierarchy {
+        position: WirePosition,
+    },
+    IncomingCalls {
+        item: WireHierarchyItem,
+    },
+    OutgoingCalls {
+        item: WireHierarchyItem,
+    },
+    PrepareTypeHierarchy {
+        position: WirePosition,
+    },
+    Supertypes {
+        item: WireHierarchyItem,
+    },
+    Subtypes {
+        item: WireHierarchyItem,
+    },
     /// The text of the virtual document `uri` (`TextDocumentContentProvider`).
     TextContent,
 }
@@ -648,13 +689,27 @@ pub enum WireFeatureRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "feature", rename_all = "snake_case")]
 pub enum WireFeatureResult {
-    Locations { locations: Vec<WireLocation> },
-    DocumentHighlights { highlights: Vec<WireDocumentHighlight> },
-    DocumentSymbols { symbols: Vec<WireDocumentSymbol> },
-    WorkspaceSymbols { symbols: Vec<WireWorkspaceSymbol> },
-    FoldingRanges { ranges: Vec<WireFoldingRange> },
-    SelectionRanges { chains: Vec<Vec<WireRange>> },
-    DocumentLinks { links: Vec<WireDocumentLink> },
+    Locations {
+        locations: Vec<WireLocation>,
+    },
+    DocumentHighlights {
+        highlights: Vec<WireDocumentHighlight>,
+    },
+    DocumentSymbols {
+        symbols: Vec<WireDocumentSymbol>,
+    },
+    WorkspaceSymbols {
+        symbols: Vec<WireWorkspaceSymbol>,
+    },
+    FoldingRanges {
+        ranges: Vec<WireFoldingRange>,
+    },
+    SelectionRanges {
+        chains: Vec<Vec<WireRange>>,
+    },
+    DocumentLinks {
+        links: Vec<WireDocumentLink>,
+    },
     PrepareRename {
         #[serde(default)]
         rename: Option<WirePrepareRename>,
@@ -667,24 +722,44 @@ pub enum WireFeatureResult {
         #[serde(default)]
         help: Option<WireSignatureHelp>,
     },
-    Edits { edits: Vec<WireTextEdit> },
-    CodeLenses { lenses: Vec<WireCodeLens> },
-    InlayHints { hints: Vec<WireInlayHint> },
-    InlineCompletions { items: Vec<WireInlineCompletion> },
-    InlineValues { values: Vec<WireInlineValue> },
+    Edits {
+        edits: Vec<WireTextEdit>,
+    },
+    CodeLenses {
+        lenses: Vec<WireCodeLens>,
+    },
+    InlayHints {
+        hints: Vec<WireInlayHint>,
+    },
+    InlineCompletions {
+        items: Vec<WireInlineCompletion>,
+    },
+    InlineValues {
+        values: Vec<WireInlineValue>,
+    },
     LinkedEditingRanges {
         #[serde(default)]
         ranges: Option<WireLinkedEditingRanges>,
     },
-    DocumentColors { colors: Vec<WireColorInformation> },
-    ColorPresentations { presentations: Vec<WireColorPresentation> },
+    DocumentColors {
+        colors: Vec<WireColorInformation>,
+    },
+    ColorPresentations {
+        presentations: Vec<WireColorPresentation>,
+    },
     SemanticTokens {
         #[serde(default)]
         tokens: Option<WireSemanticTokens>,
     },
-    HierarchyItems { items: Vec<WireHierarchyItem> },
-    IncomingCalls { calls: Vec<WireIncomingCall> },
-    OutgoingCalls { calls: Vec<WireOutgoingCall> },
+    HierarchyItems {
+        items: Vec<WireHierarchyItem>,
+    },
+    IncomingCalls {
+        calls: Vec<WireIncomingCall>,
+    },
+    OutgoingCalls {
+        calls: Vec<WireOutgoingCall>,
+    },
     TextContent {
         #[serde(default)]
         text: Option<String>,
@@ -835,7 +910,10 @@ pub struct WireInlineCompletion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireInlineValue {
-    Text { range: WireRange, text: String },
+    Text {
+        range: WireRange,
+        text: String,
+    },
     VariableLookup {
         range: WireRange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1187,7 +1265,7 @@ pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 
 /// Minimal newline-delimited JSON helpers shared by both ends of the
 /// transport. A real `Transport` trait (Unix socket / Named Pipe) comes
-/// later (see PLAN.md §21); this is the M0 stdin/stdout POC.
+/// later (see docs/PLAN.md §21); this is the M0 stdin/stdout POC.
 pub mod jsonl {
     use super::*;
     use std::io::{self, BufRead, Write};
@@ -1318,7 +1396,7 @@ fn unreadable_response(
     })
 }
 
-/// Host side of a bidirectional channel to an extension runtime (PLAN.md
+/// Host side of a bidirectional channel to an extension runtime (docs/PLAN.md
 /// §21). The M0 stdin/stdout JSON Lines stream is one implementation;
 /// Unix sockets, Named Pipes or a remote connection can be added later
 /// without touching the code that drives the runtime.
@@ -1326,7 +1404,7 @@ fn unreadable_response(
 /// Shared (`&self`, `Sync`): one thread receives while any number of
 /// callers send. Contract for implementations:
 /// - `send` must never block on the runtime (it runs on the editor's
-///   executor, PLAN.md §3): queue the message and write it elsewhere, in a
+///   executor, docs/PLAN.md §3): queue the message and write it elsewhere, in a
 ///   bounded queue.
 /// - a blocked `recv` must not hold up `send`.
 /// - `close` must make a blocked or later `recv` return `Ok(None)` and
@@ -1356,6 +1434,10 @@ pub trait Transport: Send + Sync {
 }
 
 /// What the reader thread (or [`Transport::close`]) hands to `recv`.
+// Nearly every value is a `Message`, and at most `max_queued_incoming` of
+// them wait at once: boxing it would cost an allocation per message to save
+// a few kilobytes on the rare `Closed`.
+#[allow(clippy::large_enum_variant)]
 enum Incoming {
     Message(std::io::Result<RuntimeMessage>),
     Closed,
@@ -1442,19 +1524,19 @@ impl JsonLinesTransport {
                 limits.max_message_bytes,
                 unreadable_response,
             ) {
-                    Ok(Some(message)) => Ok(message),
-                    Ok(None) => {
-                        let _ = incoming_sender.send(Incoming::Closed);
-                        return;
-                    }
-                    // One bad line is reported but does not end the stream.
-                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
-                    Err(error) => {
-                        let _ = incoming_sender.send(Incoming::Message(Err(error)));
-                        let _ = incoming_sender.send(Incoming::Closed);
-                        return;
-                    }
-                };
+                Ok(Some(message)) => Ok(message),
+                Ok(None) => {
+                    let _ = incoming_sender.send(Incoming::Closed);
+                    return;
+                }
+                // One bad line is reported but does not end the stream.
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(error),
+                Err(error) => {
+                    let _ = incoming_sender.send(Incoming::Message(Err(error)));
+                    let _ = incoming_sender.send(Incoming::Closed);
+                    return;
+                }
+            };
             // Nobody will receive it: stop reading a peer that may never
             // stop talking.
             if reader_closing.load(Ordering::Acquire) {
@@ -1746,7 +1828,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             transport.recv().unwrap(),
-            Some(RuntimeMessage::CommandExecuted { id: RequestId(1), result: None })
+            Some(RuntimeMessage::CommandExecuted {
+                id: RequestId(1),
+                result: None
+            })
         );
         assert_eq!(transport.recv().unwrap(), None);
         written.wait_for(b"{\"type\":\"activate\",\"id\":1}\n");
@@ -1852,8 +1937,14 @@ mod tests {
         let transport = JsonLinesTransport::new(BufReader::new(&input[..]), SharedBuf::default());
         let timeout = Duration::from_secs(5);
         match transport.recv_timeout(timeout).unwrap() {
-            Some(RuntimeMessage::Error { id: Some(RequestId(5)), message }) => {
-                assert!(message.starts_with("unreadable provided from the runtime"), "{message}");
+            Some(RuntimeMessage::Error {
+                id: Some(RequestId(5)),
+                message,
+            }) => {
+                assert!(
+                    message.starts_with("unreadable provided from the runtime"),
+                    "{message}"
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -1866,7 +1957,11 @@ mod tests {
 
     #[test]
     fn an_unreadable_line_without_a_request_is_still_reported_as_such() {
-        for line in [&b"{\"type\":\"provided\",\"result\":1}\n"[..], b"{\"type\":\"nonsense\",\"id\":\"x\"}\n", b"not json\n"] {
+        for line in [
+            &b"{\"type\":\"provided\",\"result\":1}\n"[..],
+            b"{\"type\":\"nonsense\",\"id\":\"x\"}\n",
+            b"not json\n",
+        ] {
             let transport = JsonLinesTransport::new(BufReader::new(line), SharedBuf::default());
             let error = transport.recv_timeout(Duration::from_secs(5)).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{line:?}");

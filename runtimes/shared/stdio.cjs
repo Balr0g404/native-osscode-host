@@ -7,7 +7,8 @@
 // Returns the function that writes a protocol line.
 module.exports = function protectProtocolChannel() {
   const writeProtocol = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (chunk, encoding, callback) => process.stderr.write(chunk, encoding, callback);
+  process.stdout.write = (chunk, encoding, callback) =>
+    process.stderr.write(chunk, encoding, callback);
   // Deno's console does not go through `process.stdout`.
   for (const name of ['log', 'info', 'debug']) {
     console[name] = (...args) => console.error(...args);

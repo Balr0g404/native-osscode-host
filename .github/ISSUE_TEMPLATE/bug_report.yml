@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest steps, extension or VSIX that shows the problem.
+    validations:
+      required: true
+  - type: input
+    id: extension
+    attributes:
+      label: Extension involved (if any)
+      placeholder: publisher.name@version
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options: [Node, Deno, none (declarative extension), not sure]
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, `rustc --version`, `node --version`, `deno --version`, editor or integration used.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of the host or the language server (stderr). It is formatted as code automatically.
+      render: text

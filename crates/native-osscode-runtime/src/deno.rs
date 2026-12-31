@@ -1,4 +1,4 @@
-//! Deno alternative runtime (PLAN.md §6, M3): runs `runtimes/deno/host.js`,
+//! Deno alternative runtime (docs/PLAN.md §6, M3): runs `runtimes/deno/host.js`,
 //! the same Hello World scenario as [`crate::NodeRuntime`] but under Deno.
 
 use crate::{
@@ -45,7 +45,7 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // "Import \"vscode\" not a dependency".
     vscode_esm_import: Support::Unsupported,
     // Deno denies filesystem/network/env/process/FFI access by default and
-    // grants it back per flag (PLAN.md §25), but today's host is launched
+    // grants it back per flag (docs/PLAN.md §25), but today's host is launched
     // with unscoped `--allow-read --allow-write --allow-run --allow-env
     // --allow-ffi --allow-sys` (see `launch` below). `--allow-write` and
     // `--allow-sys` are needed by the shared environment API (storage
@@ -58,7 +58,7 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     permissions: Support::Partial,
     sandbox: Support::Unsupported,
     vscode_apis: crate::SHIM_APIS,
-    // PLAN.md §7: a platform is only declared Tested once automated tests
+    // docs/PLAN.md §7: a platform is only declared Tested once automated tests
     // cover it. Linux is verified locally; Windows and macOS are not yet
     // covered by any CI run of this runtime — upgrade once CI is green
     // there (the workflow now installs Deno on all three).
@@ -86,7 +86,7 @@ impl DenoRuntime {
     }
 
     /// Uses a specific `deno` binary instead of the one on `PATH` (e.g. a
-    /// runtime bundled with the application, PLAN.md §30).
+    /// runtime bundled with the application, docs/PLAN.md §30).
     pub fn with_executable(mut self, executable: impl Into<PathBuf>) -> Self {
         self.executable = Some(executable.into());
         self

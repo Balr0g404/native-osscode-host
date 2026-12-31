@@ -1,4 +1,4 @@
-//! The data model behind `vscode.workspace` (PLAN.md §29, M10): [`Uri`],
+//! The data model behind `vscode.workspace` (docs/PLAN.md §29, M10): [`Uri`],
 //! [`Position`], [`Range`], [`TextDocument`], [`TextEdit`] and
 //! [`WorkspaceEdit`], plus a [`DocumentStore`] that tracks open documents
 //! and turns `open` / `change` / `save` / `close` into [`DocumentEvent`]s.

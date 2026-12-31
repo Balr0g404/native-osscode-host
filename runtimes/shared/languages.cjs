@@ -1,6 +1,6 @@
 'use strict';
 
-// The `vscode.languages` part of the `vscode` shim (PLAN.md §29 M11), shared
+// The `vscode.languages` part of the `vscode` shim (docs/PLAN.md §29 M11), shared
 // by the Node and Deno mini-hosts: diagnostics an extension reports, and the
 // completion, hover, definition and document formatting providers it
 // registers. The host calls providers with `provide_*` requests; each is
@@ -9,15 +9,59 @@
 // Providers see the documents `workspace.js` mirrors from the editor, so a
 // request for a document the editor has not opened fails with an error.
 
-const { Disposable, EventEmitter, Position, Range, Uri, Location, Diagnostic, DiagnosticSeverity, DiagnosticTag, SnippetString, workspaceEditToWire } = require('./workspace.cjs').classes;
+const {
+  Disposable,
+  EventEmitter,
+  Position,
+  Range,
+  Uri,
+  Location,
+  Diagnostic,
+  DiagnosticSeverity,
+  DiagnosticTag,
+  SnippetString,
+  workspaceEditToWire,
+} = require('./workspace.cjs').classes;
 
 const CompletionItemKind = Object.freeze(
   Object.fromEntries(
-    ['Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface', 'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File', 'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter']
-      .flatMap((name, index) => [[name, index], [index, name]]),
+    [
+      'Text',
+      'Method',
+      'Function',
+      'Constructor',
+      'Field',
+      'Variable',
+      'Class',
+      'Interface',
+      'Module',
+      'Property',
+      'Unit',
+      'Value',
+      'Enum',
+      'Keyword',
+      'Snippet',
+      'Color',
+      'File',
+      'Reference',
+      'Folder',
+      'EnumMember',
+      'Constant',
+      'Struct',
+      'Event',
+      'Operator',
+      'TypeParameter',
+    ].flatMap((name, index) => [
+      [name, index],
+      [index, name],
+    ]),
   ),
 );
-const CompletionTriggerKind = Object.freeze({ Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 });
+const CompletionTriggerKind = Object.freeze({
+  Invoke: 0,
+  TriggerCharacter: 1,
+  TriggerForIncompleteCompletions: 2,
+});
 
 const LanguageStatusSeverity = Object.freeze({ Information: 0, Warning: 1, Error: 2 });
 
@@ -131,7 +175,12 @@ class DiagnosticCollection {
       return;
     }
     this._entries.set(uriOrEntries.toString(), [uriOrEntries, [...diagnostics]]);
-    this._send({ type: 'set_diagnostics', collection: this.name, uri: uriOrEntries.toString(), diagnostics: diagnostics.map(diagnosticToWire) });
+    this._send({
+      type: 'set_diagnostics',
+      collection: this.name,
+      uri: uriOrEntries.toString(),
+      diagnostics: diagnostics.map(diagnosticToWire),
+    });
     this._onChange([uriOrEntries]);
   }
 
@@ -191,12 +240,18 @@ function rangeToWire(range) {
 }
 
 function diagnosticToWire(diagnostic) {
-  const wire = { range: rangeToWire(diagnostic.range), message: diagnostic.message, severity: diagnostic.severity === undefined ? 0 : diagnostic.severity };
+  const wire = {
+    range: rangeToWire(diagnostic.range),
+    message: diagnostic.message,
+    severity: diagnostic.severity === undefined ? 0 : diagnostic.severity,
+  };
   if (diagnostic.source !== undefined) {
     wire.source = String(diagnostic.source);
   }
   if (diagnostic.code !== undefined && diagnostic.code !== null) {
-    wire.code = String(typeof diagnostic.code === 'object' ? diagnostic.code.value : diagnostic.code);
+    wire.code = String(
+      typeof diagnostic.code === 'object' ? diagnostic.code.value : diagnostic.code,
+    );
   }
   if (diagnostic.tags && diagnostic.tags.length) {
     wire.tags = [...diagnostic.tags];
@@ -225,7 +280,8 @@ function selectorToWire(selector) {
     const wire = {};
     if (filter.language !== undefined) wire.language = filter.language;
     if (filter.scheme !== undefined) wire.scheme = filter.scheme;
-    if (filter.pattern !== undefined) wire.pattern = typeof filter.pattern === 'string' ? filter.pattern : filter.pattern.pattern;
+    if (filter.pattern !== undefined)
+      wire.pattern = typeof filter.pattern === 'string' ? filter.pattern : filter.pattern.pattern;
     return wire;
   });
 }
@@ -268,10 +324,16 @@ function matchSelector(selector, document) {
     const wire = typeof filter === 'string' ? { language: filter } : filter;
     let score = 10;
     if (wire.language !== undefined) {
-      score = wire.language === document.languageId ? Math.min(score, 10) : wire.language === '*' ? Math.min(score, 5) : 0;
+      score =
+        wire.language === document.languageId
+          ? Math.min(score, 10)
+          : wire.language === '*'
+            ? Math.min(score, 5)
+            : 0;
     }
     if (score && wire.scheme !== undefined) {
-      score = wire.scheme === document.uri.scheme ? score : wire.scheme === '*' ? Math.min(score, 5) : 0;
+      score =
+        wire.scheme === document.uri.scheme ? score : wire.scheme === '*' ? Math.min(score, 5) : 0;
     }
     if (score && wire.pattern !== undefined) {
       const pattern = typeof wire.pattern === 'string' ? wire.pattern : wire.pattern.pattern;
@@ -294,9 +356,18 @@ function locationsToWire(result) {
 
 // The events of the providers that can say their answers changed (the
 // content provider's `onDidChange` is handled with it).
-const CHANGE_EVENTS = ['onDidChangeCodeLenses', 'onDidChangeInlayHints', 'onDidChangeSemanticTokens', 'onDidChangeFoldingRanges', 'onDidChangeInlineValues'];
+const CHANGE_EVENTS = [
+  'onDidChangeCodeLenses',
+  'onDidChangeInlayHints',
+  'onDidChangeSemanticTokens',
+  'onDidChangeFoldingRanges',
+  'onDidChangeInlineValues',
+];
 
-const NEVER_CANCELLED = Object.freeze({ isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => {}) });
+const NEVER_CANCELLED = Object.freeze({
+  isCancellationRequested: false,
+  onCancellationRequested: () => new Disposable(() => {}),
+});
 
 module.exports = function createLanguagesApi(send, workspace) {
   const collections = new Set();
@@ -307,8 +378,17 @@ module.exports = function createLanguagesApi(send, workspace) {
 
   function register(kind, selector, provider, triggerCharacters = [], options = undefined) {
     const provider_id = nextProviderId++;
-    providers.set(provider_id, { kind, provider, selector: Array.isArray(selector) ? [...selector] : selector });
-    const message = { type: 'register_provider', provider_id, kind, selector: selectorToWire(selector) };
+    providers.set(provider_id, {
+      kind,
+      provider,
+      selector: Array.isArray(selector) ? [...selector] : selector,
+    });
+    const message = {
+      type: 'register_provider',
+      provider_id,
+      kind,
+      selector: selectorToWire(selector),
+    };
     if (triggerCharacters.length) {
       message.trigger_characters = triggerCharacters;
     }
@@ -338,13 +418,17 @@ module.exports = function createLanguagesApi(send, workspace) {
       }
     } catch (error) {
       providers.delete(provider_id);
-      subscriptions.forEach((subscription) => subscription && subscription.dispose && subscription.dispose());
+      subscriptions.forEach(
+        (subscription) => subscription && subscription.dispose && subscription.dispose(),
+      );
       throw error;
     }
     send(message);
     const disposable = new Disposable(() => {
       providers.delete(provider_id);
-      subscriptions.forEach((subscription) => subscription && subscription.dispose && subscription.dispose());
+      subscriptions.forEach(
+        (subscription) => subscription && subscription.dispose && subscription.dispose(),
+      );
       if (typeof forgetProvider === 'function') forgetProvider(provider_id);
       send({ type: 'unregister_provider', provider_id });
     });
@@ -353,7 +437,9 @@ module.exports = function createLanguagesApi(send, workspace) {
   }
 
   function documentFor(uri) {
-    const document = workspace.textDocuments.find((d) => d.uri.toString() === Uri.parse(uri).toString());
+    const document = workspace.textDocuments.find(
+      (d) => d.uri.toString() === Uri.parse(uri).toString(),
+    );
     if (!document) {
       throw new Error(`document is not open in the editor: ${uri}`);
     }
@@ -374,7 +460,14 @@ module.exports = function createLanguagesApi(send, workspace) {
     register,
     providerFor,
     documentFor,
-    helpers: { rangeToWire, markupToWire, workspaceEditToWire, locationsToWire, NEVER_CANCELLED, classes: generated },
+    helpers: {
+      rangeToWire,
+      markupToWire,
+      workspaceEditToWire,
+      locationsToWire,
+      NEVER_CANCELLED,
+      classes: generated,
+    },
   });
 
   forgetProvider = features.forget;
@@ -382,7 +475,12 @@ module.exports = function createLanguagesApi(send, workspace) {
   const languages = {
     ...features.api,
     createDiagnosticCollection(name = `collection-${collections.size + 1}`) {
-      const collection = new DiagnosticCollection(name, send, () => collections.delete(collection), (uris) => diagnosticsChanged.fire({ uris: uniqueUris(uris) }));
+      const collection = new DiagnosticCollection(
+        name,
+        send,
+        () => collections.delete(collection),
+        (uris) => diagnosticsChanged.fire({ uris: uniqueUris(uris) }),
+      );
       collections.add(collection);
       return collection;
     },
@@ -404,14 +502,18 @@ module.exports = function createLanguagesApi(send, workspace) {
     },
     // The providers this extension registered for a document, by kind: what
     // `vscode.execute*Provider` commands run. Not part of the public API.
-    registerCompletionItemProvider: (selector, provider, ...triggerCharacters) => register('completion', selector, provider, triggerCharacters),
+    registerCompletionItemProvider: (selector, provider, ...triggerCharacters) =>
+      register('completion', selector, provider, triggerCharacters),
     registerHoverProvider: (selector, provider) => register('hover', selector, provider),
     registerDefinitionProvider: (selector, provider) => register('definition', selector, provider),
-    registerDocumentFormattingEditProvider: (selector, provider) => register('formatting', selector, provider),
+    registerDocumentFormattingEditProvider: (selector, provider) =>
+      register('formatting', selector, provider),
     onDidChangeDiagnostics: diagnosticsChanged.event,
     match: matchSelector,
-    registerDocumentRangeFormattingEditProvider: (selector, provider) => register('range_formatting', selector, provider),
-    registerCodeActionsProvider: (selector, provider) => register('code_actions', selector, provider),
+    registerDocumentRangeFormattingEditProvider: (selector, provider) =>
+      register('range_formatting', selector, provider),
+    registerCodeActionsProvider: (selector, provider) =>
+      register('code_actions', selector, provider),
     createLanguageStatusItem(id, selector) {
       return {
         id,
@@ -427,10 +529,20 @@ module.exports = function createLanguagesApi(send, workspace) {
     },
     // The languages the editor knows are its business; extensions get the
     // ids of the documents they were told about.
-    getLanguages: () => Promise.resolve([...new Set(workspace.textDocuments.map((d) => d.languageId))]),
+    getLanguages: () =>
+      Promise.resolve([...new Set(workspace.textDocuments.map((d) => d.languageId))]),
   };
 
-  const requestTypes = [...features.requestTypes, 'provide_completion', 'resolve_completion', 'provide_hover', 'provide_definition', 'provide_formatting', 'provide_range_formatting', 'provide_code_actions'];
+  const requestTypes = [
+    ...features.requestTypes,
+    'provide_completion',
+    'resolve_completion',
+    'provide_hover',
+    'provide_definition',
+    'provide_formatting',
+    'provide_range_formatting',
+    'provide_code_actions',
+  ];
 
   // Answers a `provide_*` request with the response message (without its
   // id), or returns undefined for any other message.
@@ -443,11 +555,22 @@ module.exports = function createLanguagesApi(send, workspace) {
           const provider = providerFor(message.provider_id, 'completion');
           const document = documentFor(message.uri);
           const position = new Position(message.position.line, message.position.character);
-          const context = message.trigger_character === undefined
-            ? { triggerKind: CompletionTriggerKind.Invoke, triggerCharacter: undefined }
-            : { triggerKind: CompletionTriggerKind.TriggerCharacter, triggerCharacter: message.trigger_character };
-          const result = await provider.provideCompletionItems(document, position, NEVER_CANCELLED, context);
-          const list = Array.isArray(result) ? { items: result, isIncomplete: false } : result || { items: [], isIncomplete: false };
+          const context =
+            message.trigger_character === undefined
+              ? { triggerKind: CompletionTriggerKind.Invoke, triggerCharacter: undefined }
+              : {
+                  triggerKind: CompletionTriggerKind.TriggerCharacter,
+                  triggerCharacter: message.trigger_character,
+                };
+          const result = await provider.provideCompletionItems(
+            document,
+            position,
+            NEVER_CANCELLED,
+            context,
+          );
+          const list = Array.isArray(result)
+            ? { items: result, isIncomplete: false }
+            : result || { items: [], isIncomplete: false };
           const canResolve = typeof provider.resolveCompletionItem === 'function';
           const items = list.items.slice(0, MAX_COMPLETION_ITEMS).map((item) => {
             const wire = completionItemToWire(item);
@@ -460,7 +583,11 @@ module.exports = function createLanguagesApi(send, workspace) {
         return (async () => {
           const provider = providerFor(message.provider_id, 'completion');
           const remembered = completionsToResolve.get(message.token);
-          if (!remembered || remembered.providerId !== message.provider_id || typeof provider.resolveCompletionItem !== 'function') {
+          if (
+            !remembered ||
+            remembered.providerId !== message.provider_id ||
+            typeof provider.resolveCompletionItem !== 'function'
+          ) {
             return { type: 'completion_resolved', item: null };
           }
           let item = remembered.item;
@@ -475,7 +602,11 @@ module.exports = function createLanguagesApi(send, workspace) {
         return (async () => {
           const provider = providerFor(message.provider_id, 'hover');
           const document = documentFor(message.uri);
-          const result = await provider.provideHover(document, new Position(message.position.line, message.position.character), NEVER_CANCELLED);
+          const result = await provider.provideHover(
+            document,
+            new Position(message.position.line, message.position.character),
+            NEVER_CANCELLED,
+          );
           if (!result) {
             return { type: 'hover_result', hover: null };
           }
@@ -489,7 +620,11 @@ module.exports = function createLanguagesApi(send, workspace) {
         return (async () => {
           const provider = providerFor(message.provider_id, 'definition');
           const document = documentFor(message.uri);
-          const result = await provider.provideDefinition(document, new Position(message.position.line, message.position.character), NEVER_CANCELLED);
+          const result = await provider.provideDefinition(
+            document,
+            new Position(message.position.line, message.position.character),
+            NEVER_CANCELLED,
+          );
           return { type: 'definitions', locations: locationsToWire(result) };
         })();
       case 'provide_formatting':
@@ -497,34 +632,77 @@ module.exports = function createLanguagesApi(send, workspace) {
           const provider = providerFor(message.provider_id, 'formatting');
           const document = documentFor(message.uri);
           const options = { tabSize: message.tab_size, insertSpaces: message.insert_spaces };
-          const result = await provider.provideDocumentFormattingEdits(document, options, NEVER_CANCELLED);
-          const edits = (result || []).map((edit) => ({ range: rangeToWire(edit.range), new_text: edit.newText }));
+          const result = await provider.provideDocumentFormattingEdits(
+            document,
+            options,
+            NEVER_CANCELLED,
+          );
+          const edits = (result || []).map((edit) => ({
+            range: rangeToWire(edit.range),
+            new_text: edit.newText,
+          }));
           return { type: 'formatting_edits', edits };
         })();
       case 'provide_range_formatting':
         return (async () => {
           const provider = providerFor(message.provider_id, 'range_formatting');
           const document = documentFor(message.uri);
-          const range = new Range(message.range.start.line, message.range.start.character, message.range.end.line, message.range.end.character);
+          const range = new Range(
+            message.range.start.line,
+            message.range.start.character,
+            message.range.end.line,
+            message.range.end.character,
+          );
           const options = { tabSize: message.tab_size, insertSpaces: message.insert_spaces };
-          const result = await provider.provideDocumentRangeFormattingEdits(document, range, options, NEVER_CANCELLED);
-          return { type: 'formatting_edits', edits: (result || []).map((edit) => ({ range: rangeToWire(edit.range), new_text: edit.newText })) };
+          const result = await provider.provideDocumentRangeFormattingEdits(
+            document,
+            range,
+            options,
+            NEVER_CANCELLED,
+          );
+          return {
+            type: 'formatting_edits',
+            edits: (result || []).map((edit) => ({
+              range: rangeToWire(edit.range),
+              new_text: edit.newText,
+            })),
+          };
         })();
       case 'provide_code_actions':
         return (async () => {
           const provider = providerFor(message.provider_id, 'code_actions');
           const document = documentFor(message.uri);
-          const range = new Range(message.range.start.line, message.range.start.character, message.range.end.line, message.range.end.character);
+          const range = new Range(
+            message.range.start.line,
+            message.range.start.character,
+            message.range.end.line,
+            message.range.end.character,
+          );
           const only = (message.only || []).map((kind) => new CodeActionKind(kind));
           // Language clients answer from the diagnostics of the range: the
           // ones the extension itself reported there.
-          const diagnostics = languages.getDiagnostics(document.uri).filter((d) => d.range.intersection(range));
+          const diagnostics = languages
+            .getDiagnostics(document.uri)
+            .filter((d) => d.range.intersection(range));
           const context = { diagnostics, only: only[0], triggerKind: 1 };
-          const result = await provider.provideCodeActions(document, range, context, NEVER_CANCELLED);
+          const result = await provider.provideCodeActions(
+            document,
+            range,
+            context,
+            NEVER_CANCELLED,
+          );
           const actions = (result || [])
             // A bare `Command` is allowed too: it has no kind or edit.
-            .map((action) => (typeof action.command === 'string' ? { title: action.title, command: action } : action))
-            .filter((action) => only.length === 0 || (action.kind && only.some((wanted) => wanted.contains(action.kind))));
+            .map((action) =>
+              typeof action.command === 'string'
+                ? { title: action.title, command: action }
+                : action,
+            )
+            .filter(
+              (action) =>
+                only.length === 0 ||
+                (action.kind && only.some((wanted) => wanted.contains(action.kind))),
+            );
           return {
             type: 'code_actions',
             actions: actions.map((action) => {
@@ -533,7 +711,10 @@ module.exports = function createLanguagesApi(send, workspace) {
               if (action.edit) wire.edit = workspaceEditToWire(action.edit);
               if (action.command) {
                 // Arguments cross the wire as JSON, as the extension gave them.
-                wire.command = { command: action.command.command, title: action.command.title || action.title };
+                wire.command = {
+                  command: action.command.command,
+                  title: action.command.title || action.title,
+                };
                 if (action.command.arguments && action.command.arguments.length) {
                   wire.command.arguments = JSON.parse(JSON.stringify(action.command.arguments));
                 }
@@ -585,7 +766,9 @@ module.exports = function createLanguagesApi(send, workspace) {
                 }
               } catch (error) {
                 // A provider that fails leaves the document as it was.
-                process.stderr.write(`content provider failed for ${key}: ${error && error.stack ? error.stack : error}\n`);
+                process.stderr.write(
+                  `content provider failed for ${key}: ${error && error.stack ? error.stack : error}\n`,
+                );
               }
             }, 0);
           })
@@ -667,24 +850,47 @@ function completionItemToWire(item) {
   const label = typeof item.label === 'string' ? item.label : item.label.label;
   const wire = { label };
   if (item.kind !== undefined) wire.kind = item.kind;
-  const detail = item.detail !== undefined ? item.detail : typeof item.label === 'object' ? item.label.detail : undefined;
+  const detail =
+    item.detail !== undefined
+      ? item.detail
+      : typeof item.label === 'object'
+        ? item.label.detail
+        : undefined;
   if (detail !== undefined) wire.detail = detail;
   if (item.documentation !== undefined) {
-    wire.documentation = typeof item.documentation === 'string' ? { value: item.documentation, markdown: false } : markupToWire(item.documentation);
+    wire.documentation =
+      typeof item.documentation === 'string'
+        ? { value: item.documentation, markdown: false }
+        : markupToWire(item.documentation);
   }
-  const insertText = item.insertText === undefined ? undefined : typeof item.insertText === 'string' ? item.insertText : item.insertText.value;
+  const insertText =
+    item.insertText === undefined
+      ? undefined
+      : typeof item.insertText === 'string'
+        ? item.insertText
+        : item.insertText.value;
   if (insertText !== undefined) wire.insert_text = insertText;
   // A `SnippetString` is a snippet (tab stops, placeholders), not literal text.
-  if (item.insertText && typeof item.insertText === 'object' && typeof item.insertText.value === 'string') wire.insert_snippet = true;
+  if (
+    item.insertText &&
+    typeof item.insertText === 'object' &&
+    typeof item.insertText.value === 'string'
+  )
+    wire.insert_snippet = true;
   if (item.filterText !== undefined) wire.filter_text = item.filterText;
   if (item.sortText !== undefined) wire.sort_text = item.sortText;
   // `range` is where the item goes: a Range, or { inserting, replacing }.
   const range = item.range && (item.range.replacing || item.range);
   if (range) {
-    wire.text_edit = { range: rangeToWire(range), new_text: insertText === undefined ? label : insertText };
+    wire.text_edit = {
+      range: rangeToWire(range),
+      new_text: insertText === undefined ? label : insertText,
+    };
   }
   if (Array.isArray(item.additionalTextEdits) && item.additionalTextEdits.length) {
-    wire.additional_edits = item.additionalTextEdits.slice(0, 100).map((edit) => ({ range: rangeToWire(edit.range), new_text: String(edit.newText) }));
+    wire.additional_edits = item.additionalTextEdits
+      .slice(0, 100)
+      .map((edit) => ({ range: rangeToWire(edit.range), new_text: String(edit.newText) }));
   }
   return wire;
 }

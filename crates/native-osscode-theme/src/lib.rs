@@ -1,4 +1,4 @@
-//! VS Code themes loaded natively (PLAN.md §16, M9): no JS runtime.
+//! VS Code themes loaded natively (docs/PLAN.md §16, M9): no JS runtime.
 
 pub mod color;
 pub mod color_theme;

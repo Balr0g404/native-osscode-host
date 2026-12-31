@@ -34,7 +34,7 @@ for path in glob.glob(os.path.join(vs, '**', '*.ts'), recursive=True):
     text = open(path).read()
     for match in re.finditer(r"\bregisterIcon\(", text):
         rest = text[match.end() :]
-        call = re.match(r"\s*'([^']+)'\s*,\s*([^,]+?)\s*,", rest, re.S)
+        call = re.match(r"\s*'([^']+)'\s*,\s*([^,]+?)\s*,", rest, re.DOTALL)
         if not call:
             # The registry's own definitions and extension-contributed icons.
             if (

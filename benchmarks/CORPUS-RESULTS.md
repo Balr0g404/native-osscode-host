@@ -90,4 +90,4 @@ APIs the extensions use that the host does not provide (extensions using each):
     2  debug.registerDebugConfigurationProvider
     2  debug.removeBreakpoints
 
-written to corpus2.json
+written to a JSON file (`--json <path>`)

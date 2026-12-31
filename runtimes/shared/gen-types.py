@@ -8,14 +8,15 @@ implement by hand.
         crates/native-osscode-compat/vscode-api/vscode.d.ts \
         > runtimes/shared/vscode-types.json
 """
+
 import json
 import re
 import sys
 
 
 def strip_comments(text):
-    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
-    return re.sub(r'^\s*//.*$', '', text, flags=re.M)
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.DOTALL)
+    return re.sub(r'^\s*//.*$', '', text, flags=re.MULTILINE)
 
 
 def block(text, open_at):
@@ -27,7 +28,7 @@ def block(text, open_at):
         elif text[i] == '}':
             depth -= 1
             if depth == 0:
-                return text[open_at + 1:i]
+                return text[open_at + 1 : i]
     raise ValueError('unbalanced braces')
 
 
@@ -59,7 +60,7 @@ def constructor_params(body):
         depth += {'(': 1, ')': -1}.get(body[i], 0)
         i += 1
     params = []
-    for part in split_top_level(body[start:i - 1]):
+    for part in split_top_level(body[start : i - 1]):
         name = re.match(r'\s*(\.\.\.)?\s*([A-Za-z_$][\w$]*)', part)
         if name:
             params.append(('...' if name.group(1) else '') + name.group(2))
@@ -72,7 +73,7 @@ def enum_members(body):
         part = part.strip()
         if not part:
             continue
-        m = re.match(r'([A-Za-z_$][\w$]*)\s*(?:=\s*(.+))?$', part, re.S)
+        m = re.match(r'([A-Za-z_$][\w$]*)\s*(?:=\s*(.+))?$', part, re.DOTALL)
         if not m:
             continue
         name, expr = m.group(1), m.group(2)
@@ -93,9 +94,13 @@ def enum_members(body):
 def main(path):
     text = strip_comments(open(path, encoding='utf8').read())
     classes, enums = {}, {}
-    for m in re.finditer(r'^\s*export (?:abstract )?class ([A-Za-z_$][\w$]*)[^{;]*\{', text, flags=re.M):
+    for m in re.finditer(
+        r'^\s*export (?:abstract )?class ([A-Za-z_$][\w$]*)[^{;]*\{', text, flags=re.MULTILINE
+    ):
         classes[m.group(1)] = constructor_params(block(text, m.end() - 1))
-    for m in re.finditer(r'^\s*export (?:const )?enum ([A-Za-z_$][\w$]*)\s*\{', text, flags=re.M):
+    for m in re.finditer(
+        r'^\s*export (?:const )?enum ([A-Za-z_$][\w$]*)\s*\{', text, flags=re.MULTILINE
+    ):
         enums[m.group(1)] = enum_members(block(text, m.end() - 1))
     json.dump({'classes': classes, 'enums': enums}, sys.stdout, indent=1, sort_keys=True)
     print()

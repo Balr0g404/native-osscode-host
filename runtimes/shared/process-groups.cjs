@@ -8,15 +8,38 @@ let hooked = false;
 
 function killGroup(child, signal) {
   if (!child || !child.pid) return;
+  if (process.platform === 'win32') {
+    killTree(child);
+    return;
+  }
   try {
-    if (process.platform !== 'win32') process.kill(-child.pid, signal);
-    else child.kill(signal);
+    process.kill(-child.pid, signal);
   } catch {
     try {
       child.kill(signal);
     } catch {
       // already gone
     }
+  }
+}
+
+// Windows has no process groups to signal: taskkill /T ends the process and
+// every process it started. It is synchronous, so it also works while the
+// runtime exits.
+function killTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    require('child_process').spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  } catch {
+    // taskkill is missing: the direct child at least
+  }
+  try {
+    child.kill();
+  } catch {
+    // already gone
   }
 }
 

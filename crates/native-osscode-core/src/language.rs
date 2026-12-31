@@ -154,7 +154,12 @@ impl Providers {
                         uri.path(),
                     )
             })
-            .map(|provider| (provider.trigger_characters.clone(), provider.options.clone()))
+            .map(|provider| {
+                (
+                    provider.trigger_characters.clone(),
+                    provider.options.clone(),
+                )
+            })
             .collect()
     }
 

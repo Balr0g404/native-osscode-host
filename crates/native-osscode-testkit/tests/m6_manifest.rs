@@ -1,4 +1,4 @@
-//! M6 (PLAN.md §29): what the runtimes do with the manifest's entry
+//! M6 (docs/PLAN.md §29): what the runtimes do with the manifest's entry
 //! points. An extension without code activates as a no-op, as in VS Code.
 //! A web-only one is refused by a desktop runtime — this project's choice:
 //! VS Code's desktop host silently treats it as a no-op, which hides that
@@ -46,6 +46,7 @@ fn node_declarative_extension_activates_without_code() {
 
 #[test]
 fn deno_declarative_extension_activates_without_code() {
+    native_osscode_testkit::require!(Deno);
     declarative_extension_activates_without_code(&deno_runtime());
 }
 
@@ -56,6 +57,7 @@ fn node_browser_only_extension_is_refused() {
 
 #[test]
 fn deno_browser_only_extension_is_refused() {
+    native_osscode_testkit::require!(Deno);
     browser_only_extension_is_refused(&deno_runtime());
 }
 
@@ -89,5 +91,6 @@ fn node_empty_main_is_no_code() {
 
 #[test]
 fn deno_empty_main_is_no_code() {
+    native_osscode_testkit::require!(Deno);
     empty_main_is_no_code(&deno_runtime());
 }

@@ -1,7 +1,7 @@
 //! `compat [--json] [--vscode-version X.Y.Z] <extension folder or .vsix>...`
 //!
 //! Prints the compatibility report of each extension with native-osscode-host
-//! as it is today (PLAN.md §13). Exit status 0 once every extension was
+//! as it is today (docs/PLAN.md §13). Exit status 0 once every extension was
 //! analyzed, 2 on bad usage or when one cannot be analyzed.
 
 use native_osscode_compat::report::{analyze, analyze_vsix, CompatibilityReport, HostSupport};

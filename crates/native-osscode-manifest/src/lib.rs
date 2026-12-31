@@ -1,8 +1,8 @@
 //! VS Code extension manifests (`package.json`), read without running any
-//! extension code (PLAN.md §23, M6): parsing and validation (mirroring VS
+//! extension code (docs/PLAN.md §23, M6): parsing and validation (mirroring VS
 //! Code's own `extensionValidator.ts`), localization (`package.nls*.json`),
 //! the activation events VS Code would derive, and the declarative /
-//! executable / hybrid classification of PLAN.md §5.
+//! executable / hybrid classification of docs/PLAN.md §5.
 
 pub mod activation;
 pub mod engine;
@@ -32,7 +32,7 @@ pub const MAX_MESSAGE_BUNDLE_BYTES: u64 = 16 << 20;
 pub const UNDEFINED_PUBLISHER: &str = "undefined_publisher";
 
 /// Contribution points whose content can be loaded natively, without any
-/// JS runtime (PLAN.md §5, §18: themes, icon themes, grammars, snippets,
+/// JS runtime (docs/PLAN.md §5, §18: themes, icon themes, grammars, snippets,
 /// language declarations).
 pub const DECLARATIVE_CONTRIBUTION_POINTS: &[&str] = &[
     "themes",
@@ -109,7 +109,7 @@ pub enum ExtensionKind {
     Web,
 }
 
-/// PLAN.md §5 classification, decided from the manifest alone.
+/// docs/PLAN.md §5 classification, decided from the manifest alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtensionType {
     /// No code (`main`/`browser`): loaded natively, no JS runtime at all.
@@ -117,7 +117,7 @@ pub enum ExtensionType {
     /// Code, and no contribution a native loader could take over.
     Executable,
     /// Code plus contributions from [`DECLARATIVE_CONTRIBUTION_POINTS`],
-    /// which should stay native (PLAN.md §5).
+    /// which should stay native (docs/PLAN.md §5).
     Hybrid,
 }
 

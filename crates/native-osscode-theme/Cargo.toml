@@ -3,11 +3,13 @@ name = "native-osscode-theme"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "VS Code color themes, loaded natively into an editor-agnostic theme (native-osscode-host)."
 
 [dependencies]
-native-osscode-manifest = { version = "0.0.1", path = "../native-osscode-manifest" }
+native-osscode-manifest = { version = "0.1.0", path = "../native-osscode-manifest" }
 plist = { version = "1.10.1", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

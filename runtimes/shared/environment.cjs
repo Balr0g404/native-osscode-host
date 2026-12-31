@@ -1,7 +1,7 @@
 'use strict';
 
 // `vscode.env`, `vscode.extensions`, `vscode.version` and the
-// `ExtensionContext` an extension's `activate()` receives (PLAN.md §29 M12),
+// `ExtensionContext` an extension's `activate()` receives (docs/PLAN.md §29 M12),
 // shared by the Node and Deno mini-hosts.
 //
 // `env` describes this host honestly: `appName` is not "Visual Studio
@@ -123,7 +123,8 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
     get all() {
       return [self];
     },
-    getExtension: (extensionId) => (String(extensionId).toLowerCase() === id.toLowerCase() ? self : undefined),
+    getExtension: (extensionId) =>
+      String(extensionId).toLowerCase() === id.toLowerCase() ? self : undefined,
     onDidChange: extensionsChanged.event,
   };
 
@@ -153,7 +154,16 @@ module.exports = function createEnvironmentApi(extensionDir, asker) {
         },
         onDidChange: new EventEmitter().event,
       },
-      environmentVariableCollection: { persistent: true, replace() {}, append() {}, prepend() {}, get() {}, forEach() {}, delete() {}, clear() {} },
+      environmentVariableCollection: {
+        persistent: true,
+        replace() {},
+        append() {},
+        prepend() {},
+        get() {},
+        forEach() {},
+        delete() {},
+        clear() {},
+      },
       globalStorageUri: Uri.file(storage('global')),
       globalStoragePath: storage('global'),
       storageUri: Uri.file(storage('workspace')),

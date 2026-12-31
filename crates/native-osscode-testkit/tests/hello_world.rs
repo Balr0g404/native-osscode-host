@@ -2,7 +2,7 @@ use native_osscode_api::MessageSeverity;
 use native_osscode_core::HostError;
 use native_osscode_testkit::launch_fixture;
 
-/// End-to-end scenario (PLAN.md §29): a real Hello World VS Code extension,
+/// End-to-end scenario (docs/PLAN.md §29): a real Hello World VS Code extension,
 /// run under the Node runtime, driven through `ExtensionHost` into the Rust
 /// `TestEditor` over the JSON Lines transport.
 #[test]

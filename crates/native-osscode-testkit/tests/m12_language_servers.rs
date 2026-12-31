@@ -1,4 +1,4 @@
-//! M12 (PLAN.md §29), continued: two real language-client extensions, run
+//! M12 (docs/PLAN.md §29), continued: two real language-client extensions, run
 //! from their unmodified VSIX packages with their real servers —
 //! redhat.vscode-yaml 1.24.0 (yaml-language-server) and
 //! dbaeumer.vscode-eslint 3.0.34 (with the ESLint of
@@ -121,7 +121,9 @@ fn yaml_language_server_reports_diagnostics_and_formats() {
     let diagnostics = host.editor().diagnostics();
     assert_eq!(diagnostics.len(), 1);
     let (_, reported_for, found) = &diagnostics[0];
-    assert_eq!(reported_for, &document);
+    // Compared as VS Code does, by `toString()`: the server may write the
+    // drive letter in lowercase.
+    assert_eq!(reported_for.to_string(), document.to_string());
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].message, "Map keys must be unique");
     assert_eq!(found[0].severity, DiagnosticSeverity::Error);
@@ -164,12 +166,8 @@ fn yaml_language_server_reports_diagnostics_and_formats() {
 
 #[test]
 fn eslint_server_reports_diagnostics_and_quick_fixes() {
+    native_osscode_testkit::require!(EslintProject);
     let project = fixture_dir("eslint-project");
-    assert!(
-        project.join("node_modules/eslint/package.json").is_file(),
-        "run `npm ci` in {} first",
-        project.display()
-    );
     let scratch = TempDir::new("eslint");
     let (mut host, report) = launch("dbaeumer.vscode-eslint-3.0.34.vsix", &project, &scratch);
     // Terminals and task providers are hosted since the API-surface work, so
@@ -200,7 +198,10 @@ fn eslint_server_reports_diagnostics_and_quick_fixes() {
     );
     let diagnostics = host.editor().diagnostics();
     let (collection, reported_for, found) = &diagnostics[0];
-    assert_eq!((collection.as_str(), reported_for), ("eslint", &document));
+    assert_eq!(
+        (collection.as_str(), reported_for.to_string()),
+        ("eslint", document.to_string())
+    );
     let summary: Vec<_> = found
         .iter()
         .map(|d| (d.severity, d.message.as_str(), d.code.as_deref()))
