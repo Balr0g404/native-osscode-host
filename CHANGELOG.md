@@ -7,6 +7,12 @@ minor version may break the API or the protocol.
 
 ## [Unreleased]
 
+### Fixed
+
+- Formatting (and every other language feature) no longer fails with
+  "unknown provider" when an extension replaces its provider while the
+  request is on its way, as Prettier does when the active editor changes.
+
 ## [0.1.0] - Unreleased
 
 First public release.

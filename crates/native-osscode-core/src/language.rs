@@ -2,6 +2,7 @@
 //! extension registered, and the conversions between their wire answers
 //! and editor-side types.
 
+use crate::HostError;
 use native_osscode_api::languages::DocumentFilter;
 use native_osscode_api::workspace::language::{
     CodeAction, Command, CompletionItem, Diagnostic, DiagnosticSeverity, DiagnosticTag, Hover,
@@ -183,6 +184,57 @@ impl Providers {
         characters.sort();
         characters.dedup();
         characters
+    }
+}
+
+/// Most providers one request asks beyond those registered when it began:
+/// past it, an extension that keeps replacing its providers gets no answer
+/// rather than an endless request.
+pub(crate) const MAX_REPLACEMENTS: usize = 8;
+
+/// The providers one request asks, one after the other. An extension may
+/// dispose a provider and register another while the request is on its way
+/// (Prettier does when the active editor changes): the runtime then no
+/// longer knows the one asked. VS Code answers nothing in that case
+/// (`_withAdapter` in extHostLanguageFeatures.ts); here the registry is read
+/// again at each step, so that the replacement is asked instead and a
+/// document formatted at that moment still is.
+pub(crate) struct Asking<'a, F> {
+    providers: &'a Providers,
+    candidates: F,
+    asked: Vec<u64>,
+    limit: usize,
+}
+
+impl<'a, F: Fn(&Providers) -> Vec<u64>> Asking<'a, F> {
+    /// `candidates` lists the providers the request is for.
+    pub(crate) fn new(providers: &'a Providers, candidates: F) -> Self {
+        let limit = candidates(providers).len() + MAX_REPLACEMENTS;
+        Self {
+            providers,
+            candidates,
+            asked: Vec::new(),
+            limit,
+        }
+    }
+
+    /// The next provider to ask: the first registered one not asked yet.
+    pub(crate) fn next(&mut self) -> Option<u64> {
+        if self.asked.len() >= self.limit {
+            return None;
+        }
+        let id = (self.candidates)(self.providers)
+            .into_iter()
+            .find(|id| !self.asked.contains(id))?;
+        self.asked.push(id);
+        Some(id)
+    }
+
+    /// Whether `error` only says that provider `id` was disposed before the
+    /// request reached it. The runtime's messages are handled in order: when
+    /// its error is known, so is the provider's removal.
+    pub(crate) fn is_gone(&self, id: u64, error: &HostError) -> bool {
+        matches!(error, HostError::Runtime(_)) && self.providers.kind_of(id).is_none()
     }
 }
 

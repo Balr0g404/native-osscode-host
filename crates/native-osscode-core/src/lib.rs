@@ -25,6 +25,8 @@ mod workspace_contains;
 
 pub use declarative::{ContributionError, DeclarativeExtension};
 
+use language::Asking;
+
 use futures::channel::{mpsc, oneshot};
 use futures::executor::block_on;
 use futures::future::{self, Either};
@@ -1050,11 +1052,10 @@ impl ExtensionHost {
         let uri = document.uri().to_string();
         let mut list = CompletionList::default();
         let mut outcome = ProviderAnswers::new();
-        for provider_id in self
-            .shared
-            .providers
-            .matching(ProviderKind::Completion, document)
-        {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(ProviderKind::Completion, document)
+        });
+        while let Some(provider_id) = asking.next() {
             let reply = self
                 .request_message("completions", |id| HostMessage::ProvideCompletion {
                     id,
@@ -1064,6 +1065,9 @@ impl ExtensionHost {
                     trigger_character: trigger_character.map(str::to_owned),
                 })
                 .await;
+            if matches!(&reply, Err(error) if asking.is_gone(provider_id, error)) {
+                continue;
+            }
             outcome.record(reply, |reply| {
                 if let RuntimeMessage::Completions {
                     items,
@@ -1142,11 +1146,10 @@ impl ExtensionHost {
         let uri = document.uri().to_string();
         let mut hovers = Vec::new();
         let mut outcome = ProviderAnswers::new();
-        for provider_id in self
-            .shared
-            .providers
-            .matching(ProviderKind::Hover, document)
-        {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(ProviderKind::Hover, document)
+        });
+        while let Some(provider_id) = asking.next() {
             let reply = self
                 .request_message("hover", |id| HostMessage::ProvideHover {
                     id,
@@ -1155,6 +1158,9 @@ impl ExtensionHost {
                     position: language::wire_position(position),
                 })
                 .await;
+            if matches!(&reply, Err(error) if asking.is_gone(provider_id, error)) {
+                continue;
+            }
             outcome.record(reply, |reply| {
                 if let RuntimeMessage::HoverResult {
                     hover: Some(hover), ..
@@ -1176,11 +1182,10 @@ impl ExtensionHost {
         let uri = document.uri().to_string();
         let mut locations = Vec::new();
         let mut outcome = ProviderAnswers::new();
-        for provider_id in self
-            .shared
-            .providers
-            .matching(ProviderKind::Definition, document)
-        {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(ProviderKind::Definition, document)
+        });
+        while let Some(provider_id) = asking.next() {
             let reply = self
                 .request_message("definition", |id| HostMessage::ProvideDefinition {
                     id,
@@ -1189,6 +1194,9 @@ impl ExtensionHost {
                     position: language::wire_position(position),
                 })
                 .await;
+            if matches!(&reply, Err(error) if asking.is_gone(provider_id, error)) {
+                continue;
+            }
             outcome.record(reply, |reply| {
                 if let RuntimeMessage::Definitions {
                     locations: found, ..
@@ -1211,29 +1219,19 @@ impl ExtensionHost {
         options: FormattingOptions,
     ) -> Result<Option<Vec<TextEdit>>, HostError> {
         let uri = document.uri().to_string();
-        let Some(&provider_id) = self
-            .shared
-            .providers
-            .matching(ProviderKind::Formatting, document)
-            .first()
-        else {
-            return Ok(None);
-        };
-        let reply = self
-            .request_message("formatting", |id| HostMessage::ProvideFormatting {
+        self.format(
+            ProviderKind::Formatting,
+            document,
+            "formatting",
+            |id, provider_id| HostMessage::ProvideFormatting {
                 id,
                 provider_id,
-                uri,
+                uri: uri.clone(),
                 tab_size: options.tab_size,
                 insert_spaces: options.insert_spaces,
-            })
-            .await?;
-        match reply {
-            RuntimeMessage::FormattingEdits { edits, .. } => {
-                Ok(Some(edits.iter().map(language::text_edit).collect()))
-            }
-            _ => Ok(Some(Vec::new())),
-        }
+            },
+        )
+        .await
     }
 
     /// `DocumentRangeFormattingEditProvider`: like
@@ -1245,32 +1243,48 @@ impl ExtensionHost {
         options: FormattingOptions,
     ) -> Result<Option<Vec<TextEdit>>, HostError> {
         let uri = document.uri().to_string();
-        let Some(&provider_id) = self
-            .shared
-            .providers
-            .matching(ProviderKind::RangeFormatting, document)
-            .first()
-        else {
-            return Ok(None);
-        };
-        let reply = self
-            .request_message("range formatting", |id| {
-                HostMessage::ProvideRangeFormatting {
-                    id,
-                    provider_id,
-                    uri,
-                    range: language::wire_range(range),
-                    tab_size: options.tab_size,
-                    insert_spaces: options.insert_spaces,
+        self.format(
+            ProviderKind::RangeFormatting,
+            document,
+            "range formatting",
+            |id, provider_id| HostMessage::ProvideRangeFormatting {
+                id,
+                provider_id,
+                uri: uri.clone(),
+                range: language::wire_range(range),
+                tab_size: options.tab_size,
+                insert_spaces: options.insert_spaces,
+            },
+        )
+        .await
+    }
+
+    /// The edits of the first formatter of `kind` for `document`, asked with
+    /// the message `make` builds for a provider id.
+    async fn format(
+        &self,
+        kind: ProviderKind,
+        document: &TextDocument,
+        waiting_for: &'static str,
+        make: impl Fn(RequestId, u64) -> HostMessage,
+    ) -> Result<Option<Vec<TextEdit>>, HostError> {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(kind, document)
+        });
+        while let Some(provider_id) = asking.next() {
+            match self
+                .request_message(waiting_for, |id| make(id, provider_id))
+                .await
+            {
+                Ok(RuntimeMessage::FormattingEdits { edits, .. }) => {
+                    return Ok(Some(edits.iter().map(language::text_edit).collect()))
                 }
-            })
-            .await?;
-        match reply {
-            RuntimeMessage::FormattingEdits { edits, .. } => {
-                Ok(Some(edits.iter().map(language::text_edit).collect()))
+                Ok(_) => return Ok(Some(Vec::new())),
+                Err(error) if asking.is_gone(provider_id, &error) => {}
+                Err(error) => return Err(error),
             }
-            _ => Ok(Some(Vec::new())),
         }
+        Ok(None)
     }
 
     /// `CodeActionProvider`s: every provider's actions. `only` limits them
@@ -1284,11 +1298,10 @@ impl ExtensionHost {
         let uri = document.uri().to_string();
         let mut actions = Vec::new();
         let mut outcome = ProviderAnswers::new();
-        for provider_id in self
-            .shared
-            .providers
-            .matching(ProviderKind::CodeActions, document)
-        {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(ProviderKind::CodeActions, document)
+        });
+        while let Some(provider_id) = asking.next() {
             let reply = self
                 .request_message("code actions", |id| HostMessage::ProvideCodeActions {
                     id,
@@ -1298,6 +1311,9 @@ impl ExtensionHost {
                     only: only.iter().map(|kind| kind.to_string()).collect(),
                 })
                 .await;
+            if matches!(&reply, Err(error) if asking.is_gone(provider_id, error)) {
+                continue;
+            }
             outcome.record(reply, |reply| {
                 if let RuntimeMessage::CodeActions { actions: found, .. } = reply {
                     actions.extend(found.iter().filter_map(language::code_action));
@@ -1403,11 +1419,13 @@ impl ExtensionHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language::MAX_REPLACEMENTS;
     use futures::executor::block_on;
     use futures::future::{self, Either, FutureExt};
+    use futures::StreamExt;
     use futures_timer::Delay;
     use native_osscode_api::{CommandHost, WindowHost};
-    use native_osscode_protocol::Transport;
+    use native_osscode_protocol::{Transport, WireProviderKind, WireSelector};
     use native_osscode_runtime::RuntimeKind;
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -1518,6 +1536,159 @@ mod tests {
         fn window(&self) -> &dyn WindowHost {
             self
         }
+    }
+
+    /// A runtime whose providers are replaced just before the host's request
+    /// reaches them, as Prettier does when the active editor changes: a
+    /// request to provider `n` finds it replaced by `n + 1`, until `last`
+    /// (which answers, or fails when `last_fails`).
+    struct ReplacingTransport {
+        last: u64,
+        last_fails: bool,
+        asked: Arc<Mutex<Vec<u64>>>,
+        replies: Mutex<Option<mpsc::Sender<RuntimeMessage>>>,
+        incoming: Mutex<mpsc::Receiver<RuntimeMessage>>,
+    }
+
+    fn registration(provider_id: u64, kind: WireProviderKind) -> RuntimeMessage {
+        RuntimeMessage::RegisterProvider {
+            provider_id,
+            kind,
+            selector: vec![WireSelector {
+                language: Some("javascript".into()),
+                ..Default::default()
+            }],
+            trigger_characters: Vec::new(),
+            options: Default::default(),
+        }
+    }
+
+    impl Transport for ReplacingTransport {
+        fn send(&self, message: &HostMessage) -> io::Result<()> {
+            let (id, provider_id, kind) = match message {
+                HostMessage::ProvideFormatting {
+                    id, provider_id, ..
+                } => (*id, *provider_id, WireProviderKind::Formatting),
+                HostMessage::ProvideHover {
+                    id, provider_id, ..
+                } => (*id, *provider_id, WireProviderKind::Hover),
+                _ => return Ok(()),
+            };
+            self.asked.lock().unwrap().push(provider_id);
+            let answers = if provider_id < self.last {
+                vec![
+                    RuntimeMessage::UnregisterProvider { provider_id },
+                    registration(provider_id + 1, kind),
+                    RuntimeMessage::Error {
+                        id: Some(id),
+                        message: format!("unknown provider: {provider_id}"),
+                    },
+                ]
+            } else if self.last_fails {
+                vec![RuntimeMessage::Error {
+                    id: Some(id),
+                    message: "the formatter failed".into(),
+                }]
+            } else if kind == WireProviderKind::Hover {
+                vec![RuntimeMessage::HoverResult { id, hover: None }]
+            } else {
+                vec![RuntimeMessage::FormattingEdits {
+                    id,
+                    edits: Vec::new(),
+                }]
+            };
+            let sender = self.replies.lock().unwrap();
+            for answer in answers {
+                sender.as_ref().unwrap().send(answer).unwrap();
+            }
+            Ok(())
+        }
+
+        fn recv(&self) -> io::Result<Option<RuntimeMessage>> {
+            Ok(self.incoming.lock().unwrap().recv().ok())
+        }
+
+        fn recv_timeout(&self, _timeout: Duration) -> io::Result<Option<RuntimeMessage>> {
+            self.recv()
+        }
+
+        fn close(&self) {
+            self.replies.lock().unwrap().take();
+        }
+    }
+
+    /// A host whose runtime registered provider 1 of `kind`, and the ids it
+    /// asks from then on.
+    fn replacing_host(
+        kind: WireProviderKind,
+        last: u64,
+        last_fails: bool,
+    ) -> (ExtensionHost, Notifications, Arc<Mutex<Vec<u64>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (replies, incoming) = mpsc::channel();
+        replies.send(registration(1, kind)).unwrap();
+        // Delivered after the registration: once it is, provider 1 is known.
+        replies
+            .send(RuntimeMessage::RegisterCommand {
+                command: "ready".into(),
+            })
+            .unwrap();
+        let transport = ReplacingTransport {
+            last,
+            last_fails,
+            asked: asked.clone(),
+            replies: Mutex::new(Some(replies)),
+            incoming: Mutex::new(incoming),
+        };
+        let session = RuntimeSession::from_transport(RuntimeKind::Node, Box::new(transport));
+        let (host, mut notifications) = ExtensionHost::with_session(session);
+        block_on(notifications.next()).expect("ready");
+        (host, notifications, asked)
+    }
+
+    fn javascript() -> TextDocument {
+        TextDocument::new(
+            Uri::parse("file:///a.js").unwrap(),
+            "javascript",
+            1,
+            "x".into(),
+        )
+    }
+
+    #[test]
+    fn a_formatter_replaced_while_it_is_asked_gives_way_to_the_new_one() {
+        let (host, _notifications, asked) = replacing_host(WireProviderKind::Formatting, 2, false);
+        let edits =
+            block_on(host.provide_formatting(&javascript(), FormattingOptions::default())).unwrap();
+        assert_eq!(edits, Some(Vec::new()));
+        assert_eq!(*asked.lock().unwrap(), [1, 2]);
+    }
+
+    #[test]
+    fn a_registered_formatter_that_fails_is_an_error() {
+        let (host, _notifications, asked) = replacing_host(WireProviderKind::Formatting, 1, true);
+        let error = block_on(host.provide_formatting(&javascript(), FormattingOptions::default()))
+            .unwrap_err();
+        assert!(matches!(error, HostError::Runtime(_)), "{error}");
+        assert_eq!(*asked.lock().unwrap(), [1]);
+    }
+
+    #[test]
+    fn a_hover_provider_replaced_while_it_is_asked_is_not_an_error() {
+        let (host, _notifications, asked) = replacing_host(WireProviderKind::Hover, 2, false);
+        let hovers = block_on(host.provide_hover(&javascript(), Position::new(0, 0))).unwrap();
+        assert!(hovers.is_empty());
+        assert_eq!(*asked.lock().unwrap(), [1, 2]);
+    }
+
+    #[test]
+    fn providers_replaced_for_ever_do_not_hold_a_request_for_ever() {
+        let (host, _notifications, asked) =
+            replacing_host(WireProviderKind::Formatting, u64::MAX, false);
+        let edits =
+            block_on(host.provide_formatting(&javascript(), FormattingOptions::default())).unwrap();
+        assert_eq!(edits, None);
+        assert_eq!(asked.lock().unwrap().len(), 1 + MAX_REPLACEMENTS);
     }
 
     fn scripted_host(script: Script, silent: bool) -> (ExtensionHost, Notifications, Sent) {

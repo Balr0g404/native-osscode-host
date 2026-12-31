@@ -7,6 +7,7 @@
 //! the answers, which come from an extension and are not trusted: an entry
 //! with a URI VS Code would reject is dropped, never the whole answer.
 
+use crate::language::Asking;
 use crate::language::{self, range};
 use crate::workspace;
 use crate::{ExtensionHost, HostError, ProviderAnswers};
@@ -167,15 +168,18 @@ impl ExtensionHost {
         mut collect: impl FnMut(u64, WireFeatureResult),
     ) -> Result<(), HostError> {
         let uri = document.map(|document| document.uri().to_string());
-        let providers = match document {
-            Some(document) => self.shared.providers.matching(kind, document),
-            None => self.shared.providers.all(kind),
-        };
+        let mut asking = Asking::new(&self.shared.providers, |providers| match document {
+            Some(document) => providers.matching(kind, document),
+            None => providers.all(kind),
+        });
         let mut outcome = ProviderAnswers::new();
-        for provider_id in providers {
+        while let Some(provider_id) = asking.next() {
             let reply = self
                 .feature(provider_id, uri.clone(), request.clone(), waiting_for)
                 .await;
+            if matches!(&reply, Err(error) if asking.is_gone(provider_id, error)) {
+                continue;
+            }
             outcome.record(
                 reply.map(|result| RuntimeMessage::Provided {
                     id: crate::RequestId(0),
@@ -205,7 +209,10 @@ impl ExtensionHost {
         let uri = document.uri().to_string();
         let mut first_error = None;
         let mut first_empty = None;
-        for provider_id in self.shared.providers.matching(kind, document) {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching(kind, document)
+        });
+        while let Some(provider_id) = asking.next() {
             match self
                 .feature(provider_id, Some(uri.clone()), request.clone(), waiting_for)
                 .await
@@ -214,6 +221,7 @@ impl ExtensionHost {
                     first_empty.get_or_insert((provider_id, result));
                 }
                 Ok(result) => return Ok(Some((provider_id, result))),
+                Err(error) if asking.is_gone(provider_id, &error) => {}
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
@@ -1141,11 +1149,10 @@ impl ExtensionHost {
     /// some. `None` when no provider is registered for the scheme.
     pub async fn provide_text_content(&self, uri: &Uri) -> Result<Option<String>, HostError> {
         let mut first_error = None;
-        for provider_id in self
-            .shared
-            .providers
-            .matching_scheme(ProviderKind::TextContent, uri)
-        {
+        let mut asking = Asking::new(&self.shared.providers, |providers| {
+            providers.matching_scheme(ProviderKind::TextContent, uri)
+        });
+        while let Some(provider_id) = asking.next() {
             match self
                 .feature(
                     provider_id,
@@ -1157,6 +1164,7 @@ impl ExtensionHost {
             {
                 Ok(WireFeatureResult::TextContent { text: Some(text) }) => return Ok(Some(text)),
                 Ok(_) => {}
+                Err(error) if asking.is_gone(provider_id, &error) => {}
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
