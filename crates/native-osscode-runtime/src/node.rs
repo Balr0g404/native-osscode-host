@@ -3,7 +3,7 @@
 
 use crate::{
     ExtensionRuntime, LaunchError, PlatformSupport, RuntimeCapabilities, RuntimeKind,
-    RuntimeSession, Support,
+    RuntimeSession, Storage, Support,
 };
 use native_osscode_platform::{Os, Platform, ProcessSpec};
 use native_osscode_protocol::JsonLinesTransport;
@@ -43,6 +43,7 @@ pub struct NodeRuntime {
     host_script: PathBuf,
     /// Explicit `node` binary; looked up on `PATH` when `None`.
     executable: Option<PathBuf>,
+    storage: Storage,
 }
 
 impl NodeRuntime {
@@ -51,6 +52,7 @@ impl NodeRuntime {
         Self {
             host_script: host_script.into(),
             executable: None,
+            storage: Storage::default(),
         }
     }
 
@@ -58,6 +60,13 @@ impl NodeRuntime {
     /// runtime bundled with the application, docs/PLAN.md §30).
     pub fn with_executable(mut self, executable: impl Into<PathBuf>) -> Self {
         self.executable = Some(executable.into());
+        self
+    }
+
+    /// Where extensions keep their state and files; the person's data
+    /// directory by default.
+    pub fn with_storage(mut self, storage: Storage) -> Self {
+        self.storage = storage;
         self
     }
 
@@ -97,9 +106,12 @@ impl ExtensionRuntime for NodeRuntime {
         }
 
         let executable = self.resolve_executable(platform)?;
-        let spec = ProcessSpec::new(executable)
+        let mut spec = ProcessSpec::new(executable)
             .arg(&self.host_script)
             .arg(extension_dir);
+        if let Some(directory) = self.storage.directory(platform) {
+            spec = spec.arg(directory);
+        }
         let mut child = platform.spawn(&spec)?;
 
         let stdin = child.stdin.take().expect("ProcessSpec pipes stdin");

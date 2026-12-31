@@ -309,7 +309,7 @@ fn an_extension_that_starts_after_the_client_is_told_about_the_open_documents() 
     use futures::StreamExt as _;
     use native_osscode_core::ExtensionHost;
     use native_osscode_platform::NativePlatform;
-    use native_osscode_runtime::NodeRuntime;
+    use native_osscode_runtime::{NodeRuntime, Storage};
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let hub = Hub::new();
@@ -322,7 +322,7 @@ fn an_extension_that_starts_after_the_client_is_told_about_the_open_documents() 
     // The extension (a formatter that upper-cases the document it sees)
     // starts only now.
     let (host, mut notifications) = ExtensionHost::launch(
-        &NodeRuntime::new(root.join("runtimes/node/host.js")),
+        &NodeRuntime::new(root.join("runtimes/node/host.js")).with_storage(Storage::Session),
         &NativePlatform,
         &root.join("fixtures/language-features"),
     )

@@ -4,10 +4,10 @@
 use std::io::{self, BufReader};
 use std::path::PathBuf;
 
-use native_osscode_lsp::{Server, ServerConfig};
+use native_osscode_lsp::{Server, ServerConfig, Storage};
 
 fn usage() -> ! {
-    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--extension <folder>]... [--extensions-dir <folder of extensions>] [--untrusted]\n       native-osscode-lsp --connect <socket of a program that runs the extensions>");
+    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--extension <folder>]... [--extensions-dir <folder of extensions>] [--untrusted] [--storage-dir <folder>]\n       native-osscode-lsp --connect <socket of a program that runs the extensions>");
     std::process::exit(2);
 }
 
@@ -16,6 +16,7 @@ fn main() {
     let mut connect: Option<PathBuf> = None;
     let mut extensions = Vec::new();
     let mut workspace_trusted = true;
+    let mut storage = Storage::default();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         let mut value = || {
@@ -30,6 +31,9 @@ fn main() {
             "--connect" => connect = Some(value()),
             // The workspace is not trusted (VS Code's Restricted Mode).
             "--untrusted" => workspace_trusted = false,
+            // Where extensions keep their state, instead of the person's
+            // data directory.
+            "--storage-dir" => storage = Storage::Directory(value()),
             "--extensions-dir" => {
                 let directory = value();
                 let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -69,6 +73,7 @@ fn main() {
         runtime_script,
         extensions,
         workspace_trusted,
+        storage,
     });
     if let Err(error) = server.serve(BufReader::new(io::stdin().lock()), Box::new(io::stdout())) {
         eprintln!("native-osscode-lsp: {error}");
