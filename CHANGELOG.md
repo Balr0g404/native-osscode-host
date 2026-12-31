@@ -7,29 +7,7 @@ minor version may break the API or the protocol.
 
 ## [Unreleased]
 
-### Added
-
-- Extensions keep `globalState`, `workspaceState` and their storage folders
-  from one run to the next, in the person's data directory; an editor picks
-  another place with `with_storage` or `native-osscode-lsp --storage-dir`.
-  `secrets` still last one session.
-
-### Changed
-
-- `storageUri` is `undefined` when no folder is open, as in VS Code.
-
-### Fixed
-
-- Formatting (and every other language feature) no longer fails with
-  "unknown provider" when an extension replaces its provider while the
-  request is on its way, as Prettier does when the active editor changes.
-
-### Security
-
-- Extension storage is no longer at a fixed path in the shared temporary
-  directory, where another user of the machine could plant files.
-
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-31
 
 First public release.
 
@@ -45,6 +23,10 @@ First public release.
   watchers, `findFiles`, tasks, headless terminals, `l10n`,
   `authentication`, Workspace Trust; tree views, WebViews, SCM, testing,
   debugging, notebooks and chat as accepted objects nothing displays.
+- **Extension state**: `globalState`, `workspaceState` and the storage folders
+  are kept from one run to the next, in the person's data directory or where
+  the editor says (`with_storage`, `native-osscode-lsp --storage-dir`).
+  `secrets` last one session.
 - **Manifests** read and validated as VS Code does (`engines.vscode`,
   localization, activation events, declarative / executable / hybrid
   classification), including `workspaceContains:` activation.
@@ -62,8 +44,16 @@ First public release.
 - **Benchmarks**: Node vs Deno startup and memory, LSP latency, and a corpus
   of 54 real extensions.
 
+### Fixed
+
+- Formatting and the other language features no longer fail with "unknown
+  provider" when an extension replaces its provider while a request is on its
+  way, as Prettier does when the active editor changes.
+
 ### Security
 
+- Extension storage is no longer at a fixed path in the shared temporary
+  directory, where another user of the machine could plant files.
 - `vscode.workspace.isTrusted` is no longer always `true`: the editor states
   it (`ExtensionHost::set_workspace_trusted`, `native-osscode-lsp
   --untrusted`), and `onDidGrantWorkspaceTrust` fires when trust is granted.
