@@ -14,7 +14,7 @@ native-osscode-platform = { version = "0.1.0", path = "../native-osscode-platfor
 native-osscode-runtime = { version = "0.1.0", path = "../native-osscode-runtime" }
 native-osscode-vsix = { version = "0.1.0", path = "../native-osscode-vsix" }
 oxc_allocator = "0.133.0"
-oxc_ast = "0.133.0"
+oxc_ast = "0.165.1"
 oxc_ast_visit = "0.133.0"
 oxc_parser = "0.133.0"
 oxc_semantic = "0.133.0"
