@@ -50,7 +50,8 @@ cargo deny check
 ```
 
 The editor integrations have their own headless tests
-(`integrations/*/test.sh`), which need the editor installed.
+(`integrations/*/test.sh`), which need the editor installed; CI runs them on
+Linux.
 
 ## Pull requests
 

@@ -10,6 +10,14 @@ updates:
       # One pull request for all compatible (non-breaking) updates.
       cargo-compatible:
         update-types: [minor, patch]
+      # Oxc's crates only build together, all at one version.
+      oxc:
+        patterns: ["oxc_*"]
+    ignore:
+      # Oxc 0.134 and later need a newer Rust than `rust-version` in
+      # Cargo.toml: raise both together, then this limit.
+      - dependency-name: "oxc_*"
+        versions: [">=0.134.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
