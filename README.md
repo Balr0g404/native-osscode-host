@@ -14,6 +14,10 @@ diagnostics, completion, formatting, code actions and two dozen other
 language features, prompts, edits. An editor plugs in either as a Rust crate
 (`EditorHost`) or, in any language, through the Language Server Protocol.
 
+To see it at work in a real editor, look at
+[Codoxa](https://github.com/Balr0g404/codoxa), a fork of Zed built as a proof of
+concept of this library.
+
 > **Status: experimental (0.x).** The API and the protocol will change.
 > Extensions are **not sandboxed**: they run with your full user rights, as
 > in VS Code. Read [SECURITY.md](SECURITY.md) before running extensions you
