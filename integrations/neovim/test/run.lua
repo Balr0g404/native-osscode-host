@@ -99,7 +99,11 @@ vim.ui.select = function(_, _, done)
 end
 response = client:request_sync('workspace/executeCommand', { command = 'languageFeatures.ask', arguments = {} }, 30000)
 result = response and response.result
-check('dismissed questions leave the extension with nothing', result and result.name == vim.NIL and result.pick == vim.NIL and result.button == vim.NIL, result)
+-- A JSON null in a result is nil up to Neovim 0.11, vim.NIL from 0.12 on.
+local function nothing(value)
+  return value == nil or value == vim.NIL
+end
+check('dismissed questions leave the extension with nothing', result and nothing(result.name) and nothing(result.pick) and nothing(result.button), result)
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then
