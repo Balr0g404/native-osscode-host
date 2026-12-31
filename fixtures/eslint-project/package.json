@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "description": "M12 fixture: a workspace with ESLint installed, for the real ESLint extension (dbaeumer.vscode-eslint) to lint. Run `npm ci` here before the tests.",
   "devDependencies": {
-    "eslint": "9.39.2"
+    "eslint": "10.17.0"
   }
 }
