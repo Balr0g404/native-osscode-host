@@ -928,6 +928,16 @@ impl ExtensionHost {
         Ok(true)
     }
 
+    /// Whether [`activate_on`](Self::activate_on) would activate it now.
+    pub fn would_activate_on(&self, event: &ActivationEvent) -> bool {
+        !self.is_activated()
+            && self
+                .activation_events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(event)
+    }
+
     /// Activates the extension if it declared a `workspaceContains:` event
     /// that one of `folders` satisfies. Returns whether this call activated
     /// it. The editor calls it when the workspace folders are known, and with

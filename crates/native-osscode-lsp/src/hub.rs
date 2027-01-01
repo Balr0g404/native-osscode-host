@@ -16,9 +16,9 @@ use native_osscode_api::tree::{TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Selection, Uri, WorkspaceEdit};
 use native_osscode_api::{Answer, Ask, EditOutcome, SelectionChangeKind};
-use native_osscode_core::ExtensionHost;
+use native_osscode_core::{ExtensionHost, HostError};
 use native_osscode_manifest::menus::MenuEntry;
-use native_osscode_manifest::Manifest;
+use native_osscode_manifest::{ActivationEvent, Manifest};
 use serde_json::{json, Value};
 
 use crate::asks;
@@ -499,6 +499,61 @@ impl Hub {
             .iter()
             .find(|hosted| hosted.id == owner)
             .cloned()
+    }
+
+    /// The commands extensions registered.
+    pub(crate) fn commands(&self) -> Vec<String> {
+        let mut commands: Vec<String> = lock(&self.commands).keys().cloned().collect();
+        commands.sort_unstable();
+        commands
+    }
+
+    /// Runs the command of an extension, which starts if it declared it and
+    /// did not yet. `None`: no extension has it. `caller` is the extension
+    /// that asks, if one does: its runtime said it has not got the command.
+    pub(crate) async fn execute_command(
+        &self,
+        caller: Option<&str>,
+        command: &str,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, HostError> {
+        let others = || {
+            let mut hosts = self.hosts();
+            hosts.retain(|hosted| Some(hosted.id.as_str()) != caller);
+            hosts
+        };
+        if self.host_for_command(command).is_none() {
+            let event = ActivationEvent::OnCommand(command.to_string());
+            for hosted in others() {
+                // Asked before it is waited for: an extension that is
+                // starting may be the one this command is run for.
+                if hosted.host.would_activate_on(&event) {
+                    let _one_at_a_time = hosted.activation.lock().await;
+                    hosted.host.activate_on(&event).await.ok();
+                }
+            }
+        }
+        // The extension that registered it; or, when the hub has not heard of
+        // the registration yet (the runtime says it before it answers, the hub
+        // learns it from a notification that may come a moment later), each
+        // extension is asked in turn: the runtime knows its own commands.
+        let candidates = match self.host_for_command(command) {
+            Some(hosted) => vec![hosted],
+            None => others(),
+        };
+        for hosted in &candidates {
+            match hosted
+                .host
+                .execute_command_returning(command, arguments.to_vec())
+                .await
+            {
+                Ok(result) => return Ok(Some(result.unwrap_or(Value::Null))),
+                Err(HostError::Runtime(message))
+                    if message == format!("unknown command: {command}") => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 
     /// Whether any client has the document open (and so the runtimes have it).

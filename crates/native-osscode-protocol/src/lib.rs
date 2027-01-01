@@ -812,14 +812,16 @@ pub enum WireAsk {
     },
     /// `languages.setTextDocumentLanguage`. Answered by [`WireAnswer::Done`].
     SetLanguage { uri: String, language_id: String },
-    /// `commands.executeCommand` of one of the editor's own commands.
-    /// Answered by [`WireAnswer::Text`]: the JSON of the result, or none when
-    /// the editor has no such command.
+    /// `commands.executeCommand` of a command the extension did not
+    /// register. Answered by [`WireAnswer::Text`]: the JSON of the result, or
+    /// none when there is no such command; or by [`WireAnswer::Failed`].
     ExecuteCommand {
         command: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         arguments: Vec<serde_json::Value>,
     },
+    /// `commands.getCommands`. Answered by [`WireAnswer::Commands`].
+    Commands,
 }
 
 /// A folder `updateWorkspaceFolders` adds.
@@ -854,6 +856,10 @@ pub enum WireAnswer {
         #[serde(default)]
         text: Option<String>,
     },
+    /// The ids of the commands there are.
+    Commands { commands: Vec<String> },
+    /// The command failed.
+    Failed { message: String },
 }
 
 /// What a provider declared besides its selector when it registered.

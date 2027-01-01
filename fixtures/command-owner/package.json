@@ -1,0 +1,10 @@
+{
+  "name": "command-owner",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [{ "command": "owner.add", "title": "Owner: add" }]
+  }
+}

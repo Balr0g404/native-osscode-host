@@ -27,7 +27,7 @@ const createTasks = require('./tasks.cjs');
 const createStatus = require('./status.cjs');
 const createTrees = require('./trees.cjs');
 const addFiles = require('./files.cjs');
-const commandResult = require('./command-result.cjs');
+const { commandResult } = require('./command-result.cjs');
 
 const MAX_TERMINALS = 32;
 const NEVER_CANCELLED = Object.freeze({
@@ -324,7 +324,7 @@ module.exports.install = function install(api, internals) {
   // -------------------------------------------------------------- commands
   // The editor's own commands: `setContext` sets a key of the conditions of
   // menus and views, `vscode.open` shows a document,
-  // the rest is the editor's to run, or to say it has not got.
+  // the rest is the editor's to run, or another extension's, or nobody's.
   const providerCommands = require('./provider-commands.cjs')(api);
   const trees = createTrees(send, api);
   const status = createStatus(send, api);
@@ -364,6 +364,9 @@ module.exports.install = function install(api, internals) {
           command: String(command),
           arguments: args.map((arg) => commandResult(arg)),
         });
+        if (answer && answer.kind === 'failed') {
+          throw new Error(answer.message);
+        }
         if (!answer || typeof answer.text !== 'string') {
           throw new Error(`command '${command}' not found`);
         }
@@ -372,12 +375,19 @@ module.exports.install = function install(api, internals) {
     }
   };
   Object.assign(api.commands, {
-    // The commands this runtime knows: the extension's own. The editor's are
-    // not reachable from here.
-    getCommands: (filterInternal) =>
-      Promise.resolve(
-        [...commands.keys()].filter((name) => !filterInternal || !name.startsWith('_')),
-      ),
+    // The extension's own, those this shim runs itself, and those the editor
+    // knows of: the other extensions'.
+    async getCommands(filterInternal) {
+      const answer = await asker.ask({ kind: 'commands' });
+      const known = new Set([
+        ...commands.keys(),
+        ...Object.keys(providerCommands),
+        'setContext',
+        'vscode.open',
+        ...((answer && answer.commands) || []),
+      ]);
+      return [...known].filter((name) => !filterInternal || !name.startsWith('_'));
+    },
     registerTextEditorCommand(command, callback, thisArg) {
       return api.commands.registerCommand(command, (...args) => {
         const editor = activeEditor();
