@@ -264,6 +264,139 @@ pub struct WireMarkup {
     pub markdown: bool,
 }
 
+/// A color of a decoration: CSS as the extension wrote it (`red`,
+/// `rgba(255, 0, 0, 0.3)`), or the id of one of the theme's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireDecorationColor {
+    Css(String),
+    Theme(String),
+}
+
+/// A `ThemableDecorationAttachmentRenderOptions`: what is drawn before or
+/// after a decorated range. Strings are CSS values, but for the text and the
+/// icon's URI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDecorationAttachment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<String>,
+}
+
+/// A `ThemableDecorationRenderOptions`. Strings are CSS values, but for the
+/// icon's URI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDecorationAppearance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_ruler_color: Option<WireDecorationColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_spacing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_width: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gutter_icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gutter_icon_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<WireDecorationAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<WireDecorationAttachment>,
+}
+
+/// A `DecorationRenderOptions`: `range_behavior` and `overview_ruler_lane`
+/// use VS Code's numbers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDecorationStyle {
+    #[serde(default)]
+    pub whole_line: bool,
+    #[serde(default)]
+    pub range_behavior: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_ruler_lane: Option<u8>,
+    #[serde(flatten)]
+    pub appearance: WireDecorationAppearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<WireDecorationAppearance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<WireDecorationAppearance>,
+}
+
+/// What one range draws before and after itself, over what its type says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDecorationAttachments {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<WireDecorationAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<WireDecorationAttachment>,
+}
+
+/// A `DecorationOptions`, or a plain range.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDecoration {
+    pub range: WireRange,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hover: Vec<WireMarkup>,
+    #[serde(flatten)]
+    pub attachments: WireDecorationAttachments,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<WireDecorationAttachments>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<WireDecorationAttachments>,
+}
+
 /// A `CompletionItem` on the wire.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireCompletionItem {
@@ -1140,6 +1273,23 @@ pub enum RuntimeMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uri: Option<String>,
     },
+    /// Notification: `window.createTextEditorDecorationType(style)`. `key`
+    /// names the type in the two messages below.
+    CreateDecorationType {
+        key: String,
+        style: Box<WireDecorationStyle>,
+    },
+    /// Notification: `TextEditorDecorationType.dispose()`: the type is gone,
+    /// and so is every range that had it.
+    RemoveDecorationType { key: String },
+    /// Notification: `TextEditor.setDecorations(type, ranges)`: the ranges
+    /// of document `uri` that have type `key` are exactly these. Closing the
+    /// document forgets them, without a message.
+    SetDecorations {
+        key: String,
+        uri: String,
+        decorations: Vec<WireDecoration>,
+    },
     /// Notification: the extension registered a provider. `trigger_characters`
     /// are for completion providers.
     RegisterProvider {
@@ -1249,6 +1399,9 @@ impl RuntimeMessage {
             | RuntimeMessage::ApplyEdit { .. }
             | RuntimeMessage::SetDiagnostics { .. }
             | RuntimeMessage::ClearDiagnostics { .. }
+            | RuntimeMessage::CreateDecorationType { .. }
+            | RuntimeMessage::RemoveDecorationType { .. }
+            | RuntimeMessage::SetDecorations { .. }
             | RuntimeMessage::RegisterProvider { .. }
             | RuntimeMessage::Ask { .. }
             | RuntimeMessage::ProviderChanged { .. }

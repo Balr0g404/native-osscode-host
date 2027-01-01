@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use futures::StreamExt as _;
+use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
 use native_osscode_api::workspace::language::{
     CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
 };
@@ -167,6 +168,21 @@ impl LanguageHost for HubEditor {
     }
 }
 
+impl DecorationHost for HubEditor {
+    fn create_decoration_type(&self, key: &str, style: &DecorationStyle) {
+        self.hub.create_decoration_type(&self.extension, key, style);
+    }
+
+    fn remove_decoration_type(&self, key: &str) {
+        self.hub.remove_decoration_type(&self.extension, key);
+    }
+
+    fn set_decorations(&self, key: &str, uri: &Uri, decorations: &[Decoration]) {
+        self.hub
+            .set_decorations(&self.extension, key, uri, decorations);
+    }
+}
+
 impl WorkspaceHost for HubEditor {
     fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
         self.hub.apply_edit(edit)
@@ -184,6 +200,9 @@ impl EditorHost for HubEditor {
         self
     }
     fn languages(&self) -> &dyn LanguageHost {
+        self
+    }
+    fn decorations(&self) -> &dyn DecorationHost {
         self
     }
     fn prompts(&self) -> &dyn PromptHost {
@@ -285,6 +304,8 @@ pub(crate) struct Session {
     /// the client opens them again.
     out_of_sync: Mutex<HashSet<String>>,
     initialized: AtomicBool,
+    /// The client said it draws decorations.
+    draws_decorations: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -327,6 +348,7 @@ impl Session {
             store: Mutex::new(DocumentStore::default()),
             out_of_sync: Mutex::new(HashSet::new()),
             initialized: AtomicBool::new(false),
+            draws_decorations: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -486,6 +508,11 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["asks"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.draws_decorations.store(
+            params["capabilities"]["experimental"]["osscode"]["decorations"].as_bool()
+                == Some(true),
+            Ordering::SeqCst,
+        );
         let mut folders = Vec::new();
         let listed = params.get("workspaceFolders").and_then(Value::as_array);
         for (index, folder) in listed.into_iter().flatten().enumerate() {
@@ -528,7 +555,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -616,6 +643,10 @@ impl Session {
             // Synchronous: what the extensions register at startup must be
             // there when the first document arrives.
             "initialized" => {
+                // Before the extensions start and create decoration types.
+                if self.draws_decorations.load(Ordering::SeqCst) {
+                    self.hub.start_drawing(&self.handle);
+                }
                 let folders: Vec<PathBuf> = lock(&self.store)
                     .folders()
                     .iter()
@@ -646,6 +677,14 @@ impl Session {
                 // What the extensions reported before this client came.
                 self.hub.publish_all_to(&self.handle);
             }
+            "osscode/didChangeActiveEditor" => {
+                let active = uri_at(&params["active"]);
+                let visible = match params["visible"].as_array() {
+                    Some(uris) => uris.iter().filter_map(uri_at).collect(),
+                    None => active.iter().cloned().collect(),
+                };
+                self.hub.set_editors(active, visible);
+            }
             "textDocument/didOpen" => self.did_open(params),
             "textDocument/didChange" => self.did_change(params),
             "textDocument/didSave" => {
@@ -675,12 +714,13 @@ impl Session {
     /// has the document open.
     fn close(&self, uri: &Uri) {
         let closed = lock(&self.store).close(uri);
+        self.handle.client_uris.forget(uri);
         if let Ok(event) = closed {
             if self.hub.document_closed(uri) {
                 self.forward(&event);
+                self.hub.forget_decorations(uri);
             }
         }
-        self.handle.client_uris.forget(uri);
         lock(&self.out_of_sync).remove(&uri.to_string());
     }
 
@@ -719,6 +759,7 @@ impl Session {
         if was_open {
             let reopened = lock(&self.store).close(&uri);
             reopened.iter().for_each(|event| self.forward(event));
+            self.hub.forget_decorations(&uri);
         } else {
             self.hub.document_opened(&uri, language, 1, text);
         }
@@ -731,6 +772,7 @@ impl Session {
             Ok(event) => self.forward(&event),
             Err(error) => eprintln!("native-osscode-lsp: didOpen: {error:?}"),
         }
+        self.hub.tell_decorations_of(&self.handle, &uri);
     }
 
     fn did_change(&self, params: &Value) {
@@ -1307,7 +1349,11 @@ impl Session {
 }
 
 fn uri_of(params: &Value) -> Option<Uri> {
-    Uri::parse(params["textDocument"]["uri"].as_str()?).ok()
+    uri_at(&params["textDocument"]["uri"])
+}
+
+fn uri_at(value: &Value) -> Option<Uri> {
+    Uri::parse(value.as_str()?).ok()
 }
 
 fn position_of(params: &Value) -> Result<native_osscode_api::workspace::Position, Failure> {

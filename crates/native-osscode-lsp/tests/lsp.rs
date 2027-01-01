@@ -945,3 +945,88 @@ fn an_extension_that_waits_for_a_file_starts_when_the_workspace_has_it() {
     std::fs::remove_dir_all(with).ok();
     std::fs::remove_dir_all(without).ok();
 }
+
+const DRAWS: &str = r#"{ "experimental": { "osscode": { "decorations": true } } }"#;
+
+/// The next `count` notifications `method`, in order.
+fn notifications(client: &mut Client, method: &str, count: usize) -> Vec<Value> {
+    (0..count).map(|_| client.notification(method)).collect()
+}
+
+#[test]
+fn a_client_that_draws_gets_the_decorations_of_its_active_editor() {
+    let capabilities = serde_json::from_str(DRAWS).unwrap();
+    let mut client = Client::start_with_capabilities("decorations", "decorations", capabilities);
+    let types = notifications(&mut client, "osscode/decorationType", 2);
+    let todo = &types[0];
+    assert_eq!(
+        todo["type"],
+        "native-osscode-host.decorations/TextEditorDecorationType1"
+    );
+    let style = &todo["style"];
+    assert_eq!(style["background_color"], "#ff000080");
+    assert_eq!(
+        style["color"],
+        json!({ "theme": "editorWarning.foreground" })
+    );
+    assert_eq!(style["grows_at_end"], false);
+    assert_eq!(style["light"], json!({ "background_color": "#ffeeee" }));
+    assert_eq!(style["dark"]["before"]["content_text"], ">");
+    assert_eq!(types[1]["style"]["whole_line"], true);
+
+    // The uri comes back as the client writes it.
+    let uri = "file:///w/a%2Db.txt";
+    client.open(uri, "plaintext", "a TODO");
+    client.notify("osscode/didChangeActiveEditor", json!({ "active": uri }));
+    let set = notifications(&mut client, "osscode/decorations", 2);
+    assert_eq!(
+        set[0],
+        json!({
+            "uri": uri,
+            "type": todo["type"],
+            "decorations": [{
+                "range": { "start": { "line": 0, "character": 2 }, "end": { "line": 0, "character": 6 } },
+            }],
+        })
+    );
+    let line = &set[1]["decorations"][0];
+    assert_eq!(line["after"]["content_text"], "first");
+    assert_eq!(line["dark"]["after"]["color"], "#eeeeee");
+    assert_eq!(line["hover"][0]["value"], "**to do**");
+
+    client.request(
+        "workspace/executeCommand",
+        json!({ "command": "decorations.clear" }),
+    );
+    for cleared in notifications(&mut client, "osscode/decorations", 2) {
+        assert_eq!(cleared["decorations"], json!([]));
+    }
+    client.request(
+        "workspace/executeCommand",
+        json!({ "command": "decorations.dispose" }),
+    );
+    for gone in notifications(&mut client, "osscode/decorationType", 2) {
+        assert_eq!(gone["style"], Value::Null);
+    }
+    client.finish();
+}
+
+#[test]
+fn a_client_that_does_not_draw_hears_nothing_of_decorations() {
+    let mut client = Client::start_fixture("no-decorations", "decorations");
+    let uri = "file:///w/a.txt";
+    client.open(uri, "plaintext", "a TODO");
+    client.notify("osscode/didChangeActiveEditor", json!({ "active": uri }));
+    let reply = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "decorations.decorate" }),
+    );
+    assert_eq!(reply["error"], Value::Null);
+    let told = |message: &Value| {
+        message["method"]
+            .as_str()
+            .is_some_and(|method| method.starts_with("osscode/"))
+    };
+    assert!(!client.pending.iter().any(told), "{:?}", client.pending);
+    client.finish();
+}

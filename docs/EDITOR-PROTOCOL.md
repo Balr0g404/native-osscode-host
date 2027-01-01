@@ -8,7 +8,8 @@ other API to learn: this page is all of it.
 ```
 editor ──LSP over stdio──▶ native-osscode-lsp ──▶ Node/Deno runtime ──▶ extensions
    ▲                                │
-   └──── osscode/ask (questions) ◀──┘
+   ├──── osscode/ask (questions) ◀──┤
+   └──── osscode/decorations ◀──────┘
 ```
 
 ## 1. Start the server
@@ -64,7 +65,7 @@ them, so the server sends its own.
 
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
-answer with `experimental.osscode = { "version": 1, "asks": true }`. A client
+answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true }`. A client
 that does not opt in is never asked: the questions are dismissed, and every
 message is shown as a plain `window/showMessage`. A message without buttons is
 always a `window/showMessage`, for a client that opted in too: it asks nothing.
@@ -118,7 +119,93 @@ person at once (more are dismissed, a message among them is shown as a
 one asked. A client that disconnects with a question pending dismisses it at
 once. A choice that is a separator, or outside the list, is ignored.
 
-## 4. A plugin, step by step
+## 4. The active editor and decorations
+
+LSP does not say which document the person is looking at, nor let a server
+color the text beyond semantic tokens. Extensions do both: indent guides,
+highlighted `TODO`s, messages at the end of a line.
+
+**The active editor.** The client notifies `osscode/didChangeActiveEditor` when
+the editor in front of the person changes:
+
+```json
+{ "active": "file:///w/a.ts", "visible": ["file:///w/a.ts", "file:///w/b.ts"] }
+```
+
+`active` is `null` when no text editor has the focus; without `visible`, the
+active editor is the only visible one. Send it after the `didOpen` of the
+documents it names. Extensions see it as `window.activeTextEditor` and
+`visibleTextEditors`. A client that never sends it has no active editor, and
+most extensions then decorate nothing.
+
+**Opt in to decorations** with
+`capabilities.experimental.osscode.decorations = true` in `initialize`. The
+server then sends two notifications.
+
+`osscode/decorationType` creates a type, or with `"style": null` ends it, along
+with every range that has it:
+
+```json
+{
+  "type": "gruntfuggly.todo-tree/TextEditorDecorationType1",
+  "style": {
+    "background_color": "#ff000080",
+    "color": { "theme": "editorWarning.foreground" },
+    "whole_line": false,
+    "grows_at_start": true,
+    "grows_at_end": true,
+    "overview_ruler_lane": "center",
+    "after": { "content_text": "to do", "margin": "0 0 0 3em" },
+    "light": { "background_color": "#ffeeee" }
+  }
+}
+```
+
+`osscode/decorations` gives the ranges a document has of one type. They replace
+the ones it had of that type; an empty list removes them:
+
+```json
+{
+  "uri": "file:///w/a.ts",
+  "type": "gruntfuggly.todo-tree/TextEditorDecorationType1",
+  "decorations": [
+    {
+      "range": { "start": { "line": 1, "character": 3 }, "end": { "line": 1, "character": 7 } },
+      "hover": [{ "kind": "markdown", "value": "**to do**" }],
+      "after": { "content_text": "by Friday" }
+    }
+  ]
+}
+```
+
+| style field | |
+| --- | --- |
+| `color` `background_color` `border_color` `outline_color` `overview_ruler_color` | `"#rrggbb"`, `"#rrggbbaa"`, or `{ "theme": id }`: a color of VS Code's theme, to map to the editor's own |
+| `font_style` `font_weight` `text_decoration` `opacity` `letter_spacing` `cursor` | CSS values, as the extension wrote them (`"700"`, `"underline wavy"`) |
+| `border` `border_style` `border_width` `border_radius` `border_spacing` `outline` `outline_style` `outline_width` | CSS values (`"1px solid red"`) |
+| `before` `after` | What to draw next to the range, in the line but not in the document: `content_text` (one line, to show as it is) or `content_icon` (a URI), with `color` `background_color` `border_color` `border` `font_style` `font_weight` `text_decoration` `margin` `width` `height` |
+| `gutter_icon` `gutter_icon_size` | An icon (a URI) for the margin of the range's first line |
+| `overview_ruler_lane` | `left`, `center`, `right` or `full`: where the scroll bar shows `overview_ruler_color` |
+| `whole_line` | The background and the border span the line |
+| `grows_at_start` `grows_at_end` | Whether text typed at that end of a range joins it |
+| `light` `dark` | The fields that differ in a light or a dark theme. They win over the others one by one, within `before` and `after` too |
+
+A decoration can have its own `before`, `after`, `light` and `dark`, which win
+over its type's in the same way.
+
+Draw what the editor can and ignore the rest. Until new ranges come, move the
+ones there are along with the text as the person types. Forget a document's
+ranges when closing it: the server does, and sends them again if they still
+hold when it is opened by another client. A type always comes before its
+ranges. Icons are `file:` or `data:` URIs most of the time; do not fetch others
+without thinking: an extension chose them.
+
+Limits the server keeps: CSS values over 256 bytes are left out, `content_text`
+is cut at 4 KB, and there are at most 4096 types, and 50,000 ranges in one
+document. One call of an extension carries at most 1 MB of ranges; the rest is
+cut.
+
+## 5. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -126,7 +213,8 @@ once. A choice that is a separator, or outside the list, is ignored.
 2. Answer `osscode/ask` for the kinds your editor can show; return `{}` or an
    error for the rest.
 3. Apply `workspace/applyEdit` (declare it) and `window/showMessage`.
-4. List the server's commands (`executeCommandProvider.commands`) in the
+4. Say which editor is active, and draw the decorations if the editor can.
+5. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
 The tests in `crates/native-osscode-lsp/tests/lsp.rs` are a working client: a
@@ -134,7 +222,7 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 5. What this does not give an editor
+## 6. What this does not give an editor
 
 Only what is language and command shaped crosses LSP. Webviews, tree views in a
 side bar, the debugger and notebooks are not reachable from here: they need a

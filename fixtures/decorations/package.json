@@ -1,0 +1,18 @@
+{
+  "name": "decorations",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "decorations.decorate", "title": "Decorations: decorate the active editor" },
+      { "command": "decorations.clear", "title": "Decorations: clear the active editor" },
+      { "command": "decorations.dispose", "title": "Decorations: dispose the types" },
+      { "command": "decorations.stale", "title": "Decorations: decorate a closed editor" },
+      { "command": "decorations.flood", "title": "Decorations: more than a message holds" },
+      { "command": "decorations.editor", "title": "Decorations: what the editor says of itself" }
+    ]
+  }
+}

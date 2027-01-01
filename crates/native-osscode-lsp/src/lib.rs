@@ -8,6 +8,7 @@
 
 mod asks;
 mod convert;
+mod decorations;
 mod framing;
 mod hub;
 mod relay;

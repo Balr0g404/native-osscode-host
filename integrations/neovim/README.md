@@ -14,5 +14,10 @@ client. The plugin answers `osscode/ask` with `vim.ui.input`, `vim.ui.select`
 and the registers, so a picker plugin that replaces those is used too, and
 adds `:OsscodeCommands`, a picker over the extensions' commands.
 
+What extensions draw over the text (highlighted words, text at the end of a
+line) is shown with extmarks: colors, bold, italic, underlines, the text before
+and after a range, and a sign on the lines that have an icon. Borders, margins
+and images are not.
+
 `./test.sh` starts Neovim headless against a real server and a fixture
 extension (needs Neovim 0.10 or later).

@@ -20,10 +20,13 @@
 //! definitions and formatting is the other direction too:
 //! `ExtensionHost::provide_*`. `documents()` is still to come.
 
+pub mod decoration;
+
 pub use native_osscode_languages as languages;
 pub use native_osscode_theme as theme;
 pub use native_osscode_workspace as workspace;
 
+use decoration::{DecorationHost, NoDecorations};
 use native_osscode_languages::{Grammar, LanguageContribution, SnippetFile};
 use native_osscode_theme::color_theme::ColorTheme;
 use native_osscode_theme::editor_theme::EditorTheme;
@@ -421,6 +424,10 @@ pub trait EditorHost {
     /// Questions extensions ask the person; dismissed unless overridden.
     fn prompts(&self) -> &dyn PromptHost {
         &NoPrompts
+    }
+    /// What extensions draw over the text; ignored unless overridden.
+    fn decorations(&self) -> &dyn DecorationHost {
+        &NoDecorations
     }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {

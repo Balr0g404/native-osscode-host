@@ -72,7 +72,7 @@ pub fn text_edit_json(edit: &TextEdit) -> Value {
     json!({ "range": range_json(edit.range), "newText": edit.new_text })
 }
 
-fn markup_json(content: &MarkupContent) -> Value {
+pub fn markup_json(content: &MarkupContent) -> Value {
     json!({
         "kind": if content.markdown { "markdown" } else { "plaintext" },
         "value": content.value,

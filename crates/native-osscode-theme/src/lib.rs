@@ -3,6 +3,7 @@
 pub mod color;
 pub mod color_theme;
 mod css;
+mod css_color;
 pub mod editor_theme;
 pub mod file_icon_theme;
 mod icon_registry;

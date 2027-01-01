@@ -1623,7 +1623,6 @@ mod tests {
     fn missing_everyday_apis_are_partial_but_not_blocked() {
         for api in [
             "v.window.setStatusBarMessage('x')",
-            "v.window.createTextEditorDecorationType({})",
             "v.window.withScmProgress(() => {})",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();

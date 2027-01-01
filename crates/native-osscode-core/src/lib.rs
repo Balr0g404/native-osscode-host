@@ -17,6 +17,7 @@
 //! editor pulls [`Notifications`] on its own thread.
 
 pub mod declarative;
+mod decoration;
 mod features;
 mod language;
 mod ui;
@@ -32,6 +33,7 @@ use futures::executor::block_on;
 use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
+use native_osscode_api::decoration::{Decoration, DecorationStyle};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
     ProviderKind,
@@ -162,6 +164,19 @@ pub enum Notification {
         collection: String,
         uri: Option<Uri>,
     },
+    /// `window.createTextEditorDecorationType`.
+    CreateDecorationType {
+        key: String,
+        style: Box<DecorationStyle>,
+    },
+    /// `TextEditorDecorationType.dispose`.
+    RemoveDecorationType { key: String },
+    /// `TextEditor.setDecorations`.
+    SetDecorations {
+        key: String,
+        uri: Uri,
+        decorations: Vec<Decoration>,
+    },
     /// What a provider answers changed (`onDidChangeCodeLenses`, ...):
     /// the editor should ask again. `uri` names a virtual document whose
     /// text changed.
@@ -261,6 +276,17 @@ impl Notification {
                     .languages()
                     .clear_diagnostics(collection, uri.as_ref());
             }
+            Notification::CreateDecorationType { key, style } => {
+                editor.decorations().create_decoration_type(key, style);
+            }
+            Notification::RemoveDecorationType { key } => {
+                editor.decorations().remove_decoration_type(key);
+            }
+            Notification::SetDecorations {
+                key,
+                uri,
+                decorations,
+            } => editor.decorations().set_decorations(key, uri, decorations),
             Notification::ProviderChanged { kind, uri } => {
                 editor.languages().provider_changed(*kind, uri.as_ref());
             }
@@ -613,6 +639,29 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                 };
                 notify(Notification::ClearDiagnostics { collection, uri });
             }
+            RuntimeMessage::CreateDecorationType { key, style } => {
+                notify(Notification::CreateDecorationType {
+                    key,
+                    style: Box::new(decoration::style(&style)),
+                });
+            }
+            RuntimeMessage::RemoveDecorationType { key } => {
+                notify(Notification::RemoveDecorationType { key });
+            }
+            RuntimeMessage::SetDecorations {
+                key,
+                uri,
+                decorations,
+            } => match Uri::parse(&uri) {
+                Ok(uri) => notify(Notification::SetDecorations {
+                    key,
+                    uri,
+                    decorations: decorations.iter().map(decoration::decoration).collect(),
+                }),
+                Err(error) => notify(Notification::RuntimeError(format!(
+                    "decorations for an invalid URI {uri:?}: {error}"
+                ))),
+            },
             RuntimeMessage::RegisterProvider {
                 provider_id,
                 kind,
