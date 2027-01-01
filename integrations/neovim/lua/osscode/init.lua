@@ -10,10 +10,11 @@
 -- Language features come through Neovim's own LSP client. What this adds is
 -- the answer to `osscode/ask` (the questions extensions ask the person; see
 -- docs/EDITOR-PROTOCOL.md), the decorations extensions draw over the text,
--- and a command palette for the extensions' commands (:OsscodeCommands).
+-- where the cursor is, and a command palette for the extensions' commands (:OsscodeCommands).
 
 local ask = require('osscode.ask')
 local decorations = require('osscode.decorations')
+local editors = require('osscode.editors')
 
 local M = {}
 
@@ -68,6 +69,7 @@ function M.setup(options)
   config = vim.tbl_extend('force', { filetypes = { '*' } }, options or {})
   assert(config.server and config.runtime and config.extensions_dir, 'osscode: server, runtime and extensions_dir are needed')
   decorations.setup()
+  editors.setup()
   vim.api.nvim_create_user_command('OsscodeCommands', M.commands, {})
   vim.api.nvim_create_autocmd('FileType', {
     group = vim.api.nvim_create_augroup('osscode', { clear = true }),

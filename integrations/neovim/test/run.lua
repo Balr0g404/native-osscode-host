@@ -35,6 +35,7 @@ local function install(name, from)
 end
 local extension = install('language-features', env('OSSCODE_FIXTURE'))
 install('decorations', env('OSSCODE_FIXTURE') .. '/../decorations')
+install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -153,6 +154,49 @@ run('clear')
 check('cleared decorations are gone', vim.wait(5000, function()
   return #marks() == 0
 end, 20), marks())
+
+-- Where the cursor is, as an extension reads it, and where it puts it.
+local function selection(command, ...)
+  local reply = client:request_sync('workspace/executeCommand', { command = 'selection.' .. command, arguments = { ... } }, 30000)
+  return reply and reply.result or {}
+end
+-- Keys typed by a script fire no CursorMoved: the event is given by hand.
+local function selected(keys, row, byte)
+  vim.cmd('normal! \27')
+  vim.api.nvim_win_set_cursor(0, { row, byte })
+  vim.cmd('normal! ' .. keys)
+  vim.api.nvim_exec_autocmds('CursorMoved', {})
+  vim.wait(150)
+  return selection('report').selections
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'nothing', 'é😀 TODO this', 'end' })
+local function reads(name, keys, row, byte, expected)
+  local found = selected(keys, row, byte)
+  check(name, vim.deep_equal(found, expected), found)
+end
+reads('the cursor is where it is, in UTF-16', 'l', 2, 0, { { 1, 1, 1, 1 } })
+reads('a selection has the character under the cursor', 'vl', 2, 0, { { 1, 0, 1, 3 } })
+reads('a selection made backwards has its cursor first', 'vh', 2, 2, { { 1, 3, 1, 0 } })
+reads('a selection of lines has all of them', 'Vj', 1, 3, { { 0, 0, 1, 13 } })
+reads('a block is a selection on each line, the cursor line first', '\22j', 2, 2, { { 2, 1, 2, 3 }, { 1, 1, 1, 3 } })
+vim.cmd('normal! \27')
+
+local function moved(name, to, mode, row, byte, expected)
+  selection('select', { to })
+  local ok = vim.wait(3000, function()
+    local cursor = vim.api.nvim_win_get_cursor(0)
+    return vim.fn.mode() == mode and cursor[1] == row and cursor[2] == byte
+  end, 20)
+  check(name, ok, { vim.fn.mode(), vim.api.nvim_win_get_cursor(0) })
+  vim.wait(150)
+  local found = selection('report')
+  check(name .. ', and it reads so', vim.deep_equal(found.main, expected or to), found)
+end
+vim.bo.modified = true
+moved('an extension moves the cursor', { 1, 3, 1, 3 }, 'n', 2, 6)
+moved('it selects', { 1, 1, 1, 3 }, 'v', 2, 2)
+moved('it selects backwards, over lines', { 2, 2, 1, 1 }, 'v', 2, 2)
+moved('a cursor alone ends the selection', { 0, 0, 0, 0 }, 'n', 1, 0)
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

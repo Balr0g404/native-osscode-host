@@ -5,6 +5,8 @@
 -- The LSP client wants an answer back from a request handler, so the handler
 -- waits for the person with `vim.wait`, which keeps Neovim running meanwhile.
 
+local editors = require('osscode.editors')
+
 local M = {}
 
 -- Runs `start(done)`, where `done(value)` hands over what the person chose,
@@ -144,21 +146,6 @@ local function file_dialog(params, saving)
   return { uris = { vim.uri_from_fname(vim.fn.fnamemodify(text, ':p')) } }
 end
 
-local function show_document(params)
-  local ok = pcall(function()
-    vim.cmd.edit(vim.fn.fnameescape(path_of(params.uri)))
-    local range = params.selection
-    if range then
-      vim.api.nvim_win_set_cursor(0, { range.start.line + 1, range.start.character })
-      if range['end'].line ~= range.start.line or range['end'].character ~= range.start.character then
-        vim.cmd('normal! v')
-        vim.api.nvim_win_set_cursor(0, { range['end'].line + 1, math.max(range['end'].character - 1, 0) })
-      end
-    end
-  end)
-  return { done = ok }
-end
-
 local function save_documents(params)
   local ok = pcall(function()
     if params.uri then
@@ -264,7 +251,8 @@ local KINDS = {
   save_dialog = function(params)
     return file_dialog(params, true)
   end,
-  show_document = show_document,
+  show_document = editors.show,
+  select = editors.select,
   open_external = function(params)
     local scheme = params.uri:match('^(%a[%w+.-]*):')
     if scheme ~= 'http' and scheme ~= 'https' and scheme ~= 'mailto' then

@@ -19,5 +19,9 @@ line) is shown with extmarks: colors, bold, italic, underlines, the text before
 and after a range, and a sign on the lines that have an icon. Borders, margins
 and images are not.
 
+Extensions read where the cursor and the selection are, and can move them: a
+block is a selection on each line, and since Neovim has one cursor, only the
+first of the selections an extension makes is shown.
+
 `./test.sh` starts Neovim headless against a real server and a fixture
 extension (needs Neovim 0.10 or later).
