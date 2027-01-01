@@ -66,10 +66,8 @@ pub const VSCODE_API_VERSION: &str = "1.140.0";
 /// (M12). Both runtimes load the same shim, so they share the list; the
 /// compatibility analyzer checks each name against `vscode.d.ts`. A name is
 /// listed only when it does what VS Code's does, as far as an extension can
-/// tell: status bar items, which are accepted but never shown, are the stated
-/// exception (see their shim); so are the subsystems the editor shows nothing
-/// of (webviews, SCM, debug, notebooks, chat), which exist so that
-/// an extension starts and are not listed.
+/// tell. The subsystems the editor shows nothing of (webviews, SCM, debug,
+/// notebooks, chat) exist so that an extension starts, and are not listed.
 pub const SHIM_APIS: &[&str] = &[
     "commands.registerCommand",
     "window.showInformationMessage",
@@ -167,6 +165,7 @@ pub const SHIM_APIS: &[&str] = &[
     "extensions.getExtension",
     "extensions.onDidChange",
     "window.withProgress",
+    "window.setStatusBarMessage",
     "CancellationTokenSource",
     "CancellationError",
     "Selection",

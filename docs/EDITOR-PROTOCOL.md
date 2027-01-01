@@ -65,7 +65,7 @@ them, so the server sends its own.
 
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
-answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true }`. A client
+answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true }`. A client
 that does not opt in is never asked: the questions are dismissed, and every
 message is shown as a plain `window/showMessage`. A message without buttons is
 always a `window/showMessage`, for a client that opted in too: it asks nothing.
@@ -334,7 +334,48 @@ extensions compute nothing until then.
 Limits the server keeps: texts are cut at 4096 characters, the children of an
 item at 1 MB, and there are at most 1024 views.
 
-## 6. A plugin, step by step
+## 6. The status bar and progress
+
+**Progress** is LSP's own: a client that says `window.workDoneProgress` in its
+capabilities gets `window/workDoneProgress/create` and `$/progress`, and may
+send `window/workDoneProgress/cancel` for a progress that is `cancellable`. A
+task that ends within 150 ms shows nothing.
+
+**Items.** Opt in with `capabilities.experimental.osscode.status = true`. The
+server sends `osscode/statusItem` when an item is shown or changes, and with
+`"state": null` when it is hidden or gone; those there are already come right
+after `initialized`:
+
+```json
+{
+  "extension": "eamodio.gitlens",
+  "item": "3",
+  "state": {
+    "text": "$(git-commit) You, 2 days ago",
+    "alignment": "right",
+    "priority": 1000,
+    "tooltip": { "kind": "markdown", "value": "**abc123** Fix the door" },
+    "command": "gitlens.showQuickCommitFileDetails"
+  }
+}
+```
+
+| state field | |
+| --- | --- |
+| `text` | May hold VS Code's icons by name: `$(check)`, or `$(sync~spin)` for one that turns. Draw them or take them out |
+| `alignment` `priority` | `left` or `right`, and within a side, the higher the further to the left |
+| `name?` | What the item is about, for a list of them |
+| `tooltip?` | LSP's `MarkupContent` |
+| `color?` `background?` | As a decoration's `color`. The background is `statusBarItem.errorBackground` or `statusBarItem.warningBackground` |
+| `command?` | It runs a command when picked |
+
+When the person picks an item, the request `osscode/statusExecute`,
+`{ "extension", "item" }`, runs its command; the result is `null`. Do not run
+`command` directly: its arguments stay in the extension.
+
+At most 1024 items are kept, and texts are cut at 4096 characters.
+
+## 7. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -342,8 +383,8 @@ item at 1 MB, and there are at most 1024 views.
 2. Answer `osscode/ask` for the kinds your editor can show; return `{}` or an
    error for the rest.
 3. Apply `workspace/applyEdit` (declare it) and `window/showMessage`.
-4. Say which editor is active, and draw the decorations and the tree views if
-   the editor can.
+4. Say which editor is active, and draw the decorations, the tree views and the
+   status bar items if the editor can.
 5. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
@@ -352,7 +393,7 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 7. What this does not give an editor
+## 8. What this does not give an editor
 
 Webviews, the debugger, source control and notebooks are not reachable from
 here: they need a UI that the host has no way to hand to an editor yet. Nor are

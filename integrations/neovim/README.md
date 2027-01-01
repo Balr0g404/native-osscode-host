@@ -28,5 +28,9 @@ opens one on the left: `<CR>` expands an item or runs its command, `x` checks
 it, `m` opens its menu and `M` the panel's, `K` shows its tooltip, `q` closes
 the panel. Icons are not drawn.
 
+`require('osscode.status').text()` is what extensions put in the status bar, for
+a status line, and `:OsscodeStatus` runs the command of an item. Their progress
+is in `vim.lsp.status()`.
+
 `./test.sh` starts Neovim headless against a real server and a fixture
 extension (needs Neovim 0.10 or later).

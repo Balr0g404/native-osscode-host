@@ -22,7 +22,7 @@ const MAX_CONTENT_TEXT: usize = 4 * 1024;
 /// Longest URI of an icon; `data:` ones hold the icon.
 const MAX_ICON: usize = 64 * 1024;
 
-fn color(wire: &Option<WireDecorationColor>) -> Option<DecorationColor> {
+pub(crate) fn color(wire: &Option<WireDecorationColor>) -> Option<DecorationColor> {
     match wire.as_ref()? {
         WireDecorationColor::Css(text) if text.len() <= MAX_VALUE => {
             Color::from_css(declared(text)).map(DecorationColor::Value)

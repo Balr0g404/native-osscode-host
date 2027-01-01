@@ -107,11 +107,14 @@ const vscodeShim = {
 createRequire(import.meta.url)('../shared/accepted.cjs')(vscodeShim);
 
 // Data classes and enums the shim has no hand-written version of.
-const { trees } = createRequire(import.meta.url)('../shared/complete.cjs').install(vscodeShim, {
-  send,
-  commands,
-  asker: windowApi.asker,
-});
+const { trees, status } = createRequire(import.meta.url)('../shared/complete.cjs').install(
+  vscodeShim,
+  {
+    send,
+    commands,
+    asker: windowApi.asker,
+  },
+);
 createRequire(import.meta.url)('../shared/types.cjs').install(vscodeShim);
 
 // Extensions do `require('vscode')`; there is no real `vscode` package
@@ -218,16 +221,20 @@ const REQUEST_TYPES = new Set([
   ...workspaceApi.requestTypes,
   ...languagesApi.requestTypes,
   ...trees.requestTypes,
+  ...status.requestTypes,
 ]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
-  // Notifications are handled (`true`); requests of the workspace and of
-  // the tree views answer with a promise of their response.
+  // Notifications are handled (`true`); requests of the workspace, of
+  // the tree views and of the status bar answer with a promise of their response.
   const handled =
-    workspaceApi.handle(message) || windowApi.handle(message) || trees.handle(message);
+    workspaceApi.handle(message) ||
+    windowApi.handle(message) ||
+    trees.handle(message) ||
+    status.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {
       respond(message.id, await handled);

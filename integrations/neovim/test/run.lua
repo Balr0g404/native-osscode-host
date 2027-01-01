@@ -37,6 +37,7 @@ local extension = install('language-features', env('OSSCODE_FIXTURE'))
 install('decorations', env('OSSCODE_FIXTURE') .. '/../decorations')
 install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
 install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
+install('status', env('OSSCODE_FIXTURE') .. '/../status')
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -271,6 +272,29 @@ log = (garden('log') or {}).log
 check('what is picked in a menu runs', vim.deep_equal(log, { { 'sown' }, { 'watered', 'rose', vim.NIL } }), log)
 press(1, 'q')
 check('the panel closes', vim.fn.bufwinid(panel) == -1)
+
+-- The status bar.
+local function status(what)
+  local reply = client:request_sync('workspace/executeCommand', { command = 'status.run', arguments = { what } }, 30000)
+  return reply and reply.result
+end
+local bar = require('osscode.status')
+check('the status bar has the texts, without icons', bar.text() == 'fine', bar.text())
+vim.ui.select = function(items, _, done)
+  done(items[1], 1)
+end
+vim.cmd('OsscodeStatus')
+check('an item that is picked runs its command', vim.wait(5000, function()
+  return vim.deep_equal(status('clicks'), { 'me' })
+end, 50), status('clicks'))
+status('start')
+check('progress is shown by Neovim', vim.wait(5000, function()
+  return vim.lsp.status():find('Indexing', 1, true) ~= nil
+end, 50))
+status('hide')
+check('a hidden item is gone', vim.wait(5000, function()
+  return bar.text() == ''
+end, 20), bar.text())
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

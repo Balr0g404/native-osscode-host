@@ -20,6 +20,7 @@ pub mod declarative;
 mod decoration;
 mod features;
 mod language;
+mod status;
 mod tree;
 mod ui;
 pub mod workspace;
@@ -35,6 +36,7 @@ use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
+use native_osscode_api::status::{Progress, StatusItem};
 use native_osscode_api::tree::{TreeEvent, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
@@ -130,7 +132,7 @@ impl From<io::Error> for HostError {
 }
 
 /// Something the extension did that the editor should reflect.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Notification {
     /// `vscode.commands.registerCommand`.
     RegisterCommand { command: String },
@@ -185,6 +187,13 @@ pub enum Notification {
         uri: Uri,
         decorations: Vec<Decoration>,
     },
+    /// A status bar item (`window.createStatusBarItem`), or its end.
+    SetStatusItem {
+        key: String,
+        item: Option<StatusItem>,
+    },
+    /// `window.withProgress`.
+    Progress { key: String, progress: Progress },
     /// A tree view the extension has, or its new properties.
     UpdateTreeView { view: String, state: TreeView },
     /// `TreeView.dispose`.
@@ -309,6 +318,12 @@ impl Notification {
                 uri,
                 decorations,
             } => editor.decorations().set_decorations(key, uri, decorations),
+            Notification::SetStatusItem { key, item } => {
+                editor.status().set_status_item(key, item.as_ref());
+            }
+            Notification::Progress { key, progress } => {
+                editor.status().progress(key, progress);
+            }
             Notification::UpdateTreeView { view, state } => {
                 editor.trees().update_tree_view(view, state);
             }
@@ -697,6 +712,14 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     "decorations for an invalid URI {uri:?}: {error}"
                 ))),
             },
+            RuntimeMessage::SetStatusItem { key, item } => notify(Notification::SetStatusItem {
+                key,
+                item: item.map(status::item),
+            }),
+            RuntimeMessage::Progress { key, progress } => notify(Notification::Progress {
+                key,
+                progress: status::progress(progress),
+            }),
             RuntimeMessage::UpdateTreeView { view, state } => {
                 notify(Notification::UpdateTreeView {
                     view,
@@ -1117,6 +1140,23 @@ impl ExtensionHost {
             }
         })
         .await
+    }
+
+    /// The person picked a status bar item: runs its command, if it has one.
+    pub async fn execute_status_item(&self, key: &str) -> Result<(), HostError> {
+        let key = key.to_string();
+        self.request("command completion", move |id| {
+            HostMessage::ExecuteStatusItem { id, key }
+        })
+        .await
+    }
+
+    /// The person wants a task that says it is `cancellable` to end: the
+    /// extension is told, and ends it when it can.
+    pub fn cancel_progress(&self, key: &str) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::CancelProgress {
+            key: key.to_string(),
+        })
     }
 
     /// Tells the extension what the person did to a tree view.

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use futures::executor::block_on;
 use futures::StreamExt as _;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
+use native_osscode_api::status::{Progress, StatusHost, StatusItem};
 use native_osscode_api::tree::{TreeEvent, TreeHost, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
     CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
@@ -32,6 +33,7 @@ use serde_json::{json, Value};
 use crate::convert;
 use crate::framing::read_message;
 use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
+use crate::status;
 use crate::trees::{self, TreeMenu};
 
 /// Requests answered at the same time; more are told the server is busy.
@@ -189,6 +191,16 @@ impl DecorationHost for HubEditor {
     }
 }
 
+impl StatusHost for HubEditor {
+    fn set_status_item(&self, key: &str, item: Option<&StatusItem>) {
+        self.hub.set_status_item(&self.extension, key, item);
+    }
+
+    fn progress(&self, key: &str, progress: &Progress) {
+        self.hub.progress(&self.extension, key, progress);
+    }
+}
+
 impl TreeHost for HubEditor {
     fn update_tree_view(&self, view: &str, state: &TreeView) {
         self.hub.update_tree_view(&self.extension, view, state);
@@ -230,6 +242,9 @@ impl EditorHost for HubEditor {
         self
     }
     fn trees(&self) -> &dyn TreeHost {
+        self
+    }
+    fn status(&self) -> &dyn StatusHost {
         self
     }
     fn prompts(&self) -> &dyn PromptHost {
@@ -337,6 +352,8 @@ pub(crate) struct Session {
     draws_decorations: AtomicBool,
     /// The client said it shows tree views.
     shows_trees: AtomicBool,
+    /// The client said it shows status bar items.
+    shows_status: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -381,6 +398,7 @@ impl Session {
             initialized: AtomicBool::new(false),
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
+            shows_status: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -549,6 +567,14 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["trees"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.shows_status.store(
+            params["capabilities"]["experimental"]["osscode"]["status"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
+        self.handle.shows_progress.store(
+            params["capabilities"]["window"]["workDoneProgress"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         let mut folders = Vec::new();
         let listed = params.get("workspaceFolders").and_then(Value::as_array);
         for (index, folder) in listed.into_iter().flatten().enumerate() {
@@ -592,7 +618,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -688,6 +714,9 @@ impl Session {
                 if self.shows_trees.load(Ordering::SeqCst) {
                     self.hub.start_showing_trees(&self.handle);
                 }
+                if self.shows_status.load(Ordering::SeqCst) {
+                    self.hub.start_showing_status(&self.handle);
+                }
                 let folders: Vec<PathBuf> = lock(&self.store)
                     .folders()
                     .iter()
@@ -736,6 +765,13 @@ impl Session {
                         _ => None,
                     };
                     self.hub.set_selections(uri, selections, kind);
+                }
+            }
+            "window/workDoneProgress/cancel" => {
+                if let Some((extension, key)) = status::read_token(&params["token"]) {
+                    if let Some(hosted) = self.hub.host_of(extension) {
+                        hosted.host.cancel_progress(key).ok();
+                    }
                 }
             }
             "osscode/didChangeTree" => {
@@ -1390,6 +1426,19 @@ impl Session {
                 }
                 Ok(convert::inlay_hints_json(&hints))
             }
+            "osscode/statusExecute" => {
+                let extension = params["extension"].as_str().unwrap_or_default();
+                let hosted = self
+                    .hub
+                    .host_of(extension)
+                    .ok_or((INVALID_PARAMS, format!("{extension} is not running")))?;
+                hosted
+                    .host
+                    .execute_status_item(item_of(params)?)
+                    .await
+                    .map_err(|error| internal(&error))?;
+                Ok(Value::Null)
+            }
             "osscode/treeChildren" => {
                 let (hosted, view) = self.tree_of(params)?;
                 activate_view(&hosted, &view).await;
@@ -1404,7 +1453,7 @@ impl Session {
                 let (hosted, view) = self.tree_of(params)?;
                 let item = hosted
                     .host
-                    .resolve_tree_item(&view, tree_item(params)?)
+                    .resolve_tree_item(&view, item_of(params)?)
                     .await
                     .map_err(|error| internal(&error))?;
                 Ok(item.as_ref().map_or(Value::Null, trees::item_json))
@@ -1427,7 +1476,7 @@ impl Session {
                     .host
                     .execute_tree_item(
                         &view,
-                        tree_item(params)?,
+                        item_of(params)?,
                         params["command"].as_str(),
                         &selected,
                     )
@@ -1485,7 +1534,7 @@ async fn activate_view(hosted: &Hosted, view: &str) {
     hosted.host.activate_on(&event).await.ok();
 }
 
-fn tree_item(params: &Value) -> Result<&str, Failure> {
+fn item_of(params: &Value) -> Result<&str, Failure> {
     params["item"]
         .as_str()
         .ok_or((INVALID_PARAMS, "item is missing".to_string()))
