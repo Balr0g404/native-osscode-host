@@ -134,6 +134,7 @@ pub const SHIM_APIS: &[&str] = &[
     "workspace.getConfiguration",
     "workspace.onDidChangeConfiguration",
     "workspace.isTrusted",
+    "workspace.onDidGrantWorkspaceTrust",
     "workspace.fs",
     "workspace.createFileSystemWatcher",
     "CodeAction",

@@ -30,6 +30,8 @@ minor version may break the API or the protocol.
 - Neovim: showing a document that is already in the window no longer reads it
   again, nor fails when it has unsaved changes, and its selection is right on
   lines with characters of more than one byte.
+- The compatibility report no longer lists
+  `workspace.onDidGrantWorkspaceTrust` as missing: the host already fired it.
 
 ## [0.1.0] - 2026-12-31
 
