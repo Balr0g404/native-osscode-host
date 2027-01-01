@@ -46,6 +46,10 @@ minor version may break the API or the protocol.
   lines with characters of more than one byte.
 - LSP: a document the client shows before it opens it, or opens again, is the
   extensions' active editor once it is open. They used to have none.
+- Extensions whose classes were compiled to ES5 can extend `TreeItem`,
+  `CodeLens`, `ThemeIcon` and the other classes VS Code allows it for. They
+  used to fail with "cannot be invoked without 'new'".
+- The command `<view>.focus` shows a tree view.
 - The compatibility report no longer lists
   `workspace.onDidGrantWorkspaceTrust` as missing: the host already fired it.
 

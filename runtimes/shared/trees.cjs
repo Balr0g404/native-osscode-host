@@ -463,6 +463,12 @@ module.exports = function createTrees(send, api) {
         return new Disposable(() => view.dispose());
       },
     },
+    // `<view>.focus`, a command VS Code makes for each view.
+    focus(command) {
+      const id = command.endsWith('.focus') ? command.slice(0, -'.focus'.length) : undefined;
+      const view = id === undefined ? undefined : views.get(id);
+      return view && view.reveal(undefined, { focus: true });
+    },
     requestTypes: Object.keys(requests),
     // `true` for a notification, a promise of the response for a request.
     handle(message) {
