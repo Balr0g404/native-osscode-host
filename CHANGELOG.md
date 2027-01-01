@@ -37,6 +37,12 @@ minor version may break the API or the protocol.
   included (`when::When`, `menus::Menus`). Over LSP, `osscode/treeMenu` gives
   the entries to show, and a view says whether it is `visible`. An editor that
   runs the `Hub` itself calls `Hub::declare` and `Hub::tree_menu`.
+- **`TextDocument.getWordRangeAtPosition`**: it did not exist, and the hovers
+  and completions that call it failed. Words are VS Code's, or those of the
+  `wordPattern` the extension declares for the language.
+- `languages.setLanguageConfiguration` reaches the editor:
+  `LanguageHost::set_language_configuration` or, over LSP,
+  `osscode/languageConfiguration`. Neovim takes from it how to comment a line.
 - **Extensions run each other's commands**: `commands.executeCommand` of a
   command another extension has runs it there, starting that extension if need
   be; it used to fail with "not found". An error comes back as one, and a `Uri`

@@ -2,7 +2,7 @@
 //! diagnostics. One [`Hub`] serves any number of LSP connections (an editor
 //! starts one language server per language), so the extensions run once.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
+use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::status::{Progress, StatusItem};
 use native_osscode_api::tree::{TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::Diagnostic;
@@ -154,6 +155,9 @@ pub(crate) struct SessionHandle {
     /// The client said it shows status bar items, and knows of those there
     /// are.
     shows_status: AtomicBool,
+    /// The client said it takes language configurations, and knows of those
+    /// there are.
+    takes_languages: AtomicBool,
     /// The client said it shows progress (`window.workDoneProgress`).
     pub(crate) shows_progress: AtomicBool,
     /// The client is gone: nothing is sent to it, and nobody waits for it.
@@ -173,6 +177,7 @@ impl SessionHandle {
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
+            takes_languages: AtomicBool::new(false),
             shows_progress: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
@@ -266,6 +271,9 @@ impl Drop for PendingAsk<'_> {
 /// answers are told from anything else a client might send.
 const REQUEST_PREFIX: &str = "osscode-";
 
+/// Language configurations kept at once, all extensions together.
+const MAX_LANGUAGES: usize = 1024;
+
 /// An extension's running host.
 pub struct Hosted {
     pub(crate) id: String,
@@ -291,6 +299,8 @@ pub struct Hub {
     decorations: Mutex<Decorations>,
     trees: Mutex<Trees>,
     status: Mutex<StatusItems>,
+    /// (extension, key) → what the clients were told of it.
+    languages: Mutex<BTreeMap<(String, String), Value>>,
     progress: Mutex<Tasks>,
     /// What the client said last of its editors, for the extensions that
     /// start later.
@@ -418,6 +428,15 @@ impl Hub {
             self.tell_status(gone);
         }
         drop(items);
+        let configured: Vec<(String, Value)> = lock(&self.languages)
+            .iter()
+            .filter(|((owner, _), _)| owner == id)
+            .map(|((_, key), told)| (key.clone(), told["language"].clone()))
+            .collect();
+        for (key, language) in configured {
+            let language = language.as_str().unwrap_or_default();
+            self.set_language_configuration(id, &key, language, None);
+        }
         let running: Vec<String> = lock(&self.progress)
             .keys()
             .filter(|(owner, _)| owner == id)
@@ -931,6 +950,51 @@ impl Hub {
             session.output.notify("osscode/statusItem", params);
         }
         session.shows_status.store(true, Ordering::SeqCst);
+    }
+
+    /// Extension `id` configures `language`, or stops to.
+    pub fn set_language_configuration(
+        &self,
+        id: &str,
+        key: &str,
+        language: &str,
+        configuration: Option<&LanguageConfiguration>,
+    ) {
+        let mut languages = lock(&self.languages);
+        let name = (id.to_string(), key.to_string());
+        let params = json!({
+            "extension": id,
+            "item": key,
+            "language": language,
+            "configuration": configuration.map(LanguageConfiguration::to_value),
+        });
+        if configuration.is_some() {
+            if languages.len() >= MAX_LANGUAGES && !languages.contains_key(&name) {
+                return;
+            }
+            languages.insert(name, params.clone());
+        } else if languages.remove(&name).is_none() {
+            return;
+        }
+        for session in lock(&self.sessions).iter().filter_map(Weak::upgrade) {
+            if session.takes_languages.load(Ordering::SeqCst) {
+                session
+                    .output
+                    .notify("osscode/languageConfiguration", params.clone());
+            }
+        }
+    }
+
+    /// `session` takes language configurations from now on.
+    pub(crate) fn start_telling_languages(&self, session: &SessionHandle) {
+        // Held, so that the client hears of each one once.
+        let languages = lock(&self.languages);
+        for params in languages.values() {
+            session
+                .output
+                .notify("osscode/languageConfiguration", params.clone());
+        }
+        session.takes_languages.store(true, Ordering::SeqCst);
     }
 
     /// The progress of a task of extension `id`, for the clients there are

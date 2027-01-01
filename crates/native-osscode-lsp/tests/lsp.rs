@@ -1418,3 +1418,23 @@ fn an_extension_runs_the_commands_of_another() {
     client.finish();
     std::fs::remove_dir_all(owner).ok();
 }
+
+#[test]
+fn a_client_is_told_the_language_configurations_of_extensions() {
+    let capabilities = json!({ "experimental": { "osscode": { "languages": true } } });
+    let mut client = Client::start_with_capabilities("words", "words", capabilities);
+    let run = |client: &mut Client, command: &str| {
+        client.request("workspace/executeCommand", json!({ "command": command }));
+        client.notification("osscode/languageConfiguration")
+    };
+    let told = run(&mut client, "words.configure");
+    assert_eq!(told["extension"], "native-osscode-host.words");
+    assert_eq!(told["language"], "dollar");
+    assert_eq!(told["configuration"]["comments"]["lineComment"], "#");
+    let gone = run(&mut client, "words.forget");
+    assert_eq!(
+        (&gone["item"], &gone["configuration"]),
+        (&told["item"], &Value::Null)
+    );
+    client.finish();
+}

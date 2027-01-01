@@ -29,7 +29,7 @@ pub use native_osscode_theme as theme;
 pub use native_osscode_workspace as workspace;
 
 use decoration::{DecorationHost, NoDecorations};
-use native_osscode_languages::{Grammar, LanguageContribution, SnippetFile};
+use native_osscode_languages::{Grammar, LanguageConfiguration, LanguageContribution, SnippetFile};
 use native_osscode_theme::color_theme::ColorTheme;
 use native_osscode_theme::editor_theme::EditorTheme;
 use native_osscode_theme::file_icon_theme::FileIconTheme;
@@ -123,6 +123,17 @@ pub trait LanguageHost {
     /// the text of one virtual document): ask again for what is shown.
     /// Ignored unless overridden.
     fn provider_changed(&self, _kind: ProviderKind, _uri: Option<&Uri>) {}
+    /// `setLanguageConfiguration`: comments, brackets, indentation... of a
+    /// language, over what its configuration files say
+    /// ([`LanguageConfiguration::combine`], this one last). `None`: the
+    /// registration named `key` is over. Ignored unless overridden.
+    fn set_language_configuration(
+        &self,
+        _key: &str,
+        _language: &str,
+        _configuration: Option<&LanguageConfiguration>,
+    ) {
+    }
 }
 
 /// A [`LanguageHost`] that ignores every diagnostic.

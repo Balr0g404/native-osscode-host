@@ -1,0 +1,5 @@
+{
+  // A dash does not end a word.
+  "comments": { "lineComment": "--" },
+  "wordPattern": { "pattern": "[a-z-]+", "flags": "i" },
+}

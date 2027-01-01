@@ -6,7 +6,7 @@ use crate::js::{string_array, truthy};
 use crate::LoadError;
 use native_osscode_manifest::parse_jsonc;
 use native_osscode_theme::files::{read, resolve};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Icons a language shows when no file icon theme has one for it; paths
@@ -188,6 +188,25 @@ impl LanguageContribution {
 pub struct JsRegex {
     pub pattern: String,
     pub flags: String,
+}
+
+impl JsRegex {
+    fn to_value(&self) -> Value {
+        if self.flags.is_empty() {
+            json!(self.pattern)
+        } else {
+            json!({ "pattern": self.pattern, "flags": self.flags })
+        }
+    }
+}
+
+/// A JSON object of the fields that have a value.
+fn object<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
+    fields
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?)))
+        .collect::<Map<_, _>>()
+        .into()
 }
 
 /// `comments.lineComment`.
@@ -636,6 +655,138 @@ impl LanguageConfiguration {
         }
     }
 
+    /// As a configuration file says it: [`from_value`](Self::from_value)
+    /// reads the same back.
+    pub fn to_value(&self) -> Value {
+        let pairs = |pairs: &Vec<(String, String)>| json!(pairs);
+        let comments = |rule: &CommentRule| {
+            object([
+                (
+                    "lineComment",
+                    rule.line_comment.as_ref().map(|line| match line.no_indent {
+                        None => json!(line.comment),
+                        Some(no_indent) => {
+                            json!({ "comment": line.comment, "noIndent": no_indent })
+                        }
+                    }),
+                ),
+                (
+                    "blockComment",
+                    rule.block_comment.as_ref().map(|pair| json!(pair)),
+                ),
+            ])
+        };
+        let closing = |pair: &AutoClosingPair| {
+            object([
+                ("open", Some(json!(pair.open))),
+                ("close", Some(json!(pair.close))),
+                ("notIn", pair.not_in.as_ref().map(|kinds| json!(kinds))),
+            ])
+        };
+        let enter = |rule: &OnEnterRule| {
+            let indent = match rule.action.indent {
+                IndentAction::None => "none",
+                IndentAction::Indent => "indent",
+                IndentAction::IndentOutdent => "indentOutdent",
+                IndentAction::Outdent => "outdent",
+            };
+            let action = object([
+                ("indent", Some(json!(indent))),
+                (
+                    "appendText",
+                    rule.action.append_text.as_ref().map(|text| json!(text)),
+                ),
+                (
+                    "removeText",
+                    rule.action.remove_text.map(|count| json!(count)),
+                ),
+            ]);
+            object([
+                ("beforeText", Some(rule.before_text.to_value())),
+                ("afterText", rule.after_text.as_ref().map(JsRegex::to_value)),
+                (
+                    "previousLineText",
+                    rule.previous_line_text.as_ref().map(JsRegex::to_value),
+                ),
+                ("action", Some(action)),
+            ])
+        };
+        let indentation = |rules: &IndentationRules| {
+            object([
+                (
+                    "increaseIndentPattern",
+                    Some(rules.increase_indent_pattern.to_value()),
+                ),
+                (
+                    "decreaseIndentPattern",
+                    Some(rules.decrease_indent_pattern.to_value()),
+                ),
+                (
+                    "indentNextLinePattern",
+                    rules
+                        .indent_next_line_pattern
+                        .as_ref()
+                        .map(JsRegex::to_value),
+                ),
+                (
+                    "unIndentedLinePattern",
+                    rules
+                        .unindented_line_pattern
+                        .as_ref()
+                        .map(JsRegex::to_value),
+                ),
+            ])
+        };
+        let folding = |rules: &FoldingRules| {
+            object([
+                ("offSide", rules.off_side.map(|off_side| json!(off_side))),
+                (
+                    "markers",
+                    rules.markers.as_ref().map(
+                        |(start, end)| json!({ "start": start.to_value(), "end": end.to_value() }),
+                    ),
+                ),
+            ])
+        };
+        object([
+            ("comments", self.comments.as_ref().map(comments)),
+            ("brackets", self.brackets.as_ref().map(pairs)),
+            (
+                "autoClosingPairs",
+                self.auto_closing_pairs
+                    .as_ref()
+                    .map(|pairs| pairs.iter().map(closing).collect()),
+            ),
+            (
+                "surroundingPairs",
+                self.surrounding_pairs.as_ref().map(pairs),
+            ),
+            (
+                "colorizedBracketPairs",
+                self.colorized_bracket_pairs.as_ref().map(pairs),
+            ),
+            (
+                "autoCloseBefore",
+                self.auto_close_before.as_ref().map(|before| json!(before)),
+            ),
+            (
+                "wordPattern",
+                self.word_pattern.as_ref().map(JsRegex::to_value),
+            ),
+            (
+                "indentationRules",
+                self.indentation_rules.as_ref().map(indentation),
+            ),
+            ("folding", self.folding.as_ref().map(folding)),
+            (
+                "onEnterRules",
+                self.on_enter_rules
+                    .as_ref()
+                    .map(|rules| rules.iter().map(enter).collect()),
+            ),
+        ])
+    }
+
     /// Several configurations of one language combined, later ones winning
     /// part by part (`combineLanguageConfigurations`; VS Code registers
     /// every file of a language with the same priority, in order).
@@ -681,6 +832,42 @@ impl LanguageConfiguration {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_configuration_is_written_as_it_is_read() {
+        let written = json!({
+            "comments": {
+                "lineComment": { "comment": "//", "noIndent": true },
+                "blockComment": ["/*", "*/"],
+            },
+            "brackets": [["{", "}"]],
+            "autoClosingPairs": [
+                { "open": "{", "close": "}" },
+                { "open": "'", "close": "'", "notIn": ["string"] },
+            ],
+            "surroundingPairs": [["<", ">"]],
+            "colorizedBracketPairs": [],
+            "autoCloseBefore": ";",
+            "wordPattern": { "pattern": "[a-z]+", "flags": "i" },
+            "indentationRules": {
+                "increaseIndentPattern": "a",
+                "decreaseIndentPattern": "b",
+                "indentNextLinePattern": "c",
+                "unIndentedLinePattern": "d",
+            },
+            "folding": { "offSide": true, "markers": { "start": "s", "end": "e" } },
+            "onEnterRules": [{
+                "beforeText": "x",
+                "afterText": "y",
+                "previousLineText": "z",
+                "action": { "indent": "indentOutdent", "appendText": " * ", "removeText": 1.0 },
+            }],
+        });
+        let read = LanguageConfiguration::from_value("x", &written);
+        assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+        assert_eq!(read.to_value(), written);
+        assert_eq!(LanguageConfiguration::default().to_value(), json!({}));
+    }
 
     fn reason(entry: Value) -> String {
         check(&entry).unwrap_err()
