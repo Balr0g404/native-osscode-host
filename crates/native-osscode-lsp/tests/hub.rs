@@ -5,7 +5,7 @@
 
 use native_osscode_api::decoration::{Decoration, DecorationAttachments, DecorationStyle};
 use native_osscode_api::workspace::language::{Diagnostic, DiagnosticSeverity};
-use native_osscode_api::workspace::{Position, Range, Uri};
+use native_osscode_api::workspace::{Position, Range, Selection, Uri};
 use native_osscode_lsp::{read_message, write_message, Hub};
 use serde_json::{json, Value};
 use std::io::BufReader;
@@ -456,12 +456,6 @@ fn a_document_closed_everywhere_has_no_decorations_when_it_opens_again() {
 
 #[test]
 fn an_extension_that_starts_later_is_told_where_the_cursor_is() {
-    use futures::StreamExt;
-    use native_osscode_core::ExtensionHost;
-    use native_osscode_platform::NativePlatform;
-    use native_osscode_runtime::{NodeRuntime, Storage};
-
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let hub = Hub::new();
     let uri = Uri::file("/w/a.txt", false);
     let shown = uri.to_string();
@@ -477,6 +471,19 @@ fn an_extension_that_starts_later_is_told_where_the_cursor_is() {
     // Answered after what was notified before it.
     client.request("probe", json!({}));
 
+    let host = selection_extension();
+    hub.add_host("native-osscode-host.selection", host.clone(), Vec::new());
+    assert_eq!(selection_report(&host)["main"], json!([0, 0, 0, 1]));
+}
+
+/// `fixtures/selection`, running under Node and activated.
+fn selection_extension() -> Arc<native_osscode_core::ExtensionHost> {
+    use futures::StreamExt;
+    use native_osscode_core::ExtensionHost;
+    use native_osscode_platform::NativePlatform;
+    use native_osscode_runtime::{NodeRuntime, Storage};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (host, mut notifications) = ExtensionHost::launch(
         &NodeRuntime::new(root.join("runtimes/node/host.js")).with_storage(Storage::Session),
         &NativePlatform,
@@ -487,11 +494,37 @@ fn an_extension_that_starts_later_is_told_where_the_cursor_is() {
         futures::executor::block_on(async move { while notifications.next().await.is_some() {} });
     });
     futures::executor::block_on(host.activate()).unwrap();
-    let host = Arc::new(host);
+    Arc::new(host)
+}
+
+fn selection_report(host: &native_osscode_core::ExtensionHost) -> Value {
+    futures::executor::block_on(host.execute_command_returning("selection.report", Vec::new()))
+        .unwrap()
+        .unwrap()
+}
+
+/// An editor that runs the hub itself says what it shows when it shows it: the
+/// session that opens the document may come after.
+#[test]
+fn a_document_shown_before_it_is_open_gets_its_editor_when_it_opens() {
+    let hub = Hub::new();
+    let host = selection_extension();
     hub.add_host("native-osscode-host.selection", host.clone(), Vec::new());
-    let report =
-        futures::executor::block_on(host.execute_command_returning("selection.report", Vec::new()))
-            .unwrap()
-            .unwrap();
-    assert_eq!(report["main"], json!([0, 0, 0, 1]));
+    let uri = Uri::file("/w/a.txt", false);
+    let cursor = |character| vec![Selection::cursor(Position::new(0, character))];
+    hub.set_editors(Some(uri.clone()), vec![uri.clone()]);
+    hub.set_selections(uri.clone(), cursor(1), None);
+    // Not shown, nor open: nobody will ask.
+    hub.set_selections(Uri::file("/w/other.txt", false), cursor(1), None);
+
+    let mut client = Client::connect(&hub);
+    client.open(&uri.to_string());
+    // Answered after what was notified before it.
+    client.request("probe", json!({}));
+    assert_eq!(selection_report(&host)["main"], json!([0, 1, 0, 1]));
+
+    // Opening it again starts it over, and its editor with it.
+    client.open(&uri.to_string());
+    client.request("probe", json!({}));
+    assert_eq!(selection_report(&host)["main"], json!([0, 0, 0, 0]));
 }

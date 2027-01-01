@@ -768,13 +768,14 @@ impl Session {
         lock(&self.out_of_sync).remove(&uri.to_string());
         // Opening a document that is already open starts it over.
         let was_open = lock(&self.store).get(&uri).is_some();
-        if was_open {
+        let new_to_runtimes = if was_open {
             let reopened = lock(&self.store).close(&uri);
             reopened.iter().for_each(|event| self.forward(event));
             self.hub.forget_editor(&uri);
+            true
         } else {
-            self.hub.document_opened(&uri, language, 1, text);
-        }
+            self.hub.document_opened(&uri, language, 1, text)
+        };
         let opened = lock(&self.store).open(uri.clone(), language, text.to_string());
         if was_open {
             // Started over: the hub's copy follows.
@@ -783,6 +784,9 @@ impl Session {
         match opened {
             Ok(event) => self.forward(&event),
             Err(error) => eprintln!("native-osscode-lsp: didOpen: {error:?}"),
+        }
+        if new_to_runtimes {
+            self.hub.tell_editor_of(&uri);
         }
         self.hub.tell_decorations_of(&self.handle, &uri);
     }

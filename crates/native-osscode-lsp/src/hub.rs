@@ -273,7 +273,7 @@ pub struct Hub {
 #[derive(Default)]
 struct Editors {
     shown: Option<ShownEditors>,
-    /// uri → the cursors there, for the open documents.
+    /// uri → the cursors there, for the open documents and those shown.
     selections: HashMap<String, (Uri, Vec<Selection>)>,
 }
 
@@ -295,6 +295,10 @@ struct ShownEditors {
 }
 
 impl ShownEditors {
+    fn shows(&self, uri: &Uri) -> bool {
+        self.active.as_ref() == Some(uri) || self.visible.contains(uri)
+    }
+
     fn tell(&self, host: &ExtensionHost) {
         // What is visible first: a listener of the active editor's change
         // then reads `visibleTextEditors` as it is.
@@ -409,7 +413,14 @@ impl Hub {
     }
 
     /// A session opened `uri` (or opened it again: the latest text wins).
-    pub(crate) fn document_opened(&self, uri: &Uri, language_id: &str, version: i32, text: &str) {
+    /// Whether it is the first to have it.
+    pub(crate) fn document_opened(
+        &self,
+        uri: &Uri,
+        language_id: &str,
+        version: i32,
+        text: &str,
+    ) -> bool {
         let mut open = lock(&self.open_documents);
         let document = open.entry(uri.to_string()).or_insert_with(|| OpenDocument {
             sessions: 0,
@@ -422,6 +433,7 @@ impl Hub {
         document.language_id = language_id.to_string();
         document.version = version;
         document.text = text.to_string();
+        document.sessions == 1
     }
 
     /// A session's text for `uri` changed.
@@ -630,18 +642,25 @@ impl Hub {
         }
     }
 
-    /// The client's active editor, and the ones it shows, changed.
-    pub(crate) fn set_editors(&self, active: Option<Uri>, visible: Vec<Uri>) {
+    /// The editor's active document, and the ones it shows, changed. LSP
+    /// clients say it with `osscode/didChangeActiveEditor`; an editor that
+    /// runs the hub itself calls this.
+    ///
+    /// Extensions see the editor of an open document only: one that is shown
+    /// before a session opened it is told again when that happens.
+    pub fn set_editors(&self, active: Option<Uri>, visible: Vec<Uri>) {
         let mut editors = lock(&self.editors);
-        let shown = editors.shown.insert(ShownEditors { active, visible });
+        let Editors { shown, selections } = &mut *editors;
+        let shown = shown.insert(ShownEditors { active, visible });
+        selections.retain(|_, (uri, _)| shown.shows(uri) || self.is_open(uri));
         for hosted in self.hosts() {
             shown.tell(&hosted.host);
         }
     }
 
-    /// The client moved its cursors in `uri`. Ignored for a document that is
-    /// not open.
-    pub(crate) fn set_selections(
+    /// The editor moved its cursors in `uri` (`osscode/didChangeSelection`).
+    /// Ignored for a document that is neither open nor shown.
+    pub fn set_selections(
         &self,
         uri: Uri,
         selections: Vec<Selection>,
@@ -649,7 +668,8 @@ impl Hub {
     ) {
         // Held before asking whether the document is open, as for decorations.
         let mut editors = lock(&self.editors);
-        if selections.is_empty() || !self.is_open(&uri) {
+        let shown = editors.shown.as_ref().is_some_and(|all| all.shows(&uri));
+        if selections.is_empty() || !(shown || self.is_open(&uri)) {
             return;
         }
         for hosted in self.hosts() {
@@ -658,6 +678,21 @@ impl Hub {
         editors
             .selections
             .insert(uri.to_string(), (uri, selections));
+    }
+
+    /// The runtimes were told `uri` is open: if the editor was showing it
+    /// already, they had no document to make an editor of.
+    pub(crate) fn tell_editor_of(&self, uri: &Uri) {
+        let editors = lock(&self.editors);
+        let Some(shown) = editors.shown.as_ref().filter(|shown| shown.shows(uri)) else {
+            return;
+        };
+        for hosted in self.hosts() {
+            if let Some((uri, selections)) = editors.selections.get(&uri.to_string()) {
+                hosted.host.set_selections(uri, selections, None).ok();
+            }
+            shown.tell(&hosted.host);
+        }
     }
 
     /// The clients that draw decorations.
