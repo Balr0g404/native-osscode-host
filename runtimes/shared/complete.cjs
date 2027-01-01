@@ -442,7 +442,6 @@ module.exports.install = function install(api, internals) {
   Object.defineProperty(api.env, 'logLevel', { enumerable: true, get: () => 3 });
 
   // ---------------------------------------------------------------- window
-  let nextDecoration = 1;
   Object.assign(window, {
     state: Object.freeze({ focused: true, active: true }),
     activeNotebookEditor: undefined,
@@ -462,10 +461,6 @@ module.exports.install = function install(api, internals) {
         hideAfterTimeoutOrThenable.then(hide, hide);
       return new Disposable(hide);
     },
-    createTextEditorDecorationType: () => ({
-      key: `decoration-${nextDecoration++}`,
-      dispose: noop,
-    }),
     // The editor may not know about folders the extension names; the pick is
     // among the workspace's own.
     async showWorkspaceFolderPick(options) {

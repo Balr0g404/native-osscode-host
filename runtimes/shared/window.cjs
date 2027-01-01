@@ -7,9 +7,13 @@
 // Output channels reach the editor (`append_output`). Status bar items and
 // language status items are accepted and kept — an extension can set their
 // text, command and colors — but not shown yet: there is no wire message
-// for them. `TextEditor` is minimal: its document and `edit()`.
+// for them. `TextEditor` has its document, `edit()`, `setDecorations()` and
+// `options`; the editor does not say what is scrolled into view, so
+// `visibleRanges` is the whole document: what an extension computes for it is
+// right wherever the person looks.
 
 const createAsker = require('./ask.cjs');
+const createDecorations = require('./decorations.cjs');
 const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit, Uri } =
   require('./workspace.cjs').classes;
 
@@ -250,6 +254,7 @@ class TextEditorEdit {
 
 module.exports = function createWindowApi(send, workspace) {
   const asker = createAsker(send);
+  const decorations = createDecorations(send);
   let activeTextEditor;
   let visibleUris = null; // null: the editor never said; only the active one is visible
   let tabGroupList = [];
@@ -269,8 +274,32 @@ module.exports = function createWindowApi(send, workspace) {
     if (known && known.document === document) {
       return known;
     }
+    // `editor.tabSize` and the like, until the extension assigns others: they
+    // are its own view, the editor is not told.
+    const assigned = {};
     const editor = {
       document,
+      get options() {
+        const settings = workspace.getConfiguration('editor', document);
+        return {
+          tabSize: settings.get('tabSize'),
+          indentSize: settings.get('tabSize'),
+          insertSpaces: settings.get('insertSpaces'),
+          ...assigned,
+        };
+      },
+      set options(value) {
+        Object.assign(assigned, value);
+      },
+      get visibleRanges() {
+        return [document.validateRange(new Range(0, 0, document.lineCount, 0))];
+      },
+      setDecorations(type, ranges) {
+        // Not once the document is closed, as VS Code's disposed editors.
+        if (editors.get(key) === editor) {
+          decorations.set(editor, type, ranges);
+        }
+      },
       selection: new Range(0, 0, 0, 0),
       selections: [new Range(0, 0, 0, 0)],
       edit(callback) {
@@ -473,6 +502,7 @@ module.exports = function createWindowApi(send, workspace) {
       };
     },
 
+    createTextEditorDecorationType: (options) => decorations.createType(options),
     get activeTextEditor() {
       return activeTextEditor;
     },

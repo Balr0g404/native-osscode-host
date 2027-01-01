@@ -120,6 +120,7 @@ pub const SHIM_APIS: &[&str] = &[
     "window.createOutputChannel",
     "window.createStatusBarItem",
     "window.activeTextEditor",
+    "window.createTextEditorDecorationType",
     "window.visibleTextEditors",
     "window.onDidChangeActiveTextEditor",
     "window.activeColorTheme",

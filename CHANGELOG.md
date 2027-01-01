@@ -7,6 +7,18 @@ minor version may break the API or the protocol.
 
 ## [Unreleased]
 
+### Added
+
+- **Text editor decorations**: `window.createTextEditorDecorationType` and
+  `TextEditor.setDecorations` reach the editor, through
+  `EditorHost::decorations` or, over LSP, `osscode/decorationType` and
+  `osscode/decorations`. Calling `setDecorations` used to throw. The Neovim
+  integration draws them.
+- An LSP client can say which editor is active
+  (`osscode/didChangeActiveEditor`): extensions see it as
+  `window.activeTextEditor`.
+- `TextEditor.options` and `TextEditor.visibleRanges` (the whole document).
+
 ## [0.1.0] - 2026-12-31
 
 First public release.

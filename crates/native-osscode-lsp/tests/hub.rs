@@ -3,6 +3,7 @@
 
 #![cfg(unix)]
 
+use native_osscode_api::decoration::{Decoration, DecorationAttachments, DecorationStyle};
 use native_osscode_api::workspace::language::{Diagnostic, DiagnosticSeverity};
 use native_osscode_api::workspace::{Position, Range, Uri};
 use native_osscode_lsp::{read_message, write_message, Hub};
@@ -35,6 +36,24 @@ impl Client {
     }
 
     fn over(stream: UnixStream) -> Self {
+        Self::with_capabilities(stream, json!({}))
+    }
+
+    /// A client connected to `hub` that draws decorations.
+    fn drawing(hub: &Arc<Hub>) -> Self {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let hub = hub.clone();
+        let reader = BufReader::new(theirs.try_clone().unwrap());
+        std::thread::spawn(move || {
+            hub.serve(reader, Box::new(theirs)).ok();
+        });
+        Self::with_capabilities(
+            ours,
+            json!({ "experimental": { "osscode": { "decorations": true } } }),
+        )
+    }
+
+    fn with_capabilities(stream: UnixStream, capabilities: Value) -> Self {
         let (sender, messages) = mpsc::channel();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         std::thread::spawn(move || {
@@ -50,7 +69,7 @@ impl Client {
             pending: Vec::new(),
             next_id: 0,
         };
-        let initialized = client.request("initialize", json!({ "capabilities": {} }));
+        let initialized = client.request("initialize", json!({ "capabilities": capabilities }));
         assert!(
             initialized["result"]["capabilities"].is_object(),
             "{initialized}"
@@ -140,6 +159,14 @@ fn warning(message: &str) -> Diagnostic {
         source: None,
         code: None,
         tags: Vec::new(),
+    }
+}
+
+fn wait_until(condition: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while !condition() {
+        assert!(std::time::Instant::now() < end, "it never came true");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -361,4 +388,68 @@ fn an_extension_that_starts_after_the_client_is_told_about_the_open_documents() 
     client.close(A);
     client.request("probe", json!({}));
     assert_eq!(hub.document_text(&uri), None);
+}
+
+fn decoration(line: u32) -> Decoration {
+    Decoration {
+        range: Range::new(Position::new(line, 0), Position::new(line, 1)),
+        hover: Vec::new(),
+        attachments: DecorationAttachments::default(),
+        light: None,
+        dark: None,
+    }
+}
+
+#[test]
+fn a_client_that_comes_later_is_told_the_decorations_there_are() {
+    let hub = Hub::new();
+    let uri = Uri::file("/w/a.txt", false);
+    let shown = uri.to_string();
+    hub.create_decoration_type("e.a", "1", &DecorationStyle::default());
+    // Not open anywhere: nothing is kept.
+    hub.set_decorations("e.a", "1", &uri, &[decoration(7)]);
+
+    let mut first = Client::drawing(&hub);
+    let created = first.notification("osscode/decorationType");
+    assert_eq!(created["type"], "e.a/1");
+    first.open(&shown);
+    wait_until(|| hub.is_open(&uri));
+    hub.set_decorations("e.a", "1", &uri, &[decoration(0), decoration(1)]);
+    let set = first.notification("osscode/decorations");
+    assert_eq!(set["decorations"].as_array().unwrap().len(), 2);
+
+    let mut second = Client::drawing(&hub);
+    assert_eq!(second.notification("osscode/decorationType"), created);
+    second.open(&shown);
+    assert_eq!(second.notification("osscode/decorations"), set);
+
+    // The extension stopped: its types go, for everyone.
+    hub.remove_host("e.a");
+    for client in [&mut first, &mut second] {
+        let gone = client.notification("osscode/decorationType");
+        assert_eq!(gone, json!({ "type": "e.a/1", "style": null }));
+    }
+}
+
+#[test]
+fn a_document_closed_everywhere_has_no_decorations_when_it_opens_again() {
+    let hub = Hub::new();
+    let uri = Uri::file("/w/a.txt", false);
+    let mut client = Client::drawing(&hub);
+    hub.create_decoration_type("e.a", "1", &DecorationStyle::default());
+    client.open(&uri.to_string());
+    wait_until(|| hub.is_open(&uri));
+    hub.set_decorations("e.a", "1", &uri, &[decoration(0)]);
+    client.notification("osscode/decorations");
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": uri.to_string() } }),
+    );
+    wait_until(|| !hub.is_open(&uri));
+    client.open(&uri.to_string());
+    wait_until(|| hub.is_open(&uri));
+    // The next one it hears of is this one.
+    hub.set_decorations("e.a", "1", &uri, &[decoration(5)]);
+    let set = client.notification("osscode/decorations");
+    assert_eq!(set["decorations"][0]["range"]["start"]["line"], 5);
 }

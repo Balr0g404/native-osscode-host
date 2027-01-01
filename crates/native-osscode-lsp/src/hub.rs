@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use native_osscode_api::decoration::{Decoration, DecorationStyle};
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use native_osscode_api::{Answer, Ask, EditOutcome};
@@ -17,6 +18,7 @@ use serde_json::{json, Value};
 
 use crate::asks;
 use crate::convert;
+use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
 
@@ -136,6 +138,9 @@ pub(crate) struct SessionHandle {
     pub(crate) can_apply_edit: AtomicBool,
     /// The client said it answers `osscode/ask` (the person's questions).
     pub(crate) can_ask: AtomicBool,
+    /// The client said it draws decorations, and knows of those there are:
+    /// it is told what changes from now on.
+    draws_decorations: AtomicBool,
     /// The client is gone: nothing is sent to it, and nobody waits for it.
     closed: AtomicBool,
     next_request: AtomicU64,
@@ -150,6 +155,7 @@ impl SessionHandle {
             client_uris: Arc::new(ClientUris::default()),
             can_apply_edit: AtomicBool::new(false),
             can_ask: AtomicBool::new(false),
+            draws_decorations: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             waiting: Mutex::new(HashMap::new()),
@@ -250,6 +256,10 @@ pub struct Hub {
     /// command → id of the extension that registered it.
     commands: Mutex<HashMap<String, String>>,
     diagnostics: Mutex<DiagnosticsByUri>,
+    decorations: Mutex<Decorations>,
+    /// What the client said last of its editors, for the extensions that
+    /// start later.
+    editors: Mutex<Option<ShownEditors>>,
     sessions: Mutex<Vec<Weak<SessionHandle>>>,
     /// The documents sessions have open, as the runtimes have them: how many
     /// sessions, and the latest text. The runtimes are told a document is
@@ -258,6 +268,21 @@ pub struct Hub {
     open_documents: Mutex<HashMap<String, OpenDocument>>,
     /// Questions a person has not answered yet.
     pending_asks: AtomicUsize,
+}
+
+/// The documents in the client's editors.
+struct ShownEditors {
+    active: Option<Uri>,
+    visible: Vec<Uri>,
+}
+
+impl ShownEditors {
+    fn tell(&self, host: &ExtensionHost) {
+        // What is visible first: a listener of the active editor's change
+        // then reads `visibleTextEditors` as it is.
+        host.set_visible_documents(&self.visible).ok();
+        host.set_active_document(self.active.as_ref()).ok();
+    }
 }
 
 struct OpenDocument {
@@ -285,6 +310,11 @@ impl Hub {
                 text: document.text.clone(),
             })
             .ok();
+        }
+        // Held until the host is listed: it misses no change.
+        let editors = lock(&self.editors);
+        if let Some(editors) = editors.as_ref() {
+            editors.tell(&host);
         }
         lock(&self.hosts).push(Arc::new(Hosted {
             id: id.to_string(),
@@ -317,6 +347,10 @@ impl Hub {
             .collect();
         for collection in collections {
             self.clear_diagnostics(id, &collection, None);
+        }
+        let mut decorations = lock(&self.decorations);
+        for name in decorations.types_of(id) {
+            self.tell_type(decorations.remove_type(&name));
         }
     }
 
@@ -577,6 +611,105 @@ impl Hub {
                     map.remove(&key);
                 }
             }
+        }
+    }
+
+    /// The client's active editor, and the ones it shows, changed.
+    pub(crate) fn set_editors(&self, active: Option<Uri>, visible: Vec<Uri>) {
+        let mut editors = lock(&self.editors);
+        let editors = editors.insert(ShownEditors { active, visible });
+        for hosted in self.hosts() {
+            editors.tell(&hosted.host);
+        }
+    }
+
+    /// The clients that draw decorations.
+    fn drawing_sessions(&self) -> Vec<Arc<SessionHandle>> {
+        lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|session| session.draws_decorations.load(Ordering::SeqCst))
+            .collect()
+    }
+
+    fn tell_type(&self, params: Option<Value>) {
+        let Some(params) = params else { return };
+        for session in self.drawing_sessions() {
+            session
+                .output
+                .notify("osscode/decorationType", params.clone());
+        }
+    }
+
+    /// Tells the clients that have `uri` open about its ranges of type `name`.
+    fn tell_ranges(&self, decorations: &Decorations, name: &str, uri: &Uri) {
+        for session in self.drawing_sessions() {
+            if session.client_uris.is_open(&uri.to_string()) {
+                session.output.notify(
+                    "osscode/decorations",
+                    decorations.ranges_json(name, uri, &session.client_uris.text(uri)),
+                );
+            }
+        }
+    }
+
+    /// `window.createTextEditorDecorationType` of extension `id`.
+    pub fn create_decoration_type(&self, id: &str, key: &str, style: &DecorationStyle) {
+        let mut decorations = lock(&self.decorations);
+        self.tell_type(decorations.create_type(&type_name(id, key), style));
+    }
+
+    /// `TextEditorDecorationType.dispose` of extension `id`.
+    pub fn remove_decoration_type(&self, id: &str, key: &str) {
+        let mut decorations = lock(&self.decorations);
+        self.tell_type(decorations.remove_type(&type_name(id, key)));
+    }
+
+    /// `TextEditor.setDecorations` of extension `id`. Ignored for a document
+    /// that has been closed meanwhile.
+    pub fn set_decorations(&self, id: &str, key: &str, uri: &Uri, ranges: &[Decoration]) {
+        let name = type_name(id, key);
+        // Held before asking whether the document is open: one closed after
+        // that is forgotten after this.
+        let mut decorations = lock(&self.decorations);
+        if self.is_open(uri) && decorations.set(&name, uri, ranges) {
+            self.tell_ranges(&decorations, &name, uri);
+        }
+    }
+
+    /// `session` draws decorations from now on; it has no document open yet.
+    pub(crate) fn start_drawing(&self, session: &SessionHandle) {
+        // Held, so that the client hears of each type once.
+        let decorations = lock(&self.decorations);
+        for params in decorations.all_types() {
+            session.output.notify("osscode/decorationType", params);
+        }
+        session.draws_decorations.store(true, Ordering::SeqCst);
+    }
+
+    /// `session` opened `uri`, which another client may have had open
+    /// already: it is told the decorations there are.
+    pub(crate) fn tell_decorations_of(&self, session: &SessionHandle, uri: &Uri) {
+        if !session.draws_decorations.load(Ordering::SeqCst) {
+            return;
+        }
+        let decorations = lock(&self.decorations);
+        for name in decorations.types_in(uri) {
+            session.output.notify(
+                "osscode/decorations",
+                decorations.ranges_json(&name, uri, &session.client_uris.text(uri)),
+            );
+        }
+    }
+
+    /// The runtimes were told `uri` is closed: its decorations are gone, in
+    /// the clients that still have it open too (one started it over).
+    pub(crate) fn forget_decorations(&self, uri: &Uri) {
+        let mut decorations = lock(&self.decorations);
+        let names = decorations.types_in(uri);
+        decorations.forget(uri);
+        for name in names {
+            self.tell_ranges(&decorations, &name, uri);
         }
     }
 

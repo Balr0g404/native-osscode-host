@@ -6,6 +6,7 @@
 use futures::executor::block_on;
 use futures::StreamExt;
 use futures_timer::Delay;
+use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
 use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
 use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
@@ -30,6 +31,7 @@ use native_osscode_manifest::ActivationEvent;
 use native_osscode_platform::{NativePlatform, Platform};
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind, Storage};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -81,6 +83,10 @@ pub struct TestEditor {
     outputs: RefCell<Vec<(String, String)>>,
     /// What each diagnostic collection reports per document.
     diagnostics: RefCell<Vec<(String, Uri, Vec<Diagnostic>)>>,
+    /// The decoration types that exist, and the ranges each document has of
+    /// them.
+    decoration_types: RefCell<BTreeMap<String, DecorationStyle>>,
+    decorations: RefCell<BTreeMap<(String, String), Vec<Decoration>>>,
     /// Questions extensions asked, in order.
     asks: RefCell<Vec<Ask>>,
     /// `(kind, uri)` of each "ask again" the extension's providers sent.
@@ -95,6 +101,23 @@ pub struct TestEditor {
 }
 
 impl TestEditor {
+    /// The decoration types the extension created and did not dispose.
+    pub fn decoration_types(&self) -> Vec<DecorationStyle> {
+        self.decoration_types.borrow().values().cloned().collect()
+    }
+
+    /// The decorated ranges of `uri`, each with the style of its type.
+    pub fn decorations(&self, uri: &Uri) -> Vec<(DecorationStyle, Decoration)> {
+        let types = self.decoration_types.borrow();
+        self.decorations
+            .borrow()
+            .iter()
+            .filter(|((_, decorated), _)| *decorated == uri.to_string())
+            .flat_map(|((key, _), ranges)| ranges.iter().map(move |range| (key, range)))
+            .map(|(key, range)| (types[key].clone(), range.clone()))
+            .collect()
+    }
+
     /// Providers that said what they answer changed, in order.
     pub fn provider_changes(&self) -> Vec<(ProviderKind, Option<Uri>)> {
         self.provider_changes.borrow().clone()
@@ -301,6 +324,26 @@ impl LanguageHost for TestEditor {
     }
 }
 
+impl DecorationHost for TestEditor {
+    fn create_decoration_type(&self, key: &str, style: &DecorationStyle) {
+        self.decoration_types
+            .borrow_mut()
+            .insert(key.to_owned(), style.clone());
+    }
+
+    fn remove_decoration_type(&self, key: &str) {
+        self.decoration_types.borrow_mut().remove(key);
+        self.decorations.borrow_mut().retain(|(of, _), _| of != key);
+    }
+
+    fn set_decorations(&self, key: &str, uri: &Uri, decorations: &[Decoration]) {
+        assert!(self.decoration_types.borrow().contains_key(key), "{key}");
+        self.decorations
+            .borrow_mut()
+            .insert((key.to_owned(), uri.to_string()), decorations.to_vec());
+    }
+}
+
 impl PromptHost for TestEditor {
     fn shows_messages(&self) -> bool {
         true
@@ -323,6 +366,10 @@ impl PromptHost for TestEditor {
 
 impl EditorHost for TestEditor {
     fn prompts(&self) -> &dyn PromptHost {
+        self
+    }
+
+    fn decorations(&self) -> &dyn DecorationHost {
         self
     }
 
@@ -530,6 +577,10 @@ impl TestHost {
 
     pub fn close_document(&mut self, uri: &Uri) -> Result<(), String> {
         let event = self.editor.documents.borrow_mut().close(uri);
+        self.editor
+            .decorations
+            .borrow_mut()
+            .retain(|(_, decorated), _| *decorated != uri.to_string());
         self.forward(event)
     }
 

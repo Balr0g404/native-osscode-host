@@ -894,3 +894,5 @@ function completionItemToWire(item) {
   }
   return wire;
 }
+
+module.exports.wire = { markupToWire, rangeToWire };
