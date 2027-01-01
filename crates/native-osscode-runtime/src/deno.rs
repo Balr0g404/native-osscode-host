@@ -50,7 +50,8 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // --allow-ffi --allow-sys` (see `launch` below). `--allow-write` and
     // `--allow-sys` are needed by the shared environment API (storage
     // directories, `machineId` from the hostname); Deno 2.9 refuses them
-    // otherwise. Only the network stays denied, and any subprocess
+    // otherwise. Only the network stays denied (this machine apart, for an
+    // extension that declares a debugger), and any subprocess
     // (`--allow-run`) or native code (`--allow-ffi`) escapes even that:
     // permissions are partial and there
     // is no sandbox. Per-extension permission scoping is M21; upgrade these
@@ -68,6 +69,18 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
         (Os::MacOs, PlatformSupport::Untested),
     ],
 };
+
+/// Whether the extension declares a debugger.
+fn has_debugger(extension_dir: &Path) -> bool {
+    std::fs::read(extension_dir.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .is_some_and(|manifest| {
+            manifest["contributes"]["debuggers"]
+                .as_array()
+                .is_some_and(|debuggers| !debuggers.is_empty())
+        })
+}
 
 #[derive(Debug, Clone)]
 pub struct DenoRuntime {
@@ -144,9 +157,12 @@ impl ExtensionRuntime for DenoRuntime {
             .arg("--allow-env")
             .arg("--allow-ffi")
             .arg("--allow-sys")
-            .arg("--allow-write")
-            .arg(&self.host_script)
-            .arg(extension_dir);
+            .arg("--allow-write");
+        // A debug session is an address of this machine.
+        if has_debugger(extension_dir) {
+            spec = spec.arg("--allow-net=127.0.0.1");
+        }
+        spec = spec.arg(&self.host_script).arg(extension_dir);
         if let Some(directory) = self.storage.directory(platform) {
             spec = spec.arg(directory);
         }

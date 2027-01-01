@@ -327,6 +327,18 @@ pub enum Ask {
     },
     /// `commands.getCommands`. Answered by [`Answer::Commands`].
     Commands,
+    /// `debug.startDebugging`: the editor has the extension of this
+    /// configuration's `type` start the session
+    /// (`ExtensionHost::start_debug_session`) and connects its debugger's
+    /// client. Answered by [`Answer::Done`].
+    StartDebugging {
+        configuration: serde_json::Value,
+        folder: Option<Uri>,
+        /// The session this one belongs to, by its id.
+        parent: Option<String>,
+        /// Only run the program.
+        no_debug: bool,
+    },
 }
 
 /// The answer to an [`Ask`].
@@ -361,6 +373,7 @@ impl Ask {
             | Ask::ClipboardWrite { .. }
             | Ask::SaveDocuments { .. }
             | Ask::UpdateWorkspaceFolders { .. }
+            | Ask::StartDebugging { .. }
             | Ask::SetLanguage { .. } => Answer::Done(false),
             Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. } => {
                 Answer::Text(None)

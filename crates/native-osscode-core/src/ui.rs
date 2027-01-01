@@ -183,6 +183,17 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
             arguments: arguments.clone(),
         },
         WireAsk::Commands => Ask::Commands,
+        WireAsk::StartDebugging {
+            configuration,
+            folder,
+            parent,
+            no_debug,
+        } => Ask::StartDebugging {
+            configuration: configuration.clone(),
+            folder: folder.as_deref().map(uri).transpose()?,
+            parent: parent.clone(),
+            no_debug: *no_debug,
+        },
     })
 }
 
@@ -247,6 +258,7 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
             | Ask::ClipboardWrite { .. }
             | Ask::SaveDocuments { .. }
             | Ask::UpdateWorkspaceFolders { .. }
+            | Ask::StartDebugging { .. }
             | Ask::SetLanguage { .. },
             Answer::Done(done),
         ) => WireAnswer::Done { done: *done },

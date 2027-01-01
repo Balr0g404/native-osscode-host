@@ -34,6 +34,7 @@ use native_osscode_runtime::{NodeRuntime, Storage};
 use serde_json::{json, Value};
 
 use crate::convert;
+use crate::debug;
 use crate::framing::read_message;
 use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
 use crate::status;
@@ -100,6 +101,31 @@ impl PromptHost for HubEditor {
         }
         if *ask == Ask::Commands {
             return Some(Answer::Commands(self.hub.commands()));
+        }
+        if let Ask::StartDebugging {
+            configuration,
+            folder,
+            parent,
+            no_debug,
+        } = ask
+        {
+            let (hub, extension, host) =
+                (self.hub.clone(), self.extension.clone(), self.host.clone());
+            let (configuration, folder) = (configuration.clone(), folder.clone());
+            let (parent, no_debug) = (parent.clone(), *no_debug);
+            std::thread::spawn(move || {
+                let done = hub.ask_to_debug(
+                    &extension,
+                    &configuration,
+                    folder.as_ref(),
+                    parent.as_deref(),
+                    no_debug,
+                );
+                if let Some(host) = host.upgrade() {
+                    host.answer(ask_id, Answer::Done(done));
+                }
+            });
+            return None;
         }
         // Another extension's command needs no client.
         let runs_command = matches!(ask, Ask::ExecuteCommand { .. });
@@ -445,6 +471,8 @@ pub(crate) struct Session {
     shows_webviews: AtomicBool,
     /// The client said it shows tests itself.
     shows_tests: AtomicBool,
+    /// The client said it debugs.
+    debugs: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -493,6 +521,7 @@ impl Session {
             takes_languages: AtomicBool::new(false),
             shows_webviews: AtomicBool::new(false),
             shows_tests: AtomicBool::new(false),
+            debugs: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -669,6 +698,10 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["tests"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.debugs.store(
+            params["capabilities"]["experimental"]["osscode"]["debug"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         self.handle.refreshes_lenses.store(
             params["capabilities"]["workspace"]["codeLens"]["refreshSupport"].as_bool()
                 == Some(true),
@@ -738,10 +771,11 @@ impl Session {
             .flat_map(|hosted| &hosted.commands)
             .map(String::as_str)
             .chain(testing::COMMANDS)
+            .chain(debug::COMMANDS)
             .collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true, "webviews": true, "tests": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true, "webviews": true, "tests": true, "debug": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -845,6 +879,9 @@ impl Session {
                 }
                 if self.shows_tests.load(Ordering::SeqCst) {
                     self.hub.start_showing_tests(&self.handle);
+                }
+                if self.debugs.load(Ordering::SeqCst) {
+                    self.hub.start_debugging_with(&self.handle);
                 }
                 if self.takes_languages.load(Ordering::SeqCst) {
                     self.hub.start_telling_languages(&self.handle);
@@ -1704,6 +1741,13 @@ impl Session {
                 let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
                 if testing::COMMANDS.contains(&command) {
                     return Ok(json!(self.hub.run_test_command(command, &arguments)));
+                }
+                if debug::COMMANDS.contains(&command) {
+                    return self
+                        .hub
+                        .run_debug_command(command, &arguments)
+                        .await
+                        .map_err(|error| internal(&error));
                 }
                 // What the command returned is the request's result.
                 self.hub

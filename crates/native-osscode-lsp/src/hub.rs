@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use crate::asks;
 use crate::contexts::Contexts;
 use crate::convert;
+use crate::debug::Debugger;
 use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
@@ -159,6 +160,8 @@ pub(crate) struct SessionHandle {
     shows_status: AtomicBool,
     /// The client said it shows tests, and knows of those there are.
     pub(crate) shows_tests: AtomicBool,
+    /// The client said it debugs, and knows of the debuggers there are.
+    pub(crate) debugs: AtomicBool,
     /// The client asks for code lenses again when it is told to
     /// (`workspace.codeLens.refreshSupport`).
     pub(crate) refreshes_lenses: AtomicBool,
@@ -192,6 +195,7 @@ impl SessionHandle {
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
             shows_tests: AtomicBool::new(false),
+            debugs: AtomicBool::new(false),
             refreshes_lenses: AtomicBool::new(false),
             shows_webviews: AtomicBool::new(false),
             lists_webviews: AtomicBool::new(false),
@@ -206,7 +210,7 @@ impl SessionHandle {
 
     /// Asks the client something and waits for the answer's `result`; `None`
     /// when it fails, says no, or does not answer in time.
-    fn request(&self, method: &str, params: Value, timeout: Duration) -> Option<Value> {
+    pub(crate) fn request(&self, method: &str, params: Value, timeout: Duration) -> Option<Value> {
         if self.is_closed() {
             return None;
         }
@@ -320,6 +324,7 @@ pub struct Hub {
     status: Mutex<StatusItems>,
     pub(crate) webviews: Mutex<Webviews>,
     pub(crate) tests: Mutex<Tests>,
+    pub(crate) debuggers: Mutex<Vec<Debugger>>,
     /// The clients will be told to ask for the lenses again.
     pub(crate) refreshing_lenses: AtomicBool,
     /// (extension, key) → what the clients were told of it.
@@ -455,6 +460,7 @@ impl Hub {
         for controller in controllers {
             self.forget_tests(id, &controller);
         }
+        self.forget_debuggers(id);
         let webviews = lock(&self.webviews).keys_of(id);
         for key in webviews {
             self.close_webview(id, &key);
@@ -478,7 +484,8 @@ impl Hub {
         }
     }
 
-    /// The tree views an extension's manifest declares and their menus, for
+    /// The tree views an extension's manifest declares and their menus, and
+    /// its debuggers, for
     /// the clients to have them before the extension starts. Call it after
     /// [`Hub::add_host`]. `directory` is the extension's folder.
     pub fn declare(&self, id: &str, directory: &Path, manifest: &Manifest) {
@@ -486,6 +493,8 @@ impl Hub {
         for view in trees.declare(id, directory, manifest) {
             self.tell_trees("osscode/treeView", view);
         }
+        drop(trees);
+        self.declare_debuggers(id, manifest);
     }
 
     /// Changes what the conditions of views and menus read.
@@ -628,6 +637,14 @@ impl Hub {
         lock(&self.open_documents)
             .get(&uri.to_string())
             .map(|document| document.text.clone())
+    }
+
+    /// The language of the document the person is in.
+    pub(crate) fn active_language(&self) -> Option<String> {
+        let active = lock(&self.editors).shown.as_ref()?.active.clone()?;
+        lock(&self.open_documents)
+            .get(&active.to_string())
+            .map(|document| document.language_id.clone())
     }
 
     /// A session opened `uri` (or opened it again: the latest text wins).

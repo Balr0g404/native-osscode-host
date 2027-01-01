@@ -26,6 +26,7 @@ const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
 const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
+const createDebug = require('./debug.cjs');
 const createTesting = require('./testing.cjs');
 const createTrees = require('./trees.cjs');
 const createWebviews = require('./webviews.cjs');
@@ -431,30 +432,8 @@ module.exports.install = function install(api, internals) {
   api.authentication = createAuthentication();
 
   // ----------------------------------------------------- accepted subsystems
-  const debugEvents = [
-    'onDidChangeActiveDebugSession',
-    'onDidStartDebugSession',
-    'onDidReceiveDebugSessionCustomEvent',
-    'onDidTerminateDebugSession',
-    'onDidChangeBreakpoints',
-    'onDidChangeActiveStackItem',
-  ];
-  api.debug = {
-    activeDebugSession: undefined,
-    activeDebugConsole: { append: noop, appendLine: noop },
-    activeStackItem: undefined,
-    breakpoints: [],
-    addBreakpoints: noop,
-    removeBreakpoints: noop,
-    asDebugSourceUri: (source) =>
-      Uri.from({ scheme: 'debug', path: `/${source.path || source.name || ''}` }),
-    startDebugging: () => Promise.resolve(false),
-    stopDebugging: () => Promise.resolve(),
-    registerDebugAdapterDescriptorFactory: disposable,
-    registerDebugAdapterTrackerFactory: disposable,
-    registerDebugConfigurationProvider: disposable,
-    ...Object.fromEntries(debugEvents.map((name) => [name, never()])),
-  };
+  const debug = createDebug(send, api, { asker, extensionDir });
+  api.debug = debug.debug;
 
   api.notebooks = {
     createNotebookController: (id, notebookType, label) => ({
@@ -535,5 +514,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, trees, status, testing, webviews };
+  return { terminals, tasks, trees, status, testing, debug, webviews };
 };

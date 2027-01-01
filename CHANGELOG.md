@@ -68,6 +68,15 @@ minor version may break the API or the protocol.
   gets them with `osscode/tests` and the messages around it. Embedders
   implement `EditorHost::testing` and call `ExtensionHost::run_tests`. What
   tests print is no longer sent to an output channel named after them.
+- **Debugging**: the debuggers extensions bring run, in any editor with a client
+  of the Debug Adapter Protocol. `ExtensionHost::start_debug_session` or, over
+  LSP, the command `osscode.debug.start` makes a configuration ready as VS Code
+  does (configuration providers, variables) and gives the address of the
+  session. Extensions see the sessions, their events and breakpoints, and start
+  some themselves (`Ask::StartDebugging`, `osscode/startDebugging`). `vscode.debug`
+  used to accept everything and do nothing. With nvim-dap, the Neovim
+  integration has an adapter for each. Under Deno, an extension that declares a
+  debugger may use the network of this machine (`127.0.0.1`), and only it.
 
 ### Fixed
 

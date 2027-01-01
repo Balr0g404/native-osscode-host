@@ -89,12 +89,15 @@ const vscodeShim = {
 require('../shared/accepted.cjs')(vscodeShim);
 
 // Files, tasks, terminals, l10n, authentication and the accepted subsystems.
-const { trees, status, testing, webviews } = require('../shared/complete.cjs').install(vscodeShim, {
-  send,
-  commands,
-  asker: windowApi.asker,
-  extensionDir,
-});
+const { trees, status, testing, debug, webviews } = require('../shared/complete.cjs').install(
+  vscodeShim,
+  {
+    send,
+    commands,
+    asker: windowApi.asker,
+    extensionDir,
+  },
+);
 
 // Data classes and enums the shim has no hand-written version of.
 require('../shared/types.cjs').install(vscodeShim);
@@ -234,6 +237,7 @@ const REQUEST_TYPES = new Set([
   ...trees.requestTypes,
   ...status.requestTypes,
   ...webviews.requestTypes,
+  ...debug.requestTypes,
 ]);
 
 async function handleMessage(message) {
@@ -248,6 +252,7 @@ async function handleMessage(message) {
     trees.handle(message) ||
     status.handle(message) ||
     testing.handle(message) ||
+    debug.handle(message) ||
     webviews.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {

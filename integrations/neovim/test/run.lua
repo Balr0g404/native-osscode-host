@@ -40,6 +40,8 @@ install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
 install('status', env('OSSCODE_FIXTURE') .. '/../status')
 install('words', env('OSSCODE_FIXTURE') .. '/../words')
 install('testing', env('OSSCODE_FIXTURE') .. '/../testing')
+local debugging = install('debugging', env('OSSCODE_FIXTURE') .. '/../debugging')
+assert(vim.uv.fs_copyfile(env('OSSCODE_FIXTURE') .. '/../debugging/adapter.js', debugging .. '/adapter.js'))
 local webviews = install('webviews', env('OSSCODE_FIXTURE') .. '/../webviews')
 vim.fn.mkdir(webviews .. '/media')
 for name in vim.fs.dir(env('OSSCODE_FIXTURE') .. '/../webviews/media') do
@@ -48,6 +50,15 @@ end
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
+
+-- nvim-dap, as much as the plugin uses of it.
+local dap = { adapters = { inline = 'mine' }, providers = { configs = {} }, started = {} }
+function dap.run(configuration)
+  dap.adapters[configuration.type](function(where)
+    table.insert(dap.started, where)
+  end, configuration)
+end
+package.loaded.dap = dap
 
 local osscode = require('osscode')
 osscode.setup({
@@ -351,6 +362,39 @@ client:exec_cmd(lenses()[1].command, { bufnr = tests })
 check('a test that fails has a diagnostic', vim.wait(5000, function()
   return #vim.diagnostic.get(tests) == 1
 end, 20), vim.diagnostic.get(tests))
+
+-- Debuggers, as adapters of nvim-dap.
+check('debuggers are adapters', vim.wait(5000, function()
+  return type(dap.adapters.steps) == 'function'
+end, 20), dap.adapters)
+check("the person's own adapter stays", dap.adapters.inline == 'mine')
+vim.cmd('buffer ' .. vim.fn.fnameescape(root .. '/a.txt'))
+vim.bo.filetype = 'plaintext'
+local function connects()
+  local where = table.remove(dap.started)
+  local socket, connected = vim.uv.new_tcp(), nil
+  socket:connect(where.host, where.port, function(err)
+    connected = err == nil
+  end)
+  vim.wait(5000, function()
+    return connected ~= nil
+  end, 20)
+  socket:close()
+  return where.type == 'server' and connected
+end
+local offered = dap.providers.configs.osscode(vim.api.nvim_get_current_buf())
+check('the file can be debugged', #offered == 1 and offered[1].type == 'steps', offered)
+dap.run(offered[1])
+check('a session has an address', vim.wait(10000, function()
+  return #dap.started == 1
+end, 20) and connects())
+client:request_sync('workspace/executeCommand', {
+  command = 'debugging.run',
+  arguments = { 'start', { type = 'steps', request = 'launch', name = 'Theirs' } },
+}, 30000)
+check('an extension starts one', vim.wait(10000, function()
+  return #dap.started == 1
+end, 20) and connects())
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

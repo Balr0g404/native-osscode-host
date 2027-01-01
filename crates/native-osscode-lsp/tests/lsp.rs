@@ -21,8 +21,10 @@ fn extension_of(tag: &str, fixture: &str) -> PathBuf {
     std::fs::remove_dir_all(&directory).ok();
     std::fs::create_dir_all(&directory).unwrap();
     let source = host_root().join("fixtures").join(fixture);
-    for name in ["extension.js", "package.json"] {
-        std::fs::copy(source.join(name), directory.join(name)).unwrap();
+    for file in std::fs::read_dir(&source).unwrap().flatten() {
+        if file.file_type().unwrap().is_file() {
+            std::fs::copy(file.path(), directory.join(file.file_name())).unwrap();
+        }
     }
     if let Ok(media) = std::fs::read_dir(source.join("media")) {
         std::fs::create_dir(directory.join("media")).unwrap();
@@ -1777,5 +1779,138 @@ fn a_client_with_a_list_of_tests_gets_them() {
         handled["result"],
         json!([["Run", ["2 + 2 = 5"], []], "a.sums", "refresh"])
     );
+    client.finish();
+}
+
+/// The params of the client's own request `method` from the server, and how to
+/// answer it.
+fn asked(client: &mut Client, method: &str) -> (Value, Value) {
+    loop {
+        if let Some(at) = client.pending.iter().position(|m| m["method"] == method) {
+            let message = client.pending.remove(at);
+            return (message["id"].clone(), message["params"].clone());
+        }
+        let message = client.messages.recv_timeout(Duration::from_secs(30));
+        client.pending.push(message.expect("the server asks"));
+    }
+}
+
+/// Connects to a session as a debugger's client; what it was launched with.
+fn launched(address: &Value) -> Value {
+    let port = address["port"].as_u64().unwrap() as u16;
+    let host = address["host"].as_str().unwrap();
+    let mut stream = std::net::TcpStream::connect((host, port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let launch = json!({ "type": "request", "seq": 1, "command": "launch", "arguments": {} });
+    write_message(&mut stream, &launch).unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    loop {
+        let message = read_message(&mut reader).unwrap().unwrap();
+        if message["event"] == "output" {
+            return serde_json::from_str(message["body"]["output"].as_str().unwrap()).unwrap();
+        }
+    }
+}
+
+fn start_debugging(client: &mut Client, configuration: Value) -> Value {
+    let params = json!({ "command": "osscode.debug.start", "arguments": [configuration] });
+    client.request("workspace/executeCommand", params)
+}
+
+#[test]
+fn any_client_gets_the_address_of_a_debug_session() {
+    let mut client = Client::start_fixture("debugging", "debugging");
+    let configuration =
+        json!({ "type": "STEPS", "request": "launch", "name": "Mine", "program": "a" });
+    let address = start_debugging(&mut client, configuration)["result"].clone();
+    assert_eq!(address["configuration"]["resolved"], "w");
+    assert_eq!(launched(&address)["args"]["program"], "a");
+
+    // Nothing but the file the person is in.
+    client.open("file:///w/b.txt", "plaintext", "one\n");
+    client.notify(
+        "osscode/didChangeActiveEditor",
+        json!({ "active": "file:///w/b.txt" }),
+    );
+    let address = start_debugging(&mut client, json!({ "__osscode": { "empty": true } }));
+    assert_eq!(
+        launched(&address["result"])["args"]["program"],
+        "/w/b.txt",
+        "{address}"
+    );
+
+    let params = json!({ "command": "osscode.debug.configurations", "arguments": ["steps"] });
+    let proposed = client.request("workspace/executeCommand", params)["result"].clone();
+    let names: Vec<_> = proposed.as_array().unwrap().iter().collect();
+    assert_eq!(names.len(), 3, "{proposed}");
+
+    for (configuration, expected) in [
+        (json!({ "type": "cobol" }), "no extension debugs"),
+        (json!("Mine"), "is an object"),
+        (
+            json!({ "type": "steps", "request": "launch", "program": "${input:x}" }),
+            "'x' is not defined",
+        ),
+    ] {
+        let answer = start_debugging(&mut client, configuration);
+        let message = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(expected), "{answer}");
+    }
+    let given_up = json!({ "type": "steps", "request": "launch", "cancel": "early" });
+    assert_eq!(
+        start_debugging(&mut client, given_up)["result"],
+        Value::Null
+    );
+    client.finish();
+}
+
+#[test]
+fn a_client_that_debugs_starts_the_sessions_of_extensions() {
+    let mut client = Client::start_with_capabilities(
+        "debugging-own",
+        "debugging",
+        json!({ "experimental": { "osscode": { "debug": true } } }),
+    );
+    let debuggers = client.notification("osscode/debuggers")["debuggers"].clone();
+    assert_eq!(
+        debuggers[0],
+        json!({
+            "type": "steps",
+            "label": "Steps",
+            "extension": "native-osscode-host.debugging",
+            "languages": ["plaintext"],
+        })
+    );
+    let configuration = json!({ "type": "steps", "request": "launch", "name": "Theirs" });
+    client.next_id += 1;
+    let id = client.next_id;
+    client.send(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "workspace/executeCommand",
+        "params": {
+            "command": "debugging.run",
+            "arguments": ["start", configuration, { "noDebug": true }],
+        },
+    }));
+    let (question, params) = asked(&mut client, "osscode/startDebugging");
+    assert_eq!(params["extension"], "native-osscode-host.debugging");
+    assert_eq!(params["configuration"]["name"], "Theirs");
+    // The client gives back all it was given.
+    let address = start_debugging(&mut client, params["configuration"].clone());
+    let configuration = launched(&address["result"])["args"].clone();
+    assert_eq!(configuration["noDebug"], true);
+    assert_eq!(configuration["__osscode"], Value::Null);
+    client.send(json!({ "jsonrpc": "2.0", "id": question, "result": true }));
+    loop {
+        if let Some(at) = client.pending.iter().position(|m| m["id"] == id) {
+            assert_eq!(client.pending[at]["result"], true);
+            break;
+        }
+        let message = client.messages.recv_timeout(Duration::from_secs(30));
+        client.pending.push(message.expect("the command ends"));
+    }
     client.finish();
 }
