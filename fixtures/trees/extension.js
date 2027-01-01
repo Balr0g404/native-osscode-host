@@ -6,6 +6,16 @@ const vscode = require('vscode');
 
 const { TreeItem, TreeItemCollapsibleState } = vscode;
 
+// As TypeScript compiles a class to ES5: many published extensions do.
+function Simple(uri) {
+  const self = TreeItem.call(this, uri) || this;
+  self.contextValue = 'simple';
+  return self;
+}
+Simple.prototype = Object.create(TreeItem.prototype);
+Simple.prototype.constructor = Simple;
+Simple.prototype.isSimple = () => true;
+
 // Elements are the extension's own objects: the editor never sees them.
 const plants = {
   trees: { name: 'trees', children: ['oak', 'elm'] },
@@ -59,9 +69,10 @@ exports.activate = (context) => {
 
   const simple = vscode.window.registerTreeDataProvider('garden.simple', {
     getChildren: () => [vscode.Uri.file('/w/dir/a.txt')],
-    getTreeItem: (uri) => new TreeItem(uri),
+    getTreeItem: (uri) => new Simple(uri),
     resolveTreeItem(item) {
       resolutions++;
+      if (!item.isSimple() || !(item instanceof TreeItem)) throw new Error('not its class');
       item.tooltip = new vscode.MarkdownString('**resolved**');
       item.command = { command: 'garden.pick', title: 'Pick', arguments: [{ name: 'late' }] };
       return item;
@@ -116,6 +127,9 @@ exports.activate = (context) => {
       case 'rain':
         await vscode.commands.executeCommand('setContext', 'garden.dry', undefined);
         await vscode.commands.executeCommand('setContext', 'garden.ready', false);
+        break;
+      case 'focus':
+        await vscode.commands.executeCommand('garden.simple.focus');
         break;
       case 'dispose':
         simple.dispose();

@@ -325,6 +325,7 @@ module.exports.install = function install(api, internals) {
   // menus and views, `vscode.open` shows a document,
   // the rest is the editor's to run, or to say it has not got.
   const providerCommands = require('./provider-commands.cjs')(api);
+  const trees = createTrees(send, api);
   const runOwn = api.commands.executeCommand.bind(api.commands);
   api.commands.executeCommand = async (command, ...args) => {
     if (commands.has(command)) {
@@ -352,6 +353,10 @@ module.exports.install = function install(api, internals) {
         return undefined;
       }
       default: {
+        const focused = trees.focus(String(command));
+        if (focused) {
+          return focused;
+        }
         const answer = await asker.ask({
           kind: 'execute_command',
           command: String(command),
@@ -442,7 +447,6 @@ module.exports.install = function install(api, internals) {
   Object.defineProperty(api.env, 'logLevel', { enumerable: true, get: () => 3 });
 
   // ---------------------------------------------------------------- window
-  const trees = createTrees(send, api);
   Object.assign(window, {
     state: Object.freeze({ focused: true, active: true }),
     activeNotebookEditor: undefined,

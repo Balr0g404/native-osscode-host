@@ -124,6 +124,7 @@ fn an_item_named_by_its_file_is_resolved_when_asked(runtime: &dyn ExtensionRunti
     assert_eq!(items[0].label, "a.txt");
     assert_eq!(items[0].resource, Some(Uri::file("/w/dir/a.txt", false)));
     assert_eq!(items[0].tooltip, None);
+    assert_eq!(items[0].context.as_deref(), Some("simple"));
     let handle = items[0].handle.clone();
     let resolved = host
         .call(|host| {
@@ -242,6 +243,13 @@ fn an_item_is_revealed_with_its_ancestors(runtime: &dyn ExtensionRuntime) {
     assert_eq!(handles(&reveal.path), ["1/flowers", "1/flowers/1:rose"]);
     assert!(reveal.select && reveal.focus);
     assert_eq!(reveal.expand, 3);
+
+    // The command VS Code makes for each view.
+    change(&mut host, "focus");
+    let reveals = host.editor().tree_reveals();
+    let (view, reveal) = &reveals[1];
+    assert_eq!(view, "garden.simple");
+    assert!(reveal.path.is_empty() && reveal.focus);
 }
 
 fn failures_and_floods_stay_in_the_tree(runtime: &dyn ExtensionRuntime) {
