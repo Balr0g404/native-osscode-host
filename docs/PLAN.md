@@ -961,7 +961,7 @@ Where each milestone stands:
 | M15–M18 Zed adapter, Extension Manager | In part, in [Codoxa](https://github.com/Balr0g404/codoxa), a proof of concept |
 | M19 Registry | Done: Open VSX or any server speaking its API; the registry's signature is checked |
 | M20 Compatibility Database | Not started |
-| M21 Permissions / sandbox | Not started: extensions run with the person's full rights |
+| M21 Permissions / sandbox | In part: an extension can be limited (files, network, programs) as Node or Deno enforces it; no sandbox of the system, and full rights by default |
 | M22 Runtime selection | Not started |
 | M23 Other IDEs | In progress: LSP server plus Neovim, Emacs and Kate proofs of concept |
 

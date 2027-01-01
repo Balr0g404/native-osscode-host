@@ -19,9 +19,9 @@ To see it at work in a real editor, look at
 concept of this library.
 
 > **Status: experimental (0.x).** The API and the protocol will change.
-> Extensions are **not sandboxed**: they run with your full user rights, as
-> in VS Code. Read [SECURITY.md](SECURITY.md) before running extensions you
-> do not trust.
+> Extensions are **not sandboxed**: unless you limit them, they run with your
+> full user rights, as in VS Code. Read [SECURITY.md](SECURITY.md) before
+> running extensions you do not trust.
 
 ## What works today
 
@@ -45,6 +45,8 @@ concept of this library.
   worked example for `EditorHost`.
 - **Registry:** search, download (SHA-256 and signature checked) and install from
   Open VSX or any server speaking its API.
+- **Permissions** for each extension, on request: files, network, programs, as
+  Node or Deno enforces them.
 - **Linux, Windows and macOS**, all three in CI.
 
 - **Webviews**, each served on a local address: in the editor if it has a web
@@ -59,7 +61,7 @@ concept of this library.
   menus. VS Code's own Git extension (`vscode.git` on Open VSX) runs in it.
 
 Not there yet: notebooks and custom editors exist only as objects nothing
-displays; no sandbox or per-extension permissions. [docs/PLAN.md](docs/PLAN.md)
+displays; no sandbox of the system. [docs/PLAN.md](docs/PLAN.md)
 is the design and the roadmap (§29 says where each milestone stands).
 
 This project is not affiliated with or endorsed by Microsoft. "Visual Studio
@@ -192,12 +194,13 @@ and no Electron involved. The same scenario also runs under `DenoRuntime`
 (see `crates/native-osscode-testkit/tests/deno_hello_world.rs`); requires a
 `deno` binary on `PATH`.
 
-Neither runtime isolates an extension yet. Deno is launched with unscoped
-`--allow-read --allow-write --allow-run --allow-env --allow-ffi --allow-sys`:
-only the network is denied, and a subprocess or native code escapes even
-that. Its `RuntimeCapabilities` say so (`permissions: Partial`,
-`sandbox: Unsupported`) until per-extension permissions land (M21). See
-[SECURITY.md](SECURITY.md).
+Neither runtime is a sandbox. An extension runs with the person's full rights
+unless the editor limits it (`with_permissions`, `native-osscode-lsp
+--permissions`): the files it may read and write, the network, and starting
+programs, as Node's permission model or Deno enforces them. One that may start
+programs, as most language servers' extensions must, is not limited in fact.
+Their `RuntimeCapabilities` say so (`permissions: Partial`,
+`sandbox: Unsupported`). See [SECURITY.md](SECURITY.md).
 
 ## Development
 

@@ -2,8 +2,8 @@
 //! the same Hello World scenario as [`crate::NodeRuntime`] but under Deno.
 
 use crate::{
-    ExtensionRuntime, LaunchError, PlatformSupport, RuntimeCapabilities, RuntimeKind,
-    RuntimeSession, Storage, Support,
+    permissions::Grants, ExtensionRuntime, LaunchError, Permissions, PlatformSupport,
+    RuntimeCapabilities, RuntimeKind, RuntimeSession, Storage, Support,
 };
 use native_osscode_platform::{Os, Platform, ProcessSpec};
 use native_osscode_protocol::JsonLinesTransport;
@@ -88,6 +88,7 @@ pub struct DenoRuntime {
     /// Explicit `deno` binary; looked up on `PATH` when `None`.
     executable: Option<PathBuf>,
     storage: Storage,
+    permissions: Option<Permissions>,
 }
 
 impl DenoRuntime {
@@ -97,6 +98,7 @@ impl DenoRuntime {
             host_script: host_script.into(),
             executable: None,
             storage: Storage::default(),
+            permissions: None,
         }
     }
 
@@ -111,6 +113,13 @@ impl DenoRuntime {
     /// directory by default.
     pub fn with_storage(mut self, storage: Storage) -> Self {
         self.storage = storage;
+        self
+    }
+
+    /// What the extension may do; anything when this is not called. A limit
+    /// the runtime cannot enforce is an error of [`ExtensionRuntime::launch`].
+    pub fn with_permissions(mut self, permissions: Permissions) -> Self {
+        self.permissions = Some(permissions);
         self
     }
 
@@ -150,20 +159,42 @@ impl ExtensionRuntime for DenoRuntime {
         }
 
         let executable = self.resolve_executable(platform)?;
-        let mut spec = ProcessSpec::new(executable)
-            .arg("run")
-            .arg("--allow-read")
-            .arg("--allow-run")
-            .arg("--allow-env")
-            .arg("--allow-ffi")
-            .arg("--allow-sys")
-            .arg("--allow-write");
-        // A debug session is an address of this machine.
-        if has_debugger(extension_dir) {
-            spec = spec.arg("--allow-net=127.0.0.1");
-        }
-        spec = spec.arg(&self.host_script).arg(extension_dir);
-        if let Some(directory) = self.storage.directory(platform) {
+        let mut spec = ProcessSpec::new(executable).arg("run");
+        let mut script = self.host_script.clone();
+        // Absolute: what loads the extension takes a relative path for a module.
+        let mut extension = std::path::absolute(extension_dir)?;
+        let storage = match &self.permissions {
+            None => {
+                spec = spec
+                    .arg("--allow-read")
+                    .arg("--allow-run")
+                    .arg("--allow-env")
+                    .arg("--allow-ffi")
+                    .arg("--allow-sys")
+                    .arg("--allow-write");
+                // A debug session is an address of this machine.
+                if has_debugger(extension_dir) {
+                    spec = spec.arg("--allow-net=127.0.0.1");
+                }
+                self.storage.directory(platform)
+            }
+            Some(permissions) => {
+                let grants = Grants::new(
+                    permissions,
+                    RuntimeKind::Deno,
+                    platform,
+                    &self.host_script,
+                    extension_dir,
+                    &self.storage,
+                )?;
+                spec = limited(spec, permissions, &grants);
+                script = grants.host_script;
+                extension = grants.extension_dir;
+                grants.storage
+            }
+        };
+        spec = spec.arg(script).arg(extension);
+        if let Some(directory) = storage {
             spec = spec.arg(directory);
         }
         let mut child = platform.spawn(&spec)?;
@@ -178,6 +209,40 @@ impl ExtensionRuntime for DenoRuntime {
             child,
         ))
     }
+}
+
+/// Starts Deno with these permissions only. The environment and what
+/// describes the system (its name, its memory) stay readable: the `vscode`
+/// API gives some of it.
+fn limited(mut spec: ProcessSpec, permissions: &Permissions, grants: &Grants) -> ProcessSpec {
+    spec = spec
+        .arg("--no-prompt")
+        .arg("--allow-env")
+        .arg("--allow-sys");
+    for (flag, paths) in [
+        ("--allow-read", &grants.read),
+        ("--allow-write", &grants.write),
+    ] {
+        let mut argument = std::ffi::OsString::from(flag);
+        for (index, path) in paths.iter().flatten().enumerate() {
+            argument.push(if index == 0 { "=" } else { "," });
+            argument.push(path);
+        }
+        // No path at all: without the flag, nothing is allowed.
+        if paths.as_ref().is_none_or(|paths| !paths.is_empty()) {
+            spec = spec.arg(argument);
+        }
+    }
+    if permissions.network {
+        spec = spec.arg("--allow-net");
+    } else {
+        // Modules are imported from some sites without `--allow-net`.
+        spec = spec.arg("--no-remote").arg("--no-npm");
+    }
+    if permissions.run {
+        spec = spec.arg("--allow-run").arg("--allow-ffi");
+    }
+    spec
 }
 
 #[cfg(test)]

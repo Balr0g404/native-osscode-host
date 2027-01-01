@@ -31,6 +31,30 @@ for a folder the person did not create or vet, such as a repository they just
 cloned. Without it the workspace is trusted. Extensions are not sandboxed
 either way; see [SECURITY.md](../SECURITY.md).
 
+`--permissions <file>` limits what extensions may do. The file has a rule for
+each extension that needs one, and `default` for the others:
+
+```json
+{
+  "default": { "read": ["."], "write": ["."], "network": true },
+  "esbenp.prettier-vscode": { "read": ["."] },
+  "redhat.vscode-yaml": "all"
+}
+```
+
+`read` and `write` are lists of files and folders, or `"all"`; what can be
+written can be read. `network` and `run` (starting programs, loading native
+code) are `true` or `false`. What a rule does not name is not allowed, and
+`"all"` in place of a rule allows everything. Relative paths are from the folder
+the server is started in. The server does not start with a file it does not
+understand, nor an extension whose limits the runtime cannot enforce: denying
+the network takes Node 25 or later, or Deno. An extension that may run programs
+is not limited in fact: read [SECURITY.md](../SECURITY.md) before relying on
+this.
+
+`--deno` runs the extensions with Deno; `--runtime` is then
+`runtimes/deno/host.js`.
+
 What extensions store (`globalState`, `workspaceState`, downloaded tools) is
 kept in the person's data directory, under
 `native-osscode-host/extension-storage`. `--storage-dir <folder>` keeps it

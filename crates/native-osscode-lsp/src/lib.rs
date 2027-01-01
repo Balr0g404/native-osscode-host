@@ -13,6 +13,7 @@ mod debug;
 mod decorations;
 mod framing;
 mod hub;
+mod permissions;
 mod relay;
 mod server;
 mod status;
@@ -22,7 +23,8 @@ mod webviews;
 
 pub use framing::{read_message, write_message, MAX_MESSAGE_BYTES};
 pub use hub::Hub;
-pub use native_osscode_runtime::Storage;
+pub use native_osscode_runtime::{Access, Permissions, RuntimeKind, Storage};
+pub use permissions::PermissionRules;
 pub use relay::relay_to_socket;
 pub use server::{Server, ServerConfig};
 pub use trees::TreeMenu;

@@ -19,22 +19,49 @@ Read this before running extensions you do not trust.
 
 ### What the host does not protect you from: extension code
 
-**Extensions are not sandboxed.** An extension with code (`main` in its
-`package.json`) runs in a Node or Deno process with your full user rights,
-exactly as in VS Code: it can read and write your files, start programs,
-and use the network. The host neither restricts nor watches what it does.
-Install extensions only from publishers you trust, as you would in VS Code.
+**Extensions are not sandboxed.** Unless it is limited (below), an extension
+with code (`main` in its `package.json`) runs in a Node or Deno process with
+your full user rights, exactly as in VS Code: it can read and write your
+files, start programs, and use the network. The host does not watch what it
+does. Install extensions only from publishers you trust, as you would in
+VS Code.
 
-- **Node** has no permission model in use here.
-- **Deno** is launched with `--allow-read --allow-write --allow-run
-  --allow-env --allow-ffi --allow-sys`: only the network is denied, and an
-  extension escapes even that by starting a program (`--allow-run`) or
-  loading native code (`--allow-ffi`). It is not a sandbox. The runtime's
-  `RuntimeCapabilities` say so (`permissions: Partial`,
-  `sandbox: Unsupported`).
+Without limits, Deno is launched with `--allow-read --allow-write --allow-run
+--allow-env --allow-ffi --allow-sys`. That it is not given `--allow-net`
+protects from nothing: an extension that starts a program has the network.
 
-Per-extension permissions are planned (docs/PLAN.md, M21); until they
-exist, nothing in this section changes.
+### Permissions
+
+An editor can limit an extension: `with_permissions` on `NodeRuntime` and
+`DenoRuntime`, or a file for the language server
+(`native-osscode-lsp --permissions <file>`, described in
+[docs/EDITOR-PROTOCOL.md](docs/EDITOR-PROTOCOL.md)). A limited extension reads
+its own folder and the name of the system (`/etc/os-release`), writes to a
+storage folder of its own, and beyond that has only what it is given: files to read, files to write, the network, starting programs.
+
+What enforces this is the JS runtime, in the extension's own process: Node's
+permission model (Node 22.13 or later) or Deno's permissions. Where the runtime
+cannot hold a limit, the extension is not started: Node before 25 cannot deny
+the network, so an extension that may not use it needs Node 25 or Deno.
+
+Know what it does not do:
+
+- **Starting programs is everything.** What an extension starts has your full
+  rights, and so has native code it loads; in Node, worker threads may escape
+  too, and need the same permission. Extensions that bring a language server or
+  call a tool need it, and are then not limited in fact.
+- **It is not a sandbox of the system.** A flaw in the runtime's checks is an
+  escape: Node says of its own model that it does not protect from malicious
+  code. Use a container or another account for code you believe hostile.
+- **Symbolic links are followed** out of the folders that are given. An
+  extension cannot make one; a repository you cloned can contain one.
+- **What the editor shares is shared.** The extension is sent the documents
+  that are open, reads the environment variables, and can ask the editor for
+  things (to open a link, to read the clipboard, to run a command of another
+  extension). The language server refuses the edits it asks for outside of the
+  files it may write; other editors must do so themselves
+  (`Permissions::may_write`). Edits in an action or a rename that you choose
+  are made.
 
 ### Workspace Trust
 

@@ -2,8 +2,8 @@
 //! shims the `vscode` module and speaks JSON Lines on stdin/stdout.
 
 use crate::{
-    ExtensionRuntime, LaunchError, PlatformSupport, RuntimeCapabilities, RuntimeKind,
-    RuntimeSession, Storage, Support,
+    permissions::Grants, ExtensionRuntime, LaunchError, Permissions, PlatformSupport,
+    RuntimeCapabilities, RuntimeKind, RuntimeSession, Storage, Support,
 };
 use native_osscode_platform::{Os, Platform, ProcessSpec};
 use native_osscode_protocol::JsonLinesTransport;
@@ -27,7 +27,9 @@ const CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     // as a virtual module through `module.registerHooks` (Node 22.15+; see
     // runtimes/node/host.js), verified against Prettier's real VSIX.
     vscode_esm_import: Support::Supported,
-    permissions: Support::Unsupported,
+    // Node's permission model, for an extension given `with_permissions`:
+    // files and programs, and the network from Node 25 on.
+    permissions: Support::Partial,
     sandbox: Support::Unsupported,
     vscode_apis: crate::SHIM_APIS,
     // All three run the Hello World end-to-end test in CI.
@@ -44,6 +46,7 @@ pub struct NodeRuntime {
     /// Explicit `node` binary; looked up on `PATH` when `None`.
     executable: Option<PathBuf>,
     storage: Storage,
+    permissions: Option<Permissions>,
 }
 
 impl NodeRuntime {
@@ -53,6 +56,7 @@ impl NodeRuntime {
             host_script: host_script.into(),
             executable: None,
             storage: Storage::default(),
+            permissions: None,
         }
     }
 
@@ -67,6 +71,13 @@ impl NodeRuntime {
     /// directory by default.
     pub fn with_storage(mut self, storage: Storage) -> Self {
         self.storage = storage;
+        self
+    }
+
+    /// What the extension may do; anything when this is not called. A limit
+    /// the runtime cannot enforce is an error of [`ExtensionRuntime::launch`].
+    pub fn with_permissions(mut self, permissions: Permissions) -> Self {
+        self.permissions = Some(permissions);
         self
     }
 
@@ -106,10 +117,29 @@ impl ExtensionRuntime for NodeRuntime {
         }
 
         let executable = self.resolve_executable(platform)?;
-        let mut spec = ProcessSpec::new(executable)
-            .arg(&self.host_script)
-            .arg(extension_dir);
-        if let Some(directory) = self.storage.directory(platform) {
+        let mut spec = ProcessSpec::new(&executable);
+        let mut script = self.host_script.clone();
+        // Absolute: what loads the extension takes a relative path for a module.
+        let mut extension = std::path::absolute(extension_dir)?;
+        let storage = match &self.permissions {
+            None => self.storage.directory(platform),
+            Some(permissions) => {
+                let grants = Grants::new(
+                    permissions,
+                    RuntimeKind::Node,
+                    platform,
+                    &self.host_script,
+                    extension_dir,
+                    &self.storage,
+                )?;
+                spec = limited(spec, permissions, &grants, &flags(platform, &executable)?)?;
+                script = grants.host_script;
+                extension = grants.extension_dir;
+                grants.storage
+            }
+        };
+        spec = spec.arg(script).arg(extension);
+        if let Some(directory) = storage {
             spec = spec.arg(directory);
         }
         let mut child = platform.spawn(&spec)?;
@@ -124,6 +154,76 @@ impl ExtensionRuntime for NodeRuntime {
             child,
         ))
     }
+}
+
+const FLAGS: [&str; 3] = ["--permission", "--allow-net", "--allow-ffi"];
+
+/// Those of [`FLAGS`] this Node has.
+fn flags(platform: &dyn Platform, executable: &Path) -> Result<Vec<&'static str>, LaunchError> {
+    let script = format!(
+        "process.stdout.write({FLAGS:?}.filter((f) => process.allowedNodeEnvironmentFlags.has(f)).join(' '))"
+    );
+    let spec = ProcessSpec::new(executable)
+        .arg("-e")
+        .arg(script)
+        .env("NODE_OPTIONS", "");
+    let output = platform.spawn(&spec)?.wait_with_output()?;
+    let known = String::from_utf8_lossy(&output.stdout).into_owned();
+    Ok(FLAGS
+        .into_iter()
+        .filter(|flag| known.split(' ').any(|name| name == *flag))
+        .collect())
+}
+
+/// Starts Node with its permission model.
+fn limited(
+    mut spec: ProcessSpec,
+    permissions: &Permissions,
+    grants: &Grants,
+    flags: &[&str],
+) -> Result<ProcessSpec, LaunchError> {
+    let cannot = |what: &str| LaunchError::CannotEnforce {
+        kind: RuntimeKind::Node,
+        what: what.to_string(),
+    };
+    if !flags.contains(&"--permission") {
+        return Err(cannot(
+            "it has no permission model (Node 22.13 or later has)",
+        ));
+    }
+    // The person's own options could widen what follows.
+    spec = spec.env("NODE_OPTIONS", "").arg("--permission");
+    for (flag, paths) in [
+        ("--allow-fs-read", &grants.read),
+        ("--allow-fs-write", &grants.write),
+    ] {
+        let all = [PathBuf::from("*")];
+        for path in paths.as_deref().unwrap_or(&all) {
+            let mut argument = std::ffi::OsString::from(format!("{flag}="));
+            argument.push(path);
+            spec = spec.arg(argument);
+        }
+    }
+    match (permissions.network, flags.contains(&"--allow-net")) {
+        (true, true) => spec = spec.arg("--allow-net"),
+        (false, false) => {
+            return Err(cannot(
+                "it cannot deny the network (Node 25 or later can, and Deno)",
+            ))
+        }
+        _ => {}
+    }
+    if permissions.run {
+        spec = spec
+            .arg("--allow-child-process")
+            .arg("--allow-worker")
+            .arg("--allow-addons")
+            .arg("--allow-wasi");
+        if flags.contains(&"--allow-ffi") {
+            spec = spec.arg("--allow-ffi");
+        }
+    }
+    Ok(spec)
 }
 
 #[cfg(test)]

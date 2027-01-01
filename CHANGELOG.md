@@ -89,6 +89,13 @@ minor version may break the API or the protocol.
   it has the signature the registry publishes for it. `Installed::signing_key`
   says with which key, and `install_signed` can refuse what has no signature.
   `Installed::signature_checked` used to be always `false`.
+- **Permissions for each extension**: the files it may read and write, the
+  network, and starting programs (`with_permissions` on `NodeRuntime` and
+  `DenoRuntime`, `native-osscode-lsp --permissions <file>`). Node or Deno
+  enforces them; an extension whose limits cannot be enforced is not started.
+  This is not a sandbox: see [SECURITY.md](SECURITY.md).
+- `native-osscode-lsp --deno` runs the extensions with Deno. `ServerConfig` has
+  two more fields, `runtime` and `permissions`.
 
 ### Fixed
 
@@ -96,6 +103,8 @@ minor version may break the API or the protocol.
   delete files are sent to the clients that make them
   (`workspace.workspaceEdit.resourceOperations`). They used to be dropped for
   all. The contents given to `WorkspaceEdit.createFile` are no longer lost.
+- An extension folder can be given by a relative path (`--extension`,
+  `ExtensionHost::launch`): the extension did not start.
 - `workspace.fs.readFile` gives a `Buffer`, as VS Code does. Extensions that
   call its `toString()`, as the Go extension on `go.mod`, got numbers.
 - `vscode.diff` opens the changed file in an editor that compares none; it was
