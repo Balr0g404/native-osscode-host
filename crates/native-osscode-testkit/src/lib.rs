@@ -10,6 +10,7 @@ use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle
 use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
 use native_osscode_api::status::{Progress, StatusHost, StatusItem};
+use native_osscode_api::testing::{Test, TestController, TestEvent, TestState, TestingHost};
 use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
@@ -34,7 +35,7 @@ use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
 use native_osscode_platform::{NativePlatform, Platform};
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind, Storage};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -74,6 +75,7 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    testing: RefCell<TestingLog>,
     webviews: RefCell<BTreeMap<String, TestWebview>>,
     language_configurations: RefCell<BTreeMap<String, (String, LanguageConfiguration)>>,
     status_items: RefCell<BTreeMap<String, StatusItem>>,
@@ -166,6 +168,11 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// What the editor was told of tests.
+    pub fn testing(&self) -> Ref<'_, TestingLog> {
+        self.testing.borrow()
     }
 
     /// The webviews there are, by key.
@@ -422,6 +429,80 @@ impl DecorationHost for TestEditor {
     }
 }
 
+/// The tests as the editor knows them, one controller's after another's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TestingLog {
+    pub controllers: BTreeMap<String, TestController>,
+    /// By key, for one controller at a time.
+    pub tests: BTreeMap<String, Test>,
+    pub events: Vec<(String, TestEvent)>,
+    pub outdated: Vec<Option<Vec<String>>>,
+}
+
+impl TestingLog {
+    /// The key of the test with this label.
+    pub fn key(&self, label: &str) -> Option<String> {
+        self.tests
+            .values()
+            .find(|test| test.label == label)
+            .map(|test| test.key.clone())
+    }
+
+    /// Whether the run ended.
+    pub fn ended(&self, run: &str) -> bool {
+        self.events
+            .iter()
+            .any(|(each, event)| each == run && *event == TestEvent::End)
+    }
+
+    /// The states the test went through in the run.
+    pub fn states(&self, run: &str, key: &str) -> Vec<TestState> {
+        self.events
+            .iter()
+            .filter(|(each, _)| each == run)
+            .filter_map(|(_, event)| match event {
+                TestEvent::State { test, state, .. } if test == key => Some(*state),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl TestingHost for TestEditor {
+    fn set_test_controller(&self, controller: &str, state: Option<&TestController>) {
+        let mut log = self.testing.borrow_mut();
+        match state {
+            Some(state) => {
+                log.controllers.insert(controller.into(), state.clone());
+            }
+            None => {
+                log.controllers.remove(controller);
+                log.tests.clear();
+            }
+        }
+    }
+
+    fn change_tests(&self, _: &str, tests: &[Test], removed: &[String]) {
+        let mut log = self.testing.borrow_mut();
+        for key in removed {
+            log.tests.remove(key);
+        }
+        for test in tests {
+            log.tests.insert(test.key.clone(), test.clone());
+        }
+    }
+
+    fn test_run(&self, _: &str, run: &str, event: &TestEvent) {
+        let mut log = self.testing.borrow_mut();
+        log.events.push((run.to_owned(), event.clone()));
+    }
+
+    fn outdate_tests(&self, _: &str, tests: Option<&[String]>) {
+        let mut log = self.testing.borrow_mut();
+        log.outdated.push(tests.map(<[String]>::to_vec));
+    }
+}
+
 /// A webview as the editor knows it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TestWebview {
@@ -537,6 +618,10 @@ impl EditorHost for TestEditor {
     }
 
     fn status(&self) -> &dyn StatusHost {
+        self
+    }
+
+    fn testing(&self) -> &dyn TestingHost {
         self
     }
 

@@ -1588,3 +1588,194 @@ fn a_client_with_a_web_engine_gets_webviews_to_show() {
     );
     client.finish();
 }
+
+const SUMS: &str = "# small\n1 + 1 = 2\n2 + 2 = 5\n";
+
+/// A client with a file of tests open.
+fn with_sums(name: &str, capabilities: Value) -> (Client, String) {
+    let mut client = Client::start_with_capabilities(name, "testing", capabilities);
+    let uri = "file:///w/a.sums".to_string();
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": uri, "languageId": "plaintext", "version": 1, "text": SUMS
+        } }),
+    );
+    (client, uri)
+}
+
+/// The titles of the lenses, once they are `expected`; then the lenses.
+fn lenses_once(client: &mut Client, uri: &str, expected: &[&str]) -> Value {
+    let mut titles = Vec::new();
+    for _ in 0..200 {
+        let params = json!({ "textDocument": { "uri": uri } });
+        let lenses = client.request("textDocument/codeLens", params)["result"].clone();
+        titles = lenses
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|lens| lens["command"]["title"].as_str().unwrap().to_string())
+            .collect();
+        if titles == expected {
+            return lenses;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the lenses stay {titles:?}");
+}
+
+#[test]
+fn any_client_runs_tests_by_their_lenses() {
+    let capabilities = json!({
+        "window": { "workDoneProgress": true },
+        "workspace": { "codeLens": { "refreshSupport": true } },
+    });
+    let (mut client, uri) = with_sums("testing", capabilities);
+    let lenses = lenses_once(
+        &mut client,
+        &uri,
+        &["▶ Run tests", "▶ Run test", "▶ Run test"],
+    );
+    client.notification("workspace/codeLens/refresh");
+    assert_eq!(lenses[2]["range"]["start"]["line"], 2);
+
+    let run = lenses[0]["command"].clone();
+    let ran = client.request("workspace/executeCommand", run);
+    assert_eq!(ran["result"], true, "{ran}");
+    let begin = client.notification("$/progress");
+    assert_eq!(begin["value"]["title"], "Tests: Run");
+    assert_eq!(begin["value"]["cancellable"], true);
+    let said = client.notification("window/showMessage");
+    assert_eq!(said["type"], 1);
+    assert_eq!(
+        said["message"],
+        "native-osscode-host.testing: Run: 2/2 done, 1 failed"
+    );
+    lenses_once(
+        &mut client,
+        &uri,
+        &["▶ Run tests", "✓ Run test", "✗ Run test"],
+    );
+    let failed = loop {
+        let published = client.notification("textDocument/publishDiagnostics");
+        if published["diagnostics"] != json!([]) {
+            break published;
+        }
+    };
+    assert_eq!(failed["uri"], uri);
+    let failure = &failed["diagnostics"][0];
+    assert_eq!(failure["message"], "Wrong sum\nexpected: 4\nactual: 5");
+    assert_eq!(failure["source"], "Sums");
+    assert_eq!(failure["range"]["start"]["line"], 2);
+
+    // The test is not there any more: nor is its failure.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": { "uri": uri, "version": 2 },
+            "contentChanges": [{ "text": "# small\n1 + 1 = 2\n1 + 1 = wait\n" }],
+        }),
+    );
+    let fixed = client.notification("textDocument/publishDiagnostics");
+    assert_eq!(fixed["diagnostics"], json!([]));
+
+    // A run that does not end is cancelled as any progress is.
+    lenses_once(
+        &mut client,
+        &uri,
+        &["▶ Run tests", "✓ Run test", "▶ Run test"],
+    );
+    let all = json!({ "command": "osscode.tests.runAll" });
+    client.request("workspace/executeCommand", all);
+    lenses_once(
+        &mut client,
+        &uri,
+        &["▶ Run tests", "✓ Run test", "… Run test"],
+    );
+    let token = loop {
+        let progress = client.notification("$/progress");
+        if progress["value"]["kind"] == "begin" {
+            break progress["token"].clone();
+        }
+    };
+    client.notify("window/workDoneProgress/cancel", json!({ "token": token }));
+    lenses_once(
+        &mut client,
+        &uri,
+        &["▶ Run tests", "✓ Run test", "▶ Run test"],
+    );
+    client.finish();
+}
+
+#[test]
+fn a_client_with_a_list_of_tests_gets_them() {
+    let capabilities = json!({ "experimental": { "osscode": { "tests": true } } });
+    let (mut client, uri) = with_sums("testing-own", capabilities);
+    let controller = client.notification("osscode/testController");
+    assert_eq!(controller["controller"], "sums");
+    let tests = loop {
+        let tests = client.notification("osscode/tests");
+        if tests["tests"].as_array().unwrap().len() == 4 {
+            break tests["tests"].clone();
+        }
+    };
+    assert_eq!(tests[0]["label"], "a.sums");
+    assert_eq!(tests[1]["parent"], tests[0]["test"]);
+    assert_eq!(tests[3]["range"]["start"]["line"], 2);
+    // It shows them: no lens.
+    let params = json!({ "textDocument": { "uri": uri } });
+    let lenses = client.request("textDocument/codeLens", params);
+    assert_eq!(lenses["result"], json!([]));
+
+    let of = |more: Value| {
+        let mut params = json!({
+            "extension": controller["extension"],
+            "controller": "sums",
+        });
+        for (key, value) in more.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+        params
+    };
+    let include = of(json!({ "include": [tests[3]["test"]] }));
+    let started = client.request("osscode/testRun", include);
+    let run = started["result"]["run"].clone();
+    assert!(run.is_string(), "{started}");
+    let mut seen = Vec::new();
+    loop {
+        let told = client.notification("osscode/testRun");
+        assert_eq!(told["run"], run);
+        let event = &told["event"];
+        if event["state"] == "failed" {
+            assert_eq!(event["test"], tests[3]["test"]);
+            assert_eq!(event["messages"][0]["expected"], "4");
+        }
+        seen.push(
+            event["state"]
+                .as_str()
+                .or(event["kind"].as_str())
+                .unwrap()
+                .to_string(),
+        );
+        if event["kind"] == "end" {
+            break;
+        }
+    }
+    assert_eq!(
+        seen,
+        ["begin", "queued", "running", "output", "failed", "end"]
+    );
+    let wrong = client.request("osscode/testRun", json!({ "extension": "no.body" }));
+    assert!(wrong["error"].is_object(), "{wrong}");
+
+    let include = of(json!({ "test": tests[0]["test"] }));
+    client.notify("osscode/testResolve", include);
+    client.notify("osscode/testRefresh", of(json!({})));
+    let params = json!({ "command": "testing.run", "arguments": ["handled"] });
+    let handled = client.request("workspace/executeCommand", params);
+    assert_eq!(
+        handled["result"],
+        json!([["Run", ["2 + 2 = 5"], []], "a.sums", "refresh"])
+    );
+    client.finish();
+}

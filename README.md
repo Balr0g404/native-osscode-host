@@ -50,9 +50,11 @@ concept of this library.
 - **Webviews**, each served on a local address: in the editor if it has a web
   engine, in the browser otherwise, with nothing to write for an LSP client
   that supports `window/showDocument`.
+- **Tests** that extensions find run from code lenses in any LSP client, with
+  failures as diagnostics; an editor with a list of tests gets them all.
 
-Not there yet: debugging, SCM, tests, notebooks and custom editors exist only
-as objects nothing displays; no sandbox or per-extension permissions; publisher
+Not there yet: debugging, SCM, notebooks and custom editors exist only as
+objects nothing displays; no sandbox or per-extension permissions; publisher
 signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
 design and the roadmap (§29 says where each milestone stands).
 
@@ -123,12 +125,13 @@ runtimes/
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/status.cjs           Status bar items and `withProgress`
 ├── shared/trees.cjs            `window.createTreeView`, `registerTreeDataProvider`: the items of the panels extensions fill
+├── shared/testing.cjs          `tests.createTestController`: the tests extensions find, and their runs
 ├── shared/webviews.cjs         `window.createWebviewPanel`, `registerWebviewViewProvider`: the pages extensions draw
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/storage.cjs         An extension's state and folders (`globalState`, `globalStorageUri`, ...), kept between runs
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
 ├── shared/complete.cjs         The rest of the surface: terminals as headless shells, tasks, l10n, authentication, the editor's own
-│                               commands, and the subsystems the editor shows nothing of (SCM, tests,
+│                               commands, and the subsystems the editor shows nothing of (SCM,
 │                               debug, notebooks, chat) as working objects no one sees. Uses files.cjs, tasks.cjs, l10n.cjs,
 │                               authentication.cjs, classes.cjs, glob.cjs, settings-defaults.cjs, command-result.cjs, stdio.cjs
 ├── shared/vendor/vscode-uri/   `vscode.Uri`: vscode-uri 3.2.0, unmodified (M13)

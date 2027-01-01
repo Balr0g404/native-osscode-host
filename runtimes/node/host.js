@@ -89,7 +89,7 @@ const vscodeShim = {
 require('../shared/accepted.cjs')(vscodeShim);
 
 // Files, tasks, terminals, l10n, authentication and the accepted subsystems.
-const { trees, status, webviews } = require('../shared/complete.cjs').install(vscodeShim, {
+const { trees, status, testing, webviews } = require('../shared/complete.cjs').install(vscodeShim, {
   send,
   commands,
   asker: windowApi.asker,
@@ -247,6 +247,7 @@ async function handleMessage(message) {
     windowApi.handle(message) ||
     trees.handle(message) ||
     status.handle(message) ||
+    testing.handle(message) ||
     webviews.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {

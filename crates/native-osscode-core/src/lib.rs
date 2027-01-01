@@ -21,6 +21,7 @@ mod decoration;
 mod features;
 mod language;
 mod status;
+mod testing;
 mod tree;
 mod ui;
 mod webview;
@@ -38,6 +39,7 @@ use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
 use native_osscode_api::status::{Progress, StatusItem};
+use native_osscode_api::testing::{Test, TestController, TestEvent};
 use native_osscode_api::tree::{TreeEvent, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::webview::Webview;
 use native_osscode_api::workspace::language::{
@@ -230,6 +232,27 @@ pub enum Notification {
         key: String,
         preserve_focus: bool,
     },
+    /// A test controller (`tests.createTestController`), or its end.
+    SetTestController {
+        controller: String,
+        state: Option<TestController>,
+    },
+    /// Tests that are new or changed, and the keys of those that are gone.
+    ChangeTests {
+        controller: String,
+        tests: Vec<Test>,
+        removed: Vec<String>,
+    },
+    TestRun {
+        controller: String,
+        run: String,
+        event: TestEvent,
+    },
+    /// `TestController.invalidateTestResults`.
+    OutdateTests {
+        controller: String,
+        tests: Option<Vec<String>>,
+    },
     /// A status bar item (`window.createStatusBarItem`), or its end.
     SetStatusItem {
         key: String,
@@ -394,6 +417,24 @@ impl Notification {
                 key,
                 preserve_focus,
             } => editor.webviews().reveal_webview(key, *preserve_focus),
+            Notification::SetTestController { controller, state } => {
+                editor
+                    .testing()
+                    .set_test_controller(controller, state.as_ref());
+            }
+            Notification::ChangeTests {
+                controller,
+                tests,
+                removed,
+            } => editor.testing().change_tests(controller, tests, removed),
+            Notification::TestRun {
+                controller,
+                run,
+                event,
+            } => editor.testing().test_run(controller, run, event),
+            Notification::OutdateTests { controller, tests } => {
+                editor.testing().outdate_tests(controller, tests.as_deref());
+            }
             Notification::SetStatusItem { key, item } => {
                 editor.status().set_status_item(key, item.as_ref());
             }
@@ -657,6 +698,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
         let _ = block_on(notifications.send(notification));
     };
     let mut webview_texts = webview::Texts::default();
+    let mut early_messages = testing::Early::default();
     loop {
         let message = match shared.transport.recv() {
             Ok(Some(message)) => message,
@@ -848,6 +890,37 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                 key,
                 preserve_focus,
             }),
+            RuntimeMessage::SetTestController { controller, state } => {
+                notify(Notification::SetTestController {
+                    controller,
+                    state: state.map(testing::controller),
+                });
+            }
+            RuntimeMessage::ChangeTests {
+                controller,
+                tests,
+                removed,
+            } => notify(Notification::ChangeTests {
+                controller,
+                tests: testing::tests(tests),
+                removed,
+            }),
+            RuntimeMessage::TestRun {
+                controller,
+                run,
+                event,
+            } => {
+                if let Some(event) = early_messages.event(&run, event) {
+                    notify(Notification::TestRun {
+                        controller,
+                        run,
+                        event,
+                    });
+                }
+            }
+            RuntimeMessage::OutdateTests { controller, tests } => {
+                notify(Notification::OutdateTests { controller, tests });
+            }
             RuntimeMessage::SetStatusItem { key, item } => notify(Notification::SetStatusItem {
                 key,
                 item: item.map(status::item),
@@ -1331,6 +1404,52 @@ impl ExtensionHost {
     pub fn close_webview(&self, key: &str) -> Result<(), HostError> {
         self.send_notification(&HostMessage::CloseWebview {
             key: key.to_string(),
+        })
+    }
+
+    /// The person wants to see the tests under `test`, or the first ones: the
+    /// extension looks for them, if it did not yet, and tells
+    /// [`TestingHost`](native_osscode_api::testing::TestingHost).
+    pub fn resolve_tests(&self, controller: &str, test: Option<&str>) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::ResolveTests {
+            controller: controller.to_string(),
+            test: test.map(str::to_string),
+        })
+    }
+
+    /// Has a controller that `refreshes` look for its tests again.
+    pub fn refresh_tests(&self, controller: &str) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::RefreshTests {
+            controller: controller.to_string(),
+        })
+    }
+
+    /// Runs the tests `include`, or all, but those in `exclude`, with a
+    /// profile of their controller. `run` is a key that was not used before,
+    /// beginning with something else than `e`: the editor hears of the run by
+    /// it, from its beginning to its end.
+    pub fn run_tests(
+        &self,
+        controller: &str,
+        run: &str,
+        profile: &str,
+        include: Option<Vec<String>>,
+        exclude: Vec<String>,
+    ) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::RunTests {
+            controller: controller.to_string(),
+            run: run.to_string(),
+            profile: profile.to_string(),
+            include,
+            exclude,
+        })
+    }
+
+    /// Asks a run to end, and makes it the second time, or after ten seconds.
+    pub fn cancel_test_run(&self, controller: &str, run: &str) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::CancelTestRun {
+            controller: controller.to_string(),
+            run: run.to_string(),
         })
     }
 

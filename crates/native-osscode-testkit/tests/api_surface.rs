@@ -76,6 +76,7 @@ fn authentication(runtime: &dyn ExtensionRuntime) {
 fn files(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     let result = run(&mut host, "apiSurface.files");
+    assert_eq!(result["read"], "const vscode");
     // The default exclude is `files.exclude`: `.git` goes, `node_modules` stays.
     assert_eq!(
         result["allTs"],
