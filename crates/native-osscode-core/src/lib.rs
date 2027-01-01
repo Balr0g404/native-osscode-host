@@ -40,10 +40,11 @@ use native_osscode_api::workspace::language::{
 };
 use native_osscode_api::workspace::store::WorkspaceFolder;
 use native_osscode_api::workspace::{
-    DocumentEvent, Position, Range, TextDocument, TextEdit, Uri, WorkspaceEdit,
+    DocumentEvent, Position, Range, Selection, TextDocument, TextEdit, Uri, WorkspaceEdit,
 };
 use native_osscode_api::{
-    Answer, Ask, EditorHost, FileChange, FileOperationKind, MessageSeverity, SaveReason, TabGroup,
+    Answer, Ask, EditorHost, FileChange, FileOperationKind, MessageSeverity, SaveReason,
+    SelectionChangeKind, TabGroup,
 };
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::Platform;
@@ -968,6 +969,24 @@ impl ExtensionHost {
         self.send_notification(&HostMessage::ActiveEditor {
             uri: uri.map(Uri::to_string),
         })
+    }
+
+    /// Tells the runtime where the cursors are in the text editor of an open
+    /// document (`TextEditor.selections`), the main one first, and what moved
+    /// them when that is known. Send it after the change of text that moved
+    /// them, and before [`ExtensionHost::set_active_document`] when the editor
+    /// becomes active: a listener of that change then reads them as they are.
+    /// An empty list changes nothing, as an editor has at least one.
+    pub fn set_selections(
+        &self,
+        uri: &Uri,
+        selections: &[Selection],
+        kind: Option<SelectionChangeKind>,
+    ) -> Result<(), HostError> {
+        if selections.is_empty() {
+            return Ok(());
+        }
+        self.send_notification(&ui::selections_message(uri, selections, kind))
     }
 
     /// Tells the runtime which documents the visible text editors show.

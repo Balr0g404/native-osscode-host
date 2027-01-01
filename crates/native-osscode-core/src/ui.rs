@@ -2,15 +2,19 @@
 //! (quick picks, dialogs, links), tabs and file operations, and their wire
 //! form.
 
-use native_osscode_api::workspace::{Position, Range, Uri};
+use crate::language::wire_position;
+use native_osscode_api::workspace::{Position, Range, Selection, Uri};
 use native_osscode_api::{
-    Answer, Ask, DialogFilter, FileChange, FileOperationKind, MessageSeverity, QuickPickItem, Tab,
-    TabGroup,
+    Answer, Ask, DialogFilter, FileChange, FileOperationKind, MessageSeverity, QuickPickItem,
+    SelectionChangeKind, Tab, TabGroup,
 };
 use native_osscode_protocol::{
-    WireAnswer, WireAsk, WireDialogFilter, WireFileChange, WireFileOperationKind,
-    WireMessageSeverity, WireTab, WireTabGroup,
+    HostMessage, WireAnswer, WireAsk, WireDialogFilter, WireFileChange, WireFileOperationKind,
+    WireMessageSeverity, WireSelection, WireSelectionChangeKind, WireTab, WireTabGroup,
 };
+
+/// Most cursors a message tells of: what fits in one (VS Code stops at 10,000).
+const MAX_SELECTIONS: usize = 8_000;
 
 fn uri(text: &str) -> Result<Uri, String> {
     Uri::parse(text).map_err(|error| format!("{text:?}: {error}"))
@@ -97,6 +101,21 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
             preserve_focus: *preserve_focus,
             preview: *preview,
         },
+        WireAsk::Select {
+            uri: target,
+            selections,
+        } => Ask::Select {
+            uri: uri(target)?,
+            selections: selections
+                .iter()
+                .map(|selection| {
+                    Selection::new(
+                        Position::new(selection.anchor.line, selection.anchor.character),
+                        Position::new(selection.active.line, selection.active.character),
+                    )
+                })
+                .collect(),
+        },
         WireAsk::OpenExternal { uri: target } => Ask::OpenExternal { uri: uri(target)? },
         WireAsk::InputBox {
             title,
@@ -166,6 +185,31 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
     })
 }
 
+/// The notification of an editor's cursors. Those past [`MAX_SELECTIONS`]
+/// are left out.
+pub(crate) fn selections_message(
+    uri: &Uri,
+    selections: &[Selection],
+    kind: Option<SelectionChangeKind>,
+) -> HostMessage {
+    HostMessage::Selections {
+        uri: uri.to_string(),
+        selections: selections
+            .iter()
+            .take(MAX_SELECTIONS)
+            .map(|selection| WireSelection {
+                anchor: wire_position(selection.anchor),
+                active: wire_position(selection.active),
+            })
+            .collect(),
+        kind: kind.map(|kind| match kind {
+            SelectionChangeKind::Keyboard => WireSelectionChangeKind::Keyboard,
+            SelectionChangeKind::Mouse => WireSelectionChangeKind::Mouse,
+            SelectionChangeKind::Command => WireSelectionChangeKind::Command,
+        }),
+    }
+}
+
 /// The answer in wire form. An answer of the wrong shape for the question
 /// is the dismissed answer: the extension then sees "nothing chosen".
 pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
@@ -194,6 +238,7 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
         },
         (
             Ask::ShowDocument { .. }
+            | Ask::Select { .. }
             | Ask::OpenExternal { .. }
             | Ask::ClipboardWrite { .. }
             | Ask::SaveDocuments { .. }

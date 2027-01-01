@@ -123,6 +123,7 @@ pub const SHIM_APIS: &[&str] = &[
     "window.createTextEditorDecorationType",
     "window.visibleTextEditors",
     "window.onDidChangeActiveTextEditor",
+    "window.onDidChangeTextEditorSelection",
     "window.activeColorTheme",
     "window.onDidChangeActiveColorTheme",
     "StatusBarAlignment",

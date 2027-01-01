@@ -18,6 +18,18 @@ minor version may break the API or the protocol.
   (`osscode/didChangeActiveEditor`): extensions see it as
   `window.activeTextEditor`.
 - `TextEditor.options` and `TextEditor.visibleRanges` (the whole document).
+- **The cursor and the selection**: the editor reports them
+  (`ExtensionHost::set_selections` or, over LSP, `osscode/didChangeSelection`),
+  and extensions read `TextEditor.selection` and `selections` and hear
+  `window.onDidChangeTextEditorSelection`. Assigning them moves the cursor
+  (`Ask::Select`, the `select` question). They used to be a range that stayed
+  at the start of the document. The Neovim integration does both.
+
+### Fixed
+
+- Neovim: showing a document that is already in the window no longer reads it
+  again, nor fails when it has unsaved changes, and its selection is right on
+  lines with characters of more than one byte.
 
 ## [0.1.0] - 2026-12-31
 

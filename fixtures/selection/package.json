@@ -1,0 +1,16 @@
+{
+  "name": "selection",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "selection.report", "title": "Selection: where the cursors are, and the events so far" },
+      { "command": "selection.select", "title": "Selection: move the cursors" },
+      { "command": "selection.misuse", "title": "Selection: assign what is not a selection" },
+      { "command": "selection.stale", "title": "Selection: move the cursor of a closed editor" }
+    ]
+  }
+}

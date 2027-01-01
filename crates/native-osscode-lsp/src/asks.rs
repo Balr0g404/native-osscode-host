@@ -7,6 +7,8 @@ use native_osscode_api::workspace::Uri;
 use native_osscode_api::{Answer, Ask, DialogFilter, MessageSeverity, QuickPickItem};
 use serde_json::{json, Map, Value};
 
+use crate::convert::position_json;
+
 /// How much of a text field is sent: an extension could try to flood a client.
 const MAX_TEXT: usize = 64 * 1024;
 /// Most items of a quick pick sent.
@@ -61,6 +63,7 @@ fn answer_kind(ask: &Ask) -> &'static str {
         Ask::QuickPick { .. } | Ask::Message { .. } => "choices",
         Ask::OpenDialog { .. } | Ask::SaveDialog { .. } | Ask::SaveDocumentAs { .. } => "uris",
         Ask::ShowDocument { .. }
+        | Ask::Select { .. }
         | Ask::OpenExternal { .. }
         | Ask::ClipboardWrite { .. }
         | Ask::SaveDocuments { .. }
@@ -153,6 +156,17 @@ pub(crate) fn ask_params(extension: &str, ask: &Ask) -> Value {
             map.insert("preserve_focus".into(), json!(preserve_focus));
             map.insert("preview".into(), json!(preview));
             "show_document"
+        }
+        Ask::Select { uri, selections } => {
+            map.insert("uri".into(), json!(uri_string(uri)));
+            let selections = selections.iter().map(|selection| {
+                json!({
+                    "anchor": position_json(selection.anchor),
+                    "active": position_json(selection.active),
+                })
+            });
+            map.insert("selections".into(), selections.collect());
+            "select"
         }
         Ask::OpenExternal { uri } => {
             map.insert("uri".into(), json!(uri_string(uri)));

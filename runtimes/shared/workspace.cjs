@@ -926,6 +926,7 @@ const classes = {
   Uri,
   Position,
   Range,
+  Selection,
   TextEdit,
   WorkspaceEdit,
   Location,

@@ -241,6 +241,14 @@ pub enum Ask {
         preserve_focus: bool,
         preview: bool,
     },
+    /// `TextEditor.selection = ...`, `selections = [...]`: move the cursors of
+    /// the editor that shows the document, and bring the first one into view.
+    /// The first is the main one; there is at least one. Answered by
+    /// [`Answer::Done`].
+    Select {
+        uri: Uri,
+        selections: Vec<native_osscode_workspace::Selection>,
+    },
     /// `env.openExternal`: open the link in the desktop's handler. Answered
     /// by [`Answer::Done`].
     OpenExternal { uri: Uri },
@@ -317,6 +325,7 @@ impl Ask {
                 Answer::Uris(Vec::new())
             }
             Ask::ShowDocument { .. }
+            | Ask::Select { .. }
             | Ask::OpenExternal { .. }
             | Ask::ClipboardWrite { .. }
             | Ask::SaveDocuments { .. }
@@ -327,6 +336,14 @@ impl Ask {
             }
         }
     }
+}
+
+/// What moved the cursors of an editor (`TextEditorSelectionChangeKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionChangeKind {
+    Keyboard,
+    Mouse,
+    Command,
 }
 
 /// What an extension asks of the person at the keyboard (docs/PLAN.md §20).

@@ -56,3 +56,23 @@ impl Range {
         self.start < other.end && other.start < self.end
     }
 }
+
+/// `vscode.Selection`: where it starts and where the cursor is, which may be
+/// before. A cursor alone has both at the same place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Selection {
+    pub anchor: Position,
+    /// The cursor.
+    pub active: Position,
+}
+
+impl Selection {
+    pub const fn new(anchor: Position, active: Position) -> Self {
+        Self { anchor, active }
+    }
+
+    /// A cursor that selects nothing.
+    pub const fn cursor(at: Position) -> Self {
+        Self::new(at, at)
+    }
+}

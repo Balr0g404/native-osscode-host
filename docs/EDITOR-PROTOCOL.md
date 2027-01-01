@@ -65,7 +65,7 @@ them, so the server sends its own.
 
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
-answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true }`. A client
+answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true }`. A client
 that does not opt in is never asked: the questions are dismissed, and every
 message is shown as a plain `window/showMessage`. A message without buttons is
 always a `window/showMessage`, for a client that opted in too: it asks nothing.
@@ -100,6 +100,7 @@ chosen", and carries on.
 | `open_dialog` | `can_select_files` `can_select_folders` `can_select_many` `default_uri?` `title?` `open_label?` `filters[]` (`name`, `extensions`) | `uris` | File chooser |
 | `save_dialog` | `default_uri?` `title?` `save_label?` `filters[]` | `uris` | Where to save; one URI |
 | `show_document` | `uri`, `selection?` (an LSP range), `preserve_focus`, `preview` | `done` | Opens the file and selects the range |
+| `select` | `uri`, `selections[]` (`anchor`, `active`: LSP positions; never empty) | `done` | Moves the cursors of the editor that shows the document, the first being the main one, and scrolls to it. `false` when no editor shows it. An editor with one cursor uses the first |
 | `open_external` | `uri` | `done` | Opens a web or mail link in the desktop's handler. Refuse other schemes |
 | `clipboard_read` | | `text` | The clipboard's text |
 | `clipboard_write` | `text` | `done` | Puts it in the clipboard |
@@ -137,6 +138,33 @@ active editor is the only visible one. Send it after the `didOpen` of the
 documents it names. Extensions see it as `window.activeTextEditor` and
 `visibleTextEditors`. A client that never sends it has no active editor, and
 most extensions then decorate nothing.
+
+**The cursor.** The client notifies `osscode/didChangeSelection` when the
+cursor or the selection moves in the editor of an open document:
+
+```json
+{
+  "uri": "file:///w/a.ts",
+  "selections": [
+    { "anchor": { "line": 3, "character": 8 }, "active": { "line": 3, "character": 2 } }
+  ],
+  "kind": "keyboard"
+}
+```
+
+`active` is the cursor and `anchor` the other end, which is after it in a
+selection made backwards; both are the same when nothing is selected. With
+several cursors, the main one comes first (at most 8000 are kept). `kind` says
+what moved them, `keyboard`, `mouse` or `command`, and is left out when that is
+not known. Extensions see them as `TextEditor.selections` and hear of them
+through `onDidChangeTextEditorSelection`; without this notification the cursor
+stays at the start of the document.
+
+Send it after the `didChange` that moved the cursor, and before
+`osscode/didChangeActiveEditor` when another editor becomes active. While the
+cursor keeps moving, one every 50 ms or so is enough, as long as the last
+position is sent. An extension that moves the cursor asks for it (`select`, in
+section 3): notify the new position then too.
 
 **Opt in to decorations** with
 `capabilities.experimental.osscode.decorations = true` in `initialize`. The

@@ -83,6 +83,14 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uri: Option<String>,
     },
+    /// Notification: where the cursors are in the text editor of document
+    /// `uri`, the main one first.
+    Selections {
+        uri: String,
+        selections: Vec<WireSelection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<WireSelectionChangeKind>,
+    },
     /// Request: completions from provider `provider_id`. Answered by
     /// [`RuntimeMessage::Completions`].
     ProvideCompletion {
@@ -584,6 +592,11 @@ pub enum WireAsk {
         preserve_focus: bool,
         #[serde(default)]
         preview: bool,
+    },
+    /// `TextEditor.selection = ...`. Answered by [`WireAnswer::Done`].
+    Select {
+        uri: String,
+        selections: Vec<WireSelection>,
     },
     /// `env.openExternal`. Answered by [`WireAnswer::Done`].
     OpenExternal { uri: String },
@@ -1155,6 +1168,22 @@ pub struct WirePosition {
 pub struct WireRange {
     pub start: WirePosition,
     pub end: WirePosition,
+}
+
+/// `Selection` on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSelection {
+    pub anchor: WirePosition,
+    pub active: WirePosition,
+}
+
+/// `TextEditorSelectionChangeKind` on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireSelectionChangeKind {
+    Keyboard,
+    Mouse,
+    Command,
 }
 
 /// One applied change of a document, as in `TextDocumentContentChangeEvent`.

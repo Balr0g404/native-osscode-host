@@ -10,7 +10,7 @@
 // the host does not provide. Anything not here and not elsewhere in the shim
 // is absent, and calling it throws.
 
-const { Disposable, EventEmitter, Range, Position } = require('./workspace.cjs').classes;
+const { Disposable, EventEmitter } = require('./workspace.cjs').classes;
 
 // `languages.register*Provider` calls: the names are exactly `vscode.d.ts`'s
 // (a Rust test in native-osscode-compat checks every name in this file).
@@ -21,11 +21,7 @@ const PROVIDERS = [
 ];
 
 const EVENTS = {
-  window: [
-    'onDidChangeTextEditorSelection',
-    'onDidChangeTextEditorVisibleRanges',
-    'onDidChangeWindowState',
-  ],
+  window: ['onDidChangeTextEditorVisibleRanges', 'onDidChangeWindowState'],
 };
 
 class CancellationTokenSource {
@@ -53,24 +49,6 @@ class CancellationError extends Error {
   constructor() {
     super('Canceled');
     this.name = 'Canceled';
-  }
-}
-
-class Selection extends Range {
-  constructor(anchorOrLine, activeOrCharacter, endLine, endCharacter) {
-    const anchor =
-      typeof anchorOrLine === 'number'
-        ? new Position(anchorOrLine, activeOrCharacter)
-        : anchorOrLine;
-    const active =
-      typeof anchorOrLine === 'number' ? new Position(endLine, endCharacter) : activeOrCharacter;
-    super(anchor, active);
-    this.anchor = anchor;
-    this.active = active;
-  }
-
-  get isReversed() {
-    return this.anchor.isAfter(this.active);
   }
 }
 
@@ -104,7 +82,6 @@ module.exports = function addAccepted(api) {
   for (const [name, value] of Object.entries({
     CancellationTokenSource,
     CancellationError,
-    Selection,
   })) {
     if (!(name in api)) {
       api[name] = value;
