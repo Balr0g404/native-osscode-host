@@ -10,11 +10,13 @@
 -- Language features come through Neovim's own LSP client. What this adds is
 -- the answer to `osscode/ask` (the questions extensions ask the person; see
 -- docs/EDITOR-PROTOCOL.md), the decorations extensions draw over the text,
--- where the cursor is, and a command palette for the extensions' commands (:OsscodeCommands).
+-- where the cursor is, a command palette for the extensions' commands
+-- (:OsscodeCommands) and the panels they fill (:OsscodeViews).
 
 local ask = require('osscode.ask')
 local decorations = require('osscode.decorations')
 local editors = require('osscode.editors')
+local trees = require('osscode.trees')
 
 local M = {}
 
@@ -22,7 +24,7 @@ local config = {}
 
 function M.capabilities()
   local capabilities = vim.lsp.protocol.make_client_capabilities()
-  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true } })
+  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true } })
   capabilities.workspace = capabilities.workspace or {}
   capabilities.workspace.applyEdit = true
   return capabilities
@@ -40,6 +42,9 @@ function M.start(bufnr)
       ['osscode/ask'] = ask.handler,
       ['osscode/decorationType'] = decorations.on_type,
       ['osscode/decorations'] = decorations.on_ranges,
+      ['osscode/treeView'] = trees.on_view,
+      ['osscode/treeChanged'] = trees.on_changed,
+      ['osscode/treeReveal'] = trees.on_reveal,
     },
   }, { bufnr = bufnr })
 end
@@ -70,6 +75,7 @@ function M.setup(options)
   assert(config.server and config.runtime and config.extensions_dir, 'osscode: server, runtime and extensions_dir are needed')
   decorations.setup()
   editors.setup()
+  trees.setup()
   vim.api.nvim_create_user_command('OsscodeCommands', M.commands, {})
   vim.api.nvim_create_autocmd('FileType', {
     group = vim.api.nvim_create_augroup('osscode', { clear = true }),

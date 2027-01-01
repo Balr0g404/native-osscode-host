@@ -12,6 +12,7 @@ use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
+use native_osscode_api::tree::{TreeHost, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
     ProviderKind,
@@ -70,6 +71,9 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    tree_views: RefCell<BTreeMap<String, TreeView>>,
+    tree_changes: RefCell<Vec<(String, Option<Vec<TreeItem>>)>>,
+    tree_reveals: RefCell<Vec<(String, TreeReveal)>>,
     commands: RefCell<Vec<String>>,
     messages: RefCell<Vec<(MessageSeverity, String)>>,
     contributions: RefCell<Vec<Contribution>>,
@@ -153,6 +157,21 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// The tree views extensions have now.
+    pub fn tree_views(&self) -> BTreeMap<String, TreeView> {
+        self.tree_views.borrow().clone()
+    }
+
+    /// The changes of trees since the last call, in order.
+    pub fn take_tree_changes(&self) -> Vec<(String, Option<Vec<TreeItem>>)> {
+        self.tree_changes.take()
+    }
+
+    /// What extensions asked to reveal, in order.
+    pub fn tree_reveals(&self) -> Vec<(String, TreeReveal)> {
+        self.tree_reveals.borrow().clone()
     }
 
     /// Text written to output channels, as `(channel, text)` in order.
@@ -344,6 +363,30 @@ impl DecorationHost for TestEditor {
     }
 }
 
+impl TreeHost for TestEditor {
+    fn update_tree_view(&self, view: &str, state: &TreeView) {
+        self.tree_views
+            .borrow_mut()
+            .insert(view.to_owned(), state.clone());
+    }
+
+    fn remove_tree_view(&self, view: &str) {
+        self.tree_views.borrow_mut().remove(view);
+    }
+
+    fn tree_changed(&self, view: &str, items: Option<&[TreeItem]>) {
+        self.tree_changes
+            .borrow_mut()
+            .push((view.to_owned(), items.map(<[_]>::to_vec)));
+    }
+
+    fn reveal_tree_item(&self, view: &str, reveal: &TreeReveal) {
+        self.tree_reveals
+            .borrow_mut()
+            .push((view.to_owned(), reveal.clone()));
+    }
+}
+
 impl PromptHost for TestEditor {
     fn shows_messages(&self) -> bool {
         true
@@ -370,6 +413,10 @@ impl EditorHost for TestEditor {
     }
 
     fn decorations(&self) -> &dyn DecorationHost {
+        self
+    }
+
+    fn trees(&self) -> &dyn TreeHost {
         self
     }
 

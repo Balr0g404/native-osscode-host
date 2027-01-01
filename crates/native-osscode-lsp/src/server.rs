@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use futures::executor::block_on;
 use futures::StreamExt as _;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
+use native_osscode_api::tree::{TreeEvent, TreeHost, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
     CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
 };
@@ -30,7 +31,8 @@ use serde_json::{json, Value};
 
 use crate::convert;
 use crate::framing::read_message;
-use crate::hub::{lock, Hub, Output, SessionHandle};
+use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
+use crate::trees;
 
 /// Requests answered at the same time; more are told the server is busy.
 const MAX_IN_FLIGHT: usize = 16;
@@ -183,6 +185,24 @@ impl DecorationHost for HubEditor {
     }
 }
 
+impl TreeHost for HubEditor {
+    fn update_tree_view(&self, view: &str, state: &TreeView) {
+        self.hub.update_tree_view(&self.extension, view, state);
+    }
+
+    fn remove_tree_view(&self, view: &str) {
+        self.hub.remove_tree_view(&self.extension, view);
+    }
+
+    fn tree_changed(&self, view: &str, items: Option<&[TreeItem]>) {
+        self.hub.tree_changed(&self.extension, view, items);
+    }
+
+    fn reveal_tree_item(&self, view: &str, reveal: &TreeReveal) {
+        self.hub.reveal_tree_item(&self.extension, view, reveal);
+    }
+}
+
 impl WorkspaceHost for HubEditor {
     fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
         self.hub.apply_edit(edit)
@@ -203,6 +223,9 @@ impl EditorHost for HubEditor {
         self
     }
     fn decorations(&self) -> &dyn DecorationHost {
+        self
+    }
+    fn trees(&self) -> &dyn TreeHost {
         self
     }
     fn prompts(&self) -> &dyn PromptHost {
@@ -279,6 +302,7 @@ impl Server {
                     .map(|command| command.command.clone())
                     .collect(),
             );
+            hub.declare_views(&manifest.id().to_string(), directory, &manifest.views());
         }
         Self { hub }
     }
@@ -306,6 +330,8 @@ pub(crate) struct Session {
     initialized: AtomicBool,
     /// The client said it draws decorations.
     draws_decorations: AtomicBool,
+    /// The client said it shows tree views.
+    shows_trees: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -349,6 +375,7 @@ impl Session {
             out_of_sync: Mutex::new(HashSet::new()),
             initialized: AtomicBool::new(false),
             draws_decorations: AtomicBool::new(false),
+            shows_trees: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -513,6 +540,10 @@ impl Session {
                 == Some(true),
             Ordering::SeqCst,
         );
+        self.shows_trees.store(
+            params["capabilities"]["experimental"]["osscode"]["trees"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         let mut folders = Vec::new();
         let listed = params.get("workspaceFolders").and_then(Value::as_array);
         for (index, folder) in listed.into_iter().flatten().enumerate() {
@@ -555,7 +586,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -647,6 +678,9 @@ impl Session {
                 if self.draws_decorations.load(Ordering::SeqCst) {
                     self.hub.start_drawing(&self.handle);
                 }
+                if self.shows_trees.load(Ordering::SeqCst) {
+                    self.hub.start_showing_trees(&self.handle);
+                }
                 let folders: Vec<PathBuf> = lock(&self.store)
                     .folders()
                     .iter()
@@ -696,6 +730,18 @@ impl Session {
                     };
                     self.hub.set_selections(uri, selections, kind);
                 }
+            }
+            "osscode/didChangeTree" => {
+                let (Ok((hosted, view)), Some(event)) =
+                    (self.tree_of(params), trees::event_from(&params["event"]))
+                else {
+                    return;
+                };
+                // Showing a view starts its extension, as in VS Code.
+                if event == (TreeEvent::Visible { visible: true }) {
+                    block_on(activate_view(&hosted, &view));
+                }
+                hosted.host.notify_tree(&view, &event).ok();
             }
             "textDocument/didOpen" => self.did_open(params),
             "textDocument/didChange" => self.did_change(params),
@@ -868,6 +914,21 @@ impl Session {
             }
         }
         Ok(answer)
+    }
+
+    /// The extension and the view a message is about.
+    fn tree_of(&self, params: &Value) -> Result<(Arc<Hosted>, String), Failure> {
+        let text = |key: &str| {
+            params[key]
+                .as_str()
+                .ok_or((INVALID_PARAMS, format!("{key} is missing")))
+        };
+        let (extension, view) = (text("extension")?, text("view")?);
+        let hosted = self
+            .hub
+            .host_of(extension)
+            .ok_or((INVALID_PARAMS, format!("{extension} is not running")))?;
+        Ok((hosted, view.to_string()))
     }
 
     async fn answer(
@@ -1321,6 +1382,40 @@ impl Session {
                 }
                 Ok(convert::inlay_hints_json(&hints))
             }
+            "osscode/treeChildren" => {
+                let (hosted, view) = self.tree_of(params)?;
+                activate_view(&hosted, &view).await;
+                let items = hosted
+                    .host
+                    .tree_children(&view, params["item"].as_str())
+                    .await
+                    .map_err(|error| internal(&error))?;
+                Ok(trees::items_json(&items))
+            }
+            "osscode/treeItem" => {
+                let (hosted, view) = self.tree_of(params)?;
+                let item = hosted
+                    .host
+                    .resolve_tree_item(&view, tree_item(params)?)
+                    .await
+                    .map_err(|error| internal(&error))?;
+                Ok(item.as_ref().map_or(Value::Null, trees::item_json))
+            }
+            "osscode/treeExecute" => {
+                let (hosted, view) = self.tree_of(params)?;
+                let selected = trees::handles(&params["selected"]).unwrap_or_default();
+                hosted
+                    .host
+                    .execute_tree_item(
+                        &view,
+                        tree_item(params)?,
+                        params["command"].as_str(),
+                        &selected,
+                    )
+                    .await
+                    .map_err(|error| internal(&error))?;
+                Ok(Value::Null)
+            }
             "workspace/executeCommand" => {
                 let command = params["command"]
                     .as_str()
@@ -1362,6 +1457,19 @@ impl Session {
             other => Err((METHOD_NOT_FOUND, format!("{other} is not supported"))),
         }
     }
+}
+
+/// The view is shown: its extension starts, if it did not yet.
+async fn activate_view(hosted: &Hosted, view: &str) {
+    let _one_at_a_time = hosted.activation.lock().await;
+    let event = ActivationEvent::OnView(view.to_string());
+    hosted.host.activate_on(&event).await.ok();
+}
+
+fn tree_item(params: &Value) -> Result<&str, Failure> {
+    params["item"]
+        .as_str()
+        .ok_or((INVALID_PARAMS, "item is missing".to_string()))
 }
 
 fn uri_of(params: &Value) -> Option<Uri> {

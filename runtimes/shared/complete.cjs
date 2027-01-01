@@ -14,8 +14,8 @@ const { killGroup, trackGroup } = require('./process-groups.cjs');
 //   `l10n`, `authentication`, `tasks`, terminals as headless shells, a test
 //   controller's bookkeeping...).
 // * Accepted: it exists so that an extension starts and its own logic keeps
-//   working, but nothing is shown by the editor (tree views, webviews, SCM,
-//   debug, notebooks, chat): the objects work, no one sees them.
+//   working, but nothing is shown by the editor (webviews, SCM, debug,
+//   notebooks, chat): the objects work, no one sees them.
 // * Absent: anything else; calling it throws.
 
 const childProcess = require('child_process');
@@ -24,6 +24,7 @@ const classes = require('./classes.cjs');
 const createL10n = require('./l10n.cjs');
 const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
+const createTrees = require('./trees.cjs');
 const addFiles = require('./files.cjs');
 const commandResult = require('./command-result.cjs');
 
@@ -442,6 +443,7 @@ module.exports.install = function install(api, internals) {
   Object.defineProperty(api.env, 'logLevel', { enumerable: true, get: () => 3 });
 
   // ---------------------------------------------------------------- window
+  const trees = createTrees(send, api);
   Object.assign(window, {
     state: Object.freeze({ focused: true, active: true }),
     activeNotebookEditor: undefined,
@@ -472,24 +474,7 @@ module.exports.install = function install(api, internals) {
       );
       return picked && picked.folder;
     },
-    createTreeView(viewId, options) {
-      return {
-        selection: [],
-        visible: false,
-        title: undefined,
-        description: undefined,
-        message: undefined,
-        badge: undefined,
-        onDidExpandElement: never(),
-        onDidCollapseElement: never(),
-        onDidChangeSelection: never(),
-        onDidChangeVisibility: never(),
-        onDidChangeCheckboxState: never(),
-        reveal: () => Promise.resolve(),
-        dispose: noop,
-      };
-    },
-    registerTreeDataProvider: disposable,
+    ...trees.window,
     createWebviewPanel(viewType, title, showOptions, options) {
       const received = new EventEmitter();
       const viewState = new EventEmitter();
@@ -660,5 +645,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, languageConfigurations };
+  return { terminals, tasks, languageConfigurations, trees };
 };

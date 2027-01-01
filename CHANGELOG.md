@@ -26,6 +26,12 @@ minor version may break the API or the protocol.
   at the start of the document. The Neovim integration does both.
 - An editor that runs the `Hub` in its own process reports its editors and
   cursors with `Hub::set_editors` and `Hub::set_selections`.
+- **Tree views**: `window.createTreeView` and `registerTreeDataProvider` reach
+  the editor, through `EditorHost::trees` and `ExtensionHost::tree_children`
+  or, over LSP, `osscode/treeView` and the messages around it. They used to be
+  objects nothing displayed. `onView:` activation, implied by
+  `contributes.views` (`Manifest::views`), is supported. The Neovim integration
+  shows them (`:OsscodeViews`). Their menus are not there yet.
 
 ### Fixed
 

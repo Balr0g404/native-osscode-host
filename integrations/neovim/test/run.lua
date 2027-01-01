@@ -36,6 +36,7 @@ end
 local extension = install('language-features', env('OSSCODE_FIXTURE'))
 install('decorations', env('OSSCODE_FIXTURE') .. '/../decorations')
 install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
+install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -197,6 +198,60 @@ moved('an extension moves the cursor', { 1, 3, 1, 3 }, 'n', 2, 6)
 moved('it selects', { 1, 1, 1, 3 }, 'v', 2, 2)
 moved('it selects backwards, over lines', { 2, 2, 1, 1 }, 'v', 2, 2)
 moved('a cursor alone ends the selection', { 0, 0, 0, 0 }, 'n', 1, 0)
+
+-- A panel an extension fills: opened from the list of views, by its keys.
+vim.cmd('enew!')
+local offered
+vim.ui.select = function(items, opts, done)
+  offered = vim.tbl_map(opts.format_item, items)
+  for index, item in ipairs(items) do
+    if item:find('garden.plants', 1, true) then
+      return done(item, index)
+    end
+  end
+end
+vim.cmd('OsscodeViews')
+check('the views are listed by their name', offered and offered[1]:find('Plants', 1, true) ~= nil, offered)
+local panel = vim.api.nvim_get_current_buf()
+local function shows(name, expected)
+  local function lines()
+    return vim.api.nvim_buf_get_lines(panel, 0, -1, false)
+  end
+  check(name, vim.wait(10000, function()
+    return vim.deep_equal(lines(), expected)
+  end, 20), lines())
+end
+local function press(row, keys)
+  vim.api.nvim_win_set_cursor(vim.fn.bufwinid(panel), { row, 0 })
+  vim.api.nvim_set_current_win(vim.fn.bufwinid(panel))
+  vim.api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
+end
+local function garden(command, ...)
+  local reply = client:request_sync('workspace/executeCommand', { command = 'garden.' .. command, arguments = { ... } }, 30000)
+  return reply and reply.result
+end
+shows('a view shows its message and its items', { 'Spring', '▸ trees 2 plants', '▸ flowers 2 plants' })
+press(2, '<CR>')
+shows('an item is expanded', { 'Spring', '▾ trees 2 plants', '    [ ] oak', '    [ ] elm', '▸ flowers 2 plants' })
+press(3, 'x')
+press(4, '<CR>')
+garden('change', 'rename')
+shows('a change is shown, and what was expanded stays so', { 'Spring', '▾ trees 2 plants', '    [ ] oak', '    [ ] ash', '▸ flowers 2 plants' })
+local log = (garden('log') or {}).log
+check('the extension hears what was done', vim.deep_equal(log, {
+  { 'visible', true, true },
+  { 'selected', { 'trees' }, { 'trees' } },
+  { 'expanded', 'trees' },
+  { 'checked', { { 'oak', 1 } } },
+  { 'selected', { 'elm' }, { 'elm' } },
+  { 'picked', 'elm', 7 },
+}), log)
+garden('change', 'reveal')
+check('an item is revealed', vim.wait(10000, function()
+  return vim.api.nvim_win_get_cursor(vim.fn.bufwinid(panel))[1] == 7
+end, 20), vim.api.nvim_buf_get_lines(panel, 0, -1, false))
+press(1, 'q')
+check('the panel closes', vim.fn.bufwinid(panel) == -1)
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

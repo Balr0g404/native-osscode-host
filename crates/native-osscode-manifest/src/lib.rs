@@ -545,6 +545,28 @@ fn message_bundles(dir: &Path, locale: Option<&str>) -> Option<(Messages, Option
     }
 }
 
+/// A view of `contributes.views`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewContribution {
+    pub id: String,
+    pub name: String,
+    pub container: ViewContainer,
+    /// The extension draws it in HTML; else it is a tree view.
+    pub webview: bool,
+    /// The condition it is shown under.
+    pub when: Option<String>,
+}
+
+/// Where a view goes: a container of the extension's own, with its title and
+/// icon (a path in the extension, or `$(id)`), or one of VS Code's
+/// (`explorer`, `scm`, `debug`, `test`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewContainer {
+    pub id: String,
+    pub title: Option<String>,
+    pub icon: Option<String>,
+}
+
 /// A validated extension manifest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
@@ -838,11 +860,12 @@ impl Manifest {
 
     /// The activation events VS Code would use: the declared ones (with
     /// `onUri` scoped to this extension), then those implied by
-    /// contributions — `onCommand:` for each contributed command and
+    /// contributions — `onCommand:` for each contributed command,
     /// `onLanguage:` for each contributed language that has a
-    /// configuration, exactly as VS Code's generators for those two points
-    /// do. Other points VS Code derives events from (views, custom
-    /// editors, ...) are not covered yet. None at all without code.
+    /// configuration and `onView:` for each view, exactly as VS Code's
+    /// generators for those points do. Other points VS Code derives events
+    /// from (custom editors, ...) are not covered yet. None at all without
+    /// code.
     pub fn effective_activation_events(&self) -> Vec<ActivationEvent> {
         if !self.has_code() {
             return Vec::new();
@@ -861,7 +884,60 @@ impl Manifest {
             .iter()
             .filter(|language| language.configuration.is_some())
             .map(|language| ActivationEvent::OnLanguage(language.id.clone()));
-        declared.chain(commands).chain(languages).collect()
+        let views = self
+            .views()
+            .into_iter()
+            .map(|view| ActivationEvent::OnView(view.id));
+        declared
+            .chain(commands)
+            .chain(languages)
+            .chain(views)
+            .collect()
+    }
+
+    /// `contributes.views`, in the order they are declared. Entries without
+    /// an id or a name are skipped, as VS Code refuses them.
+    pub fn views(&self) -> Vec<ViewContribution> {
+        let containers: Vec<&Value> = self
+            .contributes
+            .get("viewsContainers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|places| places.values())
+            .filter_map(Value::as_array)
+            .flatten()
+            .collect();
+        let text = |value: &Value, key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        let mut views = Vec::new();
+        let declared = self.contributes.get("views").and_then(Value::as_object);
+        for (id, entries) in declared.into_iter().flatten() {
+            let own = containers
+                .iter()
+                .find(|container| text(container, "id").as_ref() == Some(id));
+            let container = ViewContainer {
+                id: id.clone(),
+                title: own.and_then(|own| text(own, "title")),
+                icon: own.and_then(|own| text(own, "icon")),
+            };
+            for entry in entries.as_array().into_iter().flatten() {
+                if let (Some(id), Some(name)) = (text(entry, "id"), text(entry, "name")) {
+                    views.push(ViewContribution {
+                        id,
+                        name,
+                        container: container.clone(),
+                        webview: text(entry, "type").as_deref() == Some("webview"),
+                        when: text(entry, "when"),
+                    });
+                }
+            }
+        }
+        views
     }
 
     /// Accepted but questionable parts of the manifest.

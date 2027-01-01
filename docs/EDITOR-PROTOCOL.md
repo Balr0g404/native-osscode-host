@@ -65,7 +65,7 @@ them, so the server sends its own.
 
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
-answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true }`. A client
+answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true }`. A client
 that does not opt in is never asked: the questions are dismissed, and every
 message is shown as a plain `window/showMessage`. A message without buttons is
 always a `window/showMessage`, for a client that opted in too: it asks nothing.
@@ -233,7 +233,92 @@ is cut at 4 KB, and there are at most 4096 types, and 50,000 ranges in one
 document. One call of an extension carries at most 1 MB of ranges; the rest is
 cut.
 
-## 5. A plugin, step by step
+## 5. Tree views
+
+Many extensions fill a panel with items: bookmarks, `TODO`s, tasks, a
+project's structure. The extension gives the items and the editor draws them.
+
+**Opt in** with `capabilities.experimental.osscode.trees = true` in
+`initialize`. The server then sends three notifications. An extension is named
+by its id and a view by its own, which is unique within the extension.
+
+`osscode/treeView` says which views there are. Those of the extensions'
+manifests come right after `initialized`, before the extensions start; each
+comes again when the extension changes something, and with `"state": null` when
+it is gone:
+
+```json
+{
+  "extension": "gruntfuggly.todo-tree",
+  "view": "todo-tree-view",
+  "state": {
+    "title": "Tree",
+    "container": { "id": "todo-tree-container", "title": "TODOs", "icon": { "light": "file:///...", "dark": "file:///..." } },
+    "badge": { "value": 4, "tooltip": "4 to do" },
+    "can_select_many": false,
+    "show_collapse_all": true
+  }
+}
+```
+
+| state field | |
+| --- | --- |
+| `title` | The view's name |
+| `description?` | Next to the title, less prominent |
+| `message?` | Text above the items |
+| `badge?` | `value`, and `tooltip` (may be null), for the view's icon |
+| `container?` | Where VS Code puts it: an `id` with a `title` and an `icon` of the extension's own, or `explorer`, `scm`, `debug`, `test`. Both are null for the latter |
+| `when?` | The condition VS Code shows it under, as written in the manifest. The server does not evaluate it |
+| `can_select_many` `show_collapse_all` | Whether several items can be selected; whether to offer to collapse everything |
+
+`osscode/treeChanged` says what to ask for again: `{ "extension", "view",
+"items" }`. With `"items": null`, all that is shown; otherwise each item
+replaces the one that has its handle, and its children, if they are shown, are
+to be asked for again. Ignore it for a view that is not on screen.
+
+`osscode/treeReveal` asks to show an item: `{ "extension", "view", "path",
+"select", "focus", "expand" }`. `path` has the items from the root to that one
+(empty: show the view only), `expand` how many levels to expand from it, 0 to 3.
+
+**Requests**, client to server. The params always have `extension` and `view`:
+
+| method | other params | result |
+| --- | --- | --- |
+| `osscode/treeChildren` | `item?`, a handle; without it, the roots | The items, in order. Starts the extension. Empty when it has not made the view yet: a `treeChanged` comes when it does |
+| `osscode/treeItem` | `item` | The item with what the extension only computes on demand, mostly its `tooltip`: ask when the person points at it. `null` when it is gone |
+| `osscode/treeExecute` | `item`, `command?`, `selected?` (handles) | `null`, once done. The person picked the item: runs its own command, or `command`, one of the extension's, with the item and the selected ones as arguments |
+
+| item field | |
+| --- | --- |
+| `handle` | Names the item in its view. It stays the same when the item is still there after a change, so that it can stay expanded and selected |
+| `label` | |
+| `state` | `leaf` (no children), `collapsed` or `expanded`: how to show it at first. What the person expanded since wins |
+| `description?` | After the label, less prominent |
+| `tooltip?` | LSP's `MarkupContent` |
+| `icon?` | `{ "theme": id, "color": id? }`, one of VS Code's icons by name (`file` and `folder` stand for the icon of the item's `resource`), or `{ "light": uri, "dark": uri }` |
+| `resource?` | The URI of the file it stands for |
+| `checked?` | It has a check box, in this state |
+| `context?` | What VS Code's menus call `viewItem` |
+| `command?` | It runs a command when picked, for the editor to show so |
+
+**What the person does** is the notification `osscode/didChangeTree`:
+`{ "extension", "view", "event" }`, where `event` is one of
+
+```json
+{ "kind": "visible", "visible": true }
+{ "kind": "expanded", "item": "1/src" }
+{ "kind": "collapsed", "item": "1/src" }
+{ "kind": "selected", "items": ["1/src"] }
+{ "kind": "checked", "item": "1/src", "checked": true }
+```
+
+Send `visible` when the view comes on screen, before asking for its items: many
+extensions compute nothing until then.
+
+Limits the server keeps: texts are cut at 4096 characters, the children of an
+item at 1 MB, and there are at most 1024 views.
+
+## 6. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -241,7 +326,8 @@ cut.
 2. Answer `osscode/ask` for the kinds your editor can show; return `{}` or an
    error for the rest.
 3. Apply `workspace/applyEdit` (declare it) and `window/showMessage`.
-4. Say which editor is active, and draw the decorations if the editor can.
+4. Say which editor is active, and draw the decorations and the tree views if
+   the editor can.
 5. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
@@ -250,8 +336,8 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 6. What this does not give an editor
+## 7. What this does not give an editor
 
-Only what is language and command shaped crosses LSP. Webviews, tree views in a
-side bar, the debugger and notebooks are not reachable from here: they need a
-UI the extension draws, and the host has no way to hand one to an editor.
+Webviews, the debugger, source control and notebooks are not reachable from
+here: they need a UI that the host has no way to hand to an editor yet. Nor are
+the menus and buttons an extension adds to its tree views.

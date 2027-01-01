@@ -68,7 +68,7 @@ pub const VSCODE_API_VERSION: &str = "1.140.0";
 /// listed only when it does what VS Code's does, as far as an extension can
 /// tell: status bar items, which are accepted but never shown, are the stated
 /// exception (see their shim); so are the subsystems the editor shows nothing
-/// of (tree views, webviews, SCM, debug, notebooks, chat), which exist so that
+/// of (webviews, SCM, debug, notebooks, chat), which exist so that
 /// an extension starts and are not listed.
 pub const SHIM_APIS: &[&str] = &[
     "commands.registerCommand",
@@ -353,6 +353,9 @@ pub const SHIM_APIS: &[&str] = &[
     "TreeItemCollapsibleState",
     "UIKind",
     "ViewColumn",
+    "window.createTreeView",
+    "window.registerTreeDataProvider",
+    "TreeItem",
 ];
 
 /// Classes and enums of `vscode.d.ts` that are plain data (constructor
