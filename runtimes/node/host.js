@@ -89,10 +89,11 @@ const vscodeShim = {
 require('../shared/accepted.cjs')(vscodeShim);
 
 // Files, tasks, terminals, l10n, authentication and the accepted subsystems.
-const { trees, status } = require('../shared/complete.cjs').install(vscodeShim, {
+const { trees, status, webviews } = require('../shared/complete.cjs').install(vscodeShim, {
   send,
   commands,
   asker: windowApi.asker,
+  extensionDir,
 });
 
 // Data classes and enums the shim has no hand-written version of.
@@ -232,6 +233,7 @@ const REQUEST_TYPES = new Set([
   ...languagesApi.requestTypes,
   ...trees.requestTypes,
   ...status.requestTypes,
+  ...webviews.requestTypes,
 ]);
 
 async function handleMessage(message) {
@@ -239,12 +241,13 @@ async function handleMessage(message) {
     inFlight.add(message.id);
   }
   // Notifications are handled (`true`); requests of the workspace, of
-  // the tree views and of the status bar answer with a promise of their response.
+  // the tree views, of the status bar and of webviews answer with a promise of their response.
   const handled =
     workspaceApi.handle(message) ||
     windowApi.handle(message) ||
     trees.handle(message) ||
-    status.handle(message);
+    status.handle(message) ||
+    webviews.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {
       respond(message.id, await handled);

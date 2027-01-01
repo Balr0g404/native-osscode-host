@@ -66,7 +66,7 @@ pub const VSCODE_API_VERSION: &str = "1.140.0";
 /// (M12). Both runtimes load the same shim, so they share the list; the
 /// compatibility analyzer checks each name against `vscode.d.ts`. A name is
 /// listed only when it does what VS Code's does, as far as an extension can
-/// tell. The subsystems the editor shows nothing of (webviews, SCM, debug,
+/// tell. The subsystems the editor shows nothing of (SCM, debug,
 /// notebooks, chat) exist so that an extension starts, and are not listed.
 pub const SHIM_APIS: &[&str] = &[
     "commands.registerCommand",
@@ -121,6 +121,8 @@ pub const SHIM_APIS: &[&str] = &[
     "window.createStatusBarItem",
     "window.activeTextEditor",
     "window.createTextEditorDecorationType",
+    "window.createWebviewPanel",
+    "window.registerWebviewViewProvider",
     "window.visibleTextEditors",
     "window.onDidChangeActiveTextEditor",
     "window.onDidChangeTextEditorSelection",

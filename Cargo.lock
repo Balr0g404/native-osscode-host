@@ -552,6 +552,7 @@ dependencies = [
  "native-osscode-manifest",
  "native-osscode-platform",
  "native-osscode-runtime",
+ "native-osscode-webview",
  "serde_json",
 ]
 
@@ -632,6 +633,16 @@ dependencies = [
  "native-osscode-manifest",
  "serde_json",
  "zip",
+]
+
+[[package]]
+name = "native-osscode-webview"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "native-osscode-api",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

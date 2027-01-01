@@ -1,0 +1,15 @@
+[package]
+name = "native-osscode-webview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Serves an extension's webview on a local address, for an editor's web engine or the person's browser (native-osscode-host)."
+
+[dependencies]
+getrandom = "0.4"
+native-osscode-api = { path = "../native-osscode-api" }
+serde = "1"
+serde_json = "1"

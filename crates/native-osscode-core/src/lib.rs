@@ -23,6 +23,7 @@ mod language;
 mod status;
 mod tree;
 mod ui;
+mod webview;
 pub mod workspace;
 mod workspace_contains;
 
@@ -38,6 +39,7 @@ use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
 use native_osscode_api::status::{Progress, StatusItem};
 use native_osscode_api::tree::{TreeEvent, TreeItem, TreeReveal, TreeView};
+use native_osscode_api::webview::Webview;
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
     ProviderKind,
@@ -54,7 +56,7 @@ use native_osscode_languages::{LanguageConfiguration, LanguageContribution};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::Platform;
 use native_osscode_protocol::{
-    HostMessage, RequestId, RuntimeMessage, Transport, WireAnswer, WireWordPattern,
+    HostMessage, RequestId, RuntimeMessage, Transport, WebviewText, WireAnswer, WireWordPattern,
 };
 use native_osscode_runtime::{
     ExtensionRuntime, LaunchError, RuntimeKind, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
@@ -138,7 +140,9 @@ impl From<io::Error> for HostError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notification {
     /// `vscode.commands.registerCommand`.
-    RegisterCommand { command: String },
+    RegisterCommand {
+        command: String,
+    },
     /// The `setContext` command: a key of `when` clauses, or its end.
     SetContext {
         key: String,
@@ -157,15 +161,24 @@ pub enum Notification {
     /// `vscode.workspace.applyEdit`. The runtime waits for the outcome:
     /// [`Notification::apply`] returns the [`HostReply`] to send back
     /// ([`Notifications::dispatch_ready`] does it).
-    ApplyEdit { edit_id: u64, edit: WorkspaceEdit },
+    ApplyEdit {
+        edit_id: u64,
+        edit: WorkspaceEdit,
+    },
     /// The extension asks the person or the desktop something (a quick
     /// pick, a dialog, to show a document, to open a link). The runtime
     /// waits for the answer: [`Notification::apply`] returns it when the
     /// editor has it, otherwise the editor calls [`ExtensionHost::answer`]
     /// later.
-    Ask { ask_id: u64, ask: Ask },
+    Ask {
+        ask_id: u64,
+        ask: Ask,
+    },
     /// `OutputChannel` text.
-    AppendOutput { channel: String, text: String },
+    AppendOutput {
+        channel: String,
+        text: String,
+    },
     /// `DiagnosticCollection.set` (M11).
     SetDiagnostics {
         collection: String,
@@ -183,7 +196,9 @@ pub enum Notification {
         style: Box<DecorationStyle>,
     },
     /// `TextEditorDecorationType.dispose`.
-    RemoveDecorationType { key: String },
+    RemoveDecorationType {
+        key: String,
+    },
     /// `TextEditor.setDecorations`.
     SetDecorations {
         key: String,
@@ -196,24 +211,54 @@ pub enum Notification {
         language: String,
         configuration: Option<Box<LanguageConfiguration>>,
     },
+    /// A webview's properties, or its end.
+    SetWebview {
+        key: String,
+        webview: Option<Webview>,
+    },
+    /// A webview's document.
+    SetWebviewHtml {
+        key: String,
+        html: String,
+    },
+    /// A message to a webview's document: JSON.
+    PostToWebview {
+        key: String,
+        message: String,
+    },
+    RevealWebview {
+        key: String,
+        preserve_focus: bool,
+    },
     /// A status bar item (`window.createStatusBarItem`), or its end.
     SetStatusItem {
         key: String,
         item: Option<StatusItem>,
     },
     /// `window.withProgress`.
-    Progress { key: String, progress: Progress },
+    Progress {
+        key: String,
+        progress: Progress,
+    },
     /// A tree view the extension has, or its new properties.
-    UpdateTreeView { view: String, state: TreeView },
+    UpdateTreeView {
+        view: String,
+        state: TreeView,
+    },
     /// `TreeView.dispose`.
-    RemoveTreeView { view: String },
+    RemoveTreeView {
+        view: String,
+    },
     /// `TreeDataProvider.onDidChangeTreeData`.
     TreeChanged {
         view: String,
         items: Option<Vec<TreeItem>>,
     },
     /// `TreeView.reveal`.
-    RevealTreeItem { view: String, reveal: TreeReveal },
+    RevealTreeItem {
+        view: String,
+        reveal: TreeReveal,
+    },
     /// What a provider answers changed (`onDidChangeCodeLenses`, ...):
     /// the editor should ask again. `uri` names a virtual document whose
     /// text changed.
@@ -336,6 +381,19 @@ impl Notification {
                 language,
                 configuration.as_deref(),
             ),
+            Notification::SetWebview { key, webview } => {
+                editor.webviews().set_webview(key, webview.as_ref());
+            }
+            Notification::SetWebviewHtml { key, html } => {
+                editor.webviews().set_webview_html(key, html);
+            }
+            Notification::PostToWebview { key, message } => {
+                editor.webviews().post_to_webview(key, message);
+            }
+            Notification::RevealWebview {
+                key,
+                preserve_focus,
+            } => editor.webviews().reveal_webview(key, *preserve_focus),
             Notification::SetStatusItem { key, item } => {
                 editor.status().set_status_item(key, item.as_ref());
             }
@@ -598,6 +656,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
         // means the editor dropped its `Notifications`; requests still work.
         let _ = block_on(notifications.send(notification));
     };
+    let mut webview_texts = webview::Texts::default();
     loop {
         let message = match shared.transport.recv() {
             Ok(Some(message)) => message,
@@ -759,6 +818,35 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     .map(|value| Box::new(LanguageConfiguration::from_value(&language, &value))),
                 key,
                 language,
+            }),
+            RuntimeMessage::SetWebview { key, webview } => {
+                if webview.is_none() {
+                    webview_texts.forget(&key);
+                }
+                notify(Notification::SetWebview {
+                    key,
+                    webview: webview.map(webview::webview),
+                });
+            }
+            RuntimeMessage::WebviewText {
+                key,
+                what,
+                text,
+                last,
+            } => match webview_texts.add(&key, what, text, last) {
+                Ok(None) => {}
+                Ok(Some(text)) => notify(match what {
+                    WebviewText::Html => Notification::SetWebviewHtml { key, html: text },
+                    WebviewText::Message => Notification::PostToWebview { key, message: text },
+                }),
+                Err(error) => notify(Notification::RuntimeError(error)),
+            },
+            RuntimeMessage::RevealWebview {
+                key,
+                preserve_focus,
+            } => notify(Notification::RevealWebview {
+                key,
+                preserve_focus,
             }),
             RuntimeMessage::SetStatusItem { key, item } => notify(Notification::SetStatusItem {
                 key,
@@ -1202,6 +1290,48 @@ impl ExtensionHost {
             }
         })
         .await
+    }
+
+    /// The person wants to see a view the extension draws itself: it makes
+    /// the view's webview, unless it is there, and has it revealed
+    /// ([`WebviewHost`](native_osscode_api::webview::WebviewHost)).
+    pub async fn resolve_webview_view(&self, view: &str) -> Result<(), HostError> {
+        let view = view.to_string();
+        self.request("the view", move |id| HostMessage::ResolveWebviewView {
+            id,
+            view,
+        })
+        .await
+    }
+
+    /// A webview's document sent this message, as JSON.
+    pub fn webview_message(&self, key: &str, message: String) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::WebviewMessage {
+            key: key.to_string(),
+            message,
+        })
+    }
+
+    /// Whether the person sees a webview, and works in it.
+    pub fn set_webview_state(
+        &self,
+        key: &str,
+        visible: bool,
+        active: bool,
+    ) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::WebviewState {
+            key: key.to_string(),
+            visible,
+            active,
+        })
+    }
+
+    /// The person closed a webview. Its end is then told as when the
+    /// extension closes it.
+    pub fn close_webview(&self, key: &str) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::CloseWebview {
+            key: key.to_string(),
+        })
     }
 
     /// The person picked a status bar item: runs its command, if it has one.

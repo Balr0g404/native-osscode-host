@@ -257,8 +257,8 @@ fn accepted(runtime: &dyn ExtensionRuntime) {
     assert_eq!(result["treeSelection"], 0);
     assert_eq!(result["webviewHtml"], "<p>x</p>");
     assert_eq!(
-        result["posted"], false,
-        "nothing shows it, so nothing receives the message"
+        result["posted"], true,
+        "kept for the document until it is there"
     );
     assert_eq!(result["scm"], json!(["git2", "changes", ""]));
     assert_eq!(result["tests"], json!([1, 1, "i", true]));

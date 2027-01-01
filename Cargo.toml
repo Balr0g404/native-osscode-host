@@ -15,6 +15,7 @@ members = [
     "crates/native-osscode-testkit",
     "crates/native-osscode-theme",
     "crates/native-osscode-vsix",
+    "crates/native-osscode-webview",
     "crates/native-osscode-workspace",
 ]
 

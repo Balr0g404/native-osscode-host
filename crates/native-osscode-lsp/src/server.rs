@@ -14,6 +14,7 @@ use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle
 use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::status::{Progress, StatusHost, StatusItem};
 use native_osscode_api::tree::{TreeEvent, TreeHost, TreeItem, TreeReveal, TreeView};
+use native_osscode_api::webview::{Webview, WebviewHost};
 use native_osscode_api::workspace::language::{
     CompletionItem, Diagnostic, FormattingOptions, ProviderKind,
 };
@@ -223,6 +224,25 @@ impl DecorationHost for HubEditor {
     }
 }
 
+impl WebviewHost for HubEditor {
+    fn set_webview(&self, key: &str, webview: Option<&Webview>) {
+        self.hub.set_webview(&self.extension, key, webview);
+    }
+
+    fn set_webview_html(&self, key: &str, html: &str) {
+        self.hub.set_webview_html(&self.extension, key, html);
+    }
+
+    fn post_to_webview(&self, key: &str, message: &str) {
+        self.hub.post_to_webview(&self.extension, key, message);
+    }
+
+    fn reveal_webview(&self, key: &str, preserve_focus: bool) {
+        self.hub
+            .reveal_webview(&self.extension, key, preserve_focus);
+    }
+}
+
 impl StatusHost for HubEditor {
     fn set_status_item(&self, key: &str, item: Option<&StatusItem>) {
         self.hub.set_status_item(&self.extension, key, item);
@@ -277,6 +297,9 @@ impl EditorHost for HubEditor {
         self
     }
     fn status(&self) -> &dyn StatusHost {
+        self
+    }
+    fn webviews(&self) -> &dyn WebviewHost {
         self
     }
     fn prompts(&self) -> &dyn PromptHost {
@@ -352,6 +375,14 @@ impl Server {
                     .commands
                     .iter()
                     .map(|command| command.command.clone())
+                    // How any client can show the views extensions draw.
+                    .chain(
+                        manifest
+                            .views()
+                            .iter()
+                            .filter(|view| view.webview)
+                            .map(|view| format!("{}.focus", view.id)),
+                    )
                     .collect(),
             );
             hub.declare(&manifest.id().to_string(), directory, &manifest);
@@ -388,6 +419,8 @@ pub(crate) struct Session {
     shows_status: AtomicBool,
     /// The client said it takes language configurations.
     takes_languages: AtomicBool,
+    /// The client said it shows webviews itself.
+    shows_webviews: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -434,6 +467,7 @@ impl Session {
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
             takes_languages: AtomicBool::new(false),
+            shows_webviews: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -606,6 +640,17 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["status"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        let webviews = &params["capabilities"]["experimental"]["osscode"]["webviews"];
+        self.shows_webviews
+            .store(webviews.as_bool() == Some(true), Ordering::SeqCst);
+        self.handle.lists_webviews.store(
+            webviews.as_bool() == Some(true) || webviews == "browser",
+            Ordering::SeqCst,
+        );
+        self.handle.shows_documents.store(
+            params["capabilities"]["window"]["showDocument"]["support"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         self.takes_languages.store(
             params["capabilities"]["experimental"]["osscode"]["languages"].as_bool() == Some(true),
             Ordering::SeqCst,
@@ -657,7 +702,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true, "webviews": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -756,6 +801,9 @@ impl Session {
                 if self.shows_status.load(Ordering::SeqCst) {
                     self.hub.start_showing_status(&self.handle);
                 }
+                if self.shows_webviews.load(Ordering::SeqCst) {
+                    self.hub.start_showing_webviews(&self.handle);
+                }
                 if self.takes_languages.load(Ordering::SeqCst) {
                     self.hub.start_telling_languages(&self.handle);
                 }
@@ -807,6 +855,21 @@ impl Session {
                         _ => None,
                     };
                     self.hub.set_selections(uri, selections, kind);
+                }
+            }
+            "osscode/didChangeWebview" => {
+                let text = |key: &str| params[key].as_str().unwrap_or_default();
+                if let Some(hosted) = self.hub.host_of(text("extension")) {
+                    let key = text("webview");
+                    if params["closed"].as_bool() == Some(true) {
+                        hosted.host.close_webview(key).ok();
+                    } else {
+                        let is = |key: &str| params[key].as_bool() == Some(true);
+                        hosted
+                            .host
+                            .set_webview_state(key, is("visible"), is("active"))
+                            .ok();
+                    }
                 }
             }
             "window/workDoneProgress/cancel" => {
@@ -1477,6 +1540,14 @@ impl Session {
                 hosted
                     .host
                     .execute_status_item(item_of(params)?)
+                    .await
+                    .map_err(|error| internal(&error))?;
+                Ok(Value::Null)
+            }
+            "osscode/webviewOpen" => {
+                let (hosted, view) = self.tree_of(params)?;
+                hosted
+                    .open_webview_view(&view)
                     .await
                     .map_err(|error| internal(&error))?;
                 Ok(Value::Null)

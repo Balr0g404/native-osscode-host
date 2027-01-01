@@ -5,7 +5,7 @@ use native_osscode_api::workspace::Uri;
 use native_osscode_lsp::{read_message, write_message};
 use serde_json::{json, Value};
 use std::ffi::OsStr;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -23,6 +23,12 @@ fn extension_of(tag: &str, fixture: &str) -> PathBuf {
     let source = host_root().join("fixtures").join(fixture);
     for name in ["extension.js", "package.json"] {
         std::fs::copy(source.join(name), directory.join(name)).unwrap();
+    }
+    if let Ok(media) = std::fs::read_dir(source.join("media")) {
+        std::fs::create_dir(directory.join("media")).unwrap();
+        for file in media.flatten() {
+            std::fs::copy(file.path(), directory.join("media").join(file.file_name())).unwrap();
+        }
     }
     let manifest = std::fs::read_to_string(directory.join("package.json"))
         .unwrap()
@@ -1435,6 +1441,150 @@ fn a_client_is_told_the_language_configurations_of_extensions() {
     assert_eq!(
         (&gone["item"], &gone["configuration"]),
         (&told["item"], &Value::Null)
+    );
+    client.finish();
+}
+
+/// What a browser gets at `url`, or sends there.
+fn http(method: &str, url: &str, body: &str) -> (u16, String) {
+    let (host, path) = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    write!(
+        stream,
+        "{method} /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut text = String::new();
+    stream.read_to_string(&mut text).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (
+        head.split(' ').nth(1).unwrap().parse().unwrap(),
+        body.into(),
+    )
+}
+
+fn run_webviews(client: &mut Client, what: &str) -> Value {
+    let params = json!({ "command": "webviews.run", "arguments": [what] });
+    client.request("workspace/executeCommand", params)["result"].clone()
+}
+
+/// What the extension received, once it received something.
+fn received(client: &mut Client) -> Value {
+    for _ in 0..200 {
+        let received = run_webviews(client, "received");
+        if received != json!([]) {
+            return received;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the extension received nothing");
+}
+
+/// The document at `url`, once it has `text`.
+fn document_with(url: &str, text: &str) -> String {
+    for _ in 0..200 {
+        let (status, document) = http("GET", &format!("{url}content"), "");
+        assert_eq!(status, 200);
+        if document.contains(text) {
+            return document;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("the document never had {text}");
+}
+
+#[test]
+fn any_client_that_opens_documents_shows_webviews_in_the_browser() {
+    let capabilities = json!({ "window": { "showDocument": { "support": true } } });
+    let mut client = Client::start_with_capabilities("webviews", "webviews", capabilities);
+    run_webviews(&mut client, "open");
+    let shown = client.notification("window/showDocument");
+    assert_eq!(shown["external"], true);
+    let url = shown["uri"].as_str().unwrap().to_string();
+    let document = document_with(&url, "A panel");
+    // The files the document names are where it says.
+    let style = document.split("rel=\"stylesheet\" href=\"").nth(1).unwrap();
+    let style = style.split('"').next().unwrap();
+    assert!(style.starts_with(&url), "{style}");
+    assert!(http("GET", style, "").1.contains("letter-spacing"));
+    // The manifest is not in the folder the panel may read.
+    let manifest = style.replace("media/page.css", "package.json");
+    assert_eq!(http("GET", &manifest, "").0, 404);
+
+    http("POST", &format!("{url}message"), r#"{"a":1}"#);
+    assert_eq!(received(&mut client), json!([{ "a": 1 }]));
+    http(
+        "POST",
+        &format!("{url}link"),
+        "command:webviews.followed?%5B%22a%20link%22%5D",
+    );
+    assert_eq!(received(&mut client), json!([{ "followed": "a link" }]));
+    http("POST", &format!("{url}link"), "https://example.com/");
+    let opened = client.notification("window/showDocument");
+    assert_eq!(opened["uri"], "https://example.com/");
+
+    // The command VS Code makes for a view, which the server advertises.
+    let params = json!({ "command": "webviews.view.focus" });
+    let focused = client.request("workspace/executeCommand", params);
+    assert_eq!(focused["error"], Value::Null, "{focused}");
+    let shown = client.notification("window/showDocument");
+    document_with(shown["uri"].as_str().unwrap(), "A view");
+    client.finish();
+}
+
+#[test]
+fn a_client_with_a_web_engine_gets_webviews_to_show() {
+    let capabilities =
+        json!({ "experimental": { "osscode": { "trees": true, "webviews": true } } });
+    let mut client = Client::start_with_capabilities("webviews-own", "webviews", capabilities);
+    let view = client.notification("osscode/treeView");
+    assert_eq!(
+        (&view["view"], &view["state"]["webview"]),
+        (&json!("webviews.view"), &json!(true))
+    );
+    assert_eq!(view["state"]["title"], "A view");
+
+    let params = json!({ "extension": view["extension"], "view": view["view"] });
+    let opened = client.request("osscode/webviewOpen", params);
+    assert_eq!(opened["error"], Value::Null, "{opened}");
+    let told = client.notification("osscode/webview");
+    assert_eq!(told["state"]["view"], "webviews.view");
+    assert_eq!(told["state"]["title"], "Drawn");
+    let revealed = client.notification("osscode/webviewReveal");
+    assert_eq!(revealed["webview"], told["webview"]);
+    document_with(told["state"]["url"].as_str().unwrap(), "A view");
+
+    client.notify(
+        "osscode/didChangeWebview",
+        json!({ "extension": told["extension"], "webview": told["webview"], "closed": true }),
+    );
+    let closed = client.notification("osscode/webview");
+    assert_eq!(
+        (&closed["webview"], &closed["state"]),
+        (&told["webview"], &Value::Null)
+    );
+
+    run_webviews(&mut client, "open");
+    let told = client.notification("osscode/webview");
+    assert_eq!(told["state"]["viewType"], "demo");
+    for visible in [false, true] {
+        client.notify(
+            "osscode/didChangeWebview",
+            json!({
+                "extension": told["extension"],
+                "webview": told["webview"],
+                "visible": visible,
+            }),
+        );
+    }
+    assert_eq!(
+        run_webviews(&mut client, "states"),
+        json!([[false, false], [true, false]])
     );
     client.finish();
 }

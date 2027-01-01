@@ -27,7 +27,7 @@ local config = {}
 
 function M.capabilities()
   local capabilities = vim.lsp.protocol.make_client_capabilities()
-  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true, status = true, languages = true } })
+  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true, status = true, languages = true, webviews = 'browser' } })
   capabilities.workspace = capabilities.workspace or {}
   capabilities.workspace.applyEdit = true
   return capabilities

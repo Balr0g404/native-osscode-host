@@ -1584,10 +1584,10 @@ mod tests {
     #[test]
     fn registering_what_the_host_cannot_host_blocks() {
         // docs/PLAN.md §14: high coverage does not help if the core feature is
-        // a WebView or a formatter.
+        // a custom editor or a debugger.
         for (api, capability) in [
             (
-                "v.window.createWebviewPanel('p', 't', 1, {})",
+                "v.window.registerCustomEditorProvider('p', {})",
                 Capability::WebView,
             ),
             (
@@ -1613,6 +1613,8 @@ mod tests {
             "v.languages.createDiagnosticCollection('x')",
             "v.languages.registerHoverProvider('x', {})",
             "v.workspace.applyEdit(new v.WorkspaceEdit())",
+            "v.window.createWebviewPanel('p', 't', 1, {})",
+            "v.window.registerWebviewViewProvider('p', {})",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Compatible, "{api}");

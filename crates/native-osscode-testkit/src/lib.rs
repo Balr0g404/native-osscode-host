@@ -15,6 +15,7 @@ use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
 use native_osscode_api::theme::product_icon_theme::ProductIconTheme;
 use native_osscode_api::tree::{TreeHost, TreeItem, TreeReveal, TreeView};
+use native_osscode_api::webview::{Webview, WebviewHost};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
     ProviderKind,
@@ -73,6 +74,7 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    webviews: RefCell<BTreeMap<String, TestWebview>>,
     language_configurations: RefCell<BTreeMap<String, (String, LanguageConfiguration)>>,
     status_items: RefCell<BTreeMap<String, StatusItem>>,
     status_changes: Cell<usize>,
@@ -164,6 +166,11 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// The webviews there are, by key.
+    pub fn webviews(&self) -> BTreeMap<String, TestWebview> {
+        self.webviews.borrow().clone()
     }
 
     /// The language configurations registered now, with their language.
@@ -415,6 +422,46 @@ impl DecorationHost for TestEditor {
     }
 }
 
+/// A webview as the editor knows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TestWebview {
+    pub webview: Webview,
+    pub html: String,
+    pub messages: Vec<String>,
+    /// Each time it was to be revealed, whether the focus was to stay.
+    pub revealed: Vec<bool>,
+}
+
+impl WebviewHost for TestEditor {
+    fn set_webview(&self, key: &str, webview: Option<&Webview>) {
+        let mut all = self.webviews.borrow_mut();
+        match webview {
+            Some(webview) => all.entry(key.to_owned()).or_default().webview = webview.clone(),
+            None => {
+                all.remove(key);
+            }
+        }
+    }
+
+    fn set_webview_html(&self, key: &str, html: &str) {
+        if let Some(known) = self.webviews.borrow_mut().get_mut(key) {
+            known.html = html.to_owned();
+        }
+    }
+
+    fn post_to_webview(&self, key: &str, message: &str) {
+        if let Some(known) = self.webviews.borrow_mut().get_mut(key) {
+            known.messages.push(message.to_owned());
+        }
+    }
+
+    fn reveal_webview(&self, key: &str, preserve_focus: bool) {
+        if let Some(known) = self.webviews.borrow_mut().get_mut(key) {
+            known.revealed.push(preserve_focus);
+        }
+    }
+}
+
 impl StatusHost for TestEditor {
     fn set_status_item(&self, key: &str, item: Option<&StatusItem>) {
         self.status_changes.set(self.status_changes.get() + 1);
@@ -490,6 +537,10 @@ impl EditorHost for TestEditor {
     }
 
     fn status(&self) -> &dyn StatusHost {
+        self
+    }
+
+    fn webviews(&self) -> &dyn WebviewHost {
         self
     }
 

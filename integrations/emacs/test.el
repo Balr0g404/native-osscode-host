@@ -30,6 +30,9 @@
     (while (search-forward "onCommand:languageFeatures.lint" nil t)
       (replace-match "*" t t)))
 
+  (copy-directory (expand-file-name "../webviews" (env "OSSCODE_FIXTURE"))
+                  (expand-file-name "extensions/fixture.webviews" root))
+
   (osscode-setup :server (env "OSSCODE_LSP") :runtime (env "OSSCODE_RUNTIME")
                  :extensions-dir (expand-file-name "extensions" root)
                  :modes '((text-mode :language-id "plaintext")))
@@ -79,6 +82,17 @@
                                        (list :command "languageFeatures.unknownCommand" :arguments []))))
           (check "an unknown editor command reaches the extension as such"
                  (and (stringp result) (string-match-p "no.such.command" result)) result))
+        ;; A webview: eglot opens it in the browser.
+        (let* ((opened nil)
+               (browse-url-browser-function (lambda (url &rest _) (push url opened)))
+               (waited 0))
+          (jsonrpc-request server :workspace/executeCommand
+                           (list :command "webviews.run" :arguments ["open"]))
+          (while (and (not opened) (< waited 50))
+            (accept-process-output nil 0.1) (cl-incf waited))
+          (check "a webview opens in the browser"
+                 (and opened (string-match-p "\\`http://127\\.0\\.0\\.1:[0-9]+/[0-9a-f]+/\\'" (car opened)))
+                 opened))
         ;; Giving up is a dismissal, not a failure.
         (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (signal 'quit nil)))
                   ((symbol-function 'completing-read) (lambda (&rest _) (signal 'quit nil))))

@@ -16,6 +16,7 @@ mod relay;
 mod server;
 mod status;
 mod trees;
+mod webviews;
 
 pub use framing::{read_message, write_message, MAX_MESSAGE_BYTES};
 pub use hub::Hub;

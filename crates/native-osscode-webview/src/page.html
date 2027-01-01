@@ -1,0 +1,155 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>…</title>
+    <style nonce="{{nonce}}">
+      html,
+      body,
+      iframe {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        border: 0;
+        display: block;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <script nonce="{{nonce}}">
+      'use strict';
+      // Holds the extension's document in a frame, and carries its messages.
+      const base = location.pathname;
+      let frame;
+      let generation;
+      let theme;
+      let ready = false;
+      let queue = [];
+
+      // One at a time: messages arrive in the order they were sent.
+      let sending = Promise.resolve();
+      const send = (path, body) => {
+        sending = sending.then(() => fetch(base + path, { method: 'POST', body })).catch(() => {});
+      };
+
+      // Bytes do not go in JSON: `runtimes/shared/webviews.cjs` does the same.
+      const BYTES = '$osscode.bytes';
+      function encode(key, value) {
+        const own = this[key];
+        const view = ArrayBuffer.isView(own);
+        if (!view && Object.prototype.toString.call(own) !== '[object ArrayBuffer]') return value;
+        const bytes = view
+          ? new Uint8Array(own.buffer, own.byteOffset, own.byteLength)
+          : new Uint8Array(own);
+        let text = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        return { [BYTES]: btoa(text), as: view ? own.constructor.name : 'ArrayBuffer' };
+      }
+      function decode(key, value) {
+        if (!value || typeof value !== 'object' || typeof value[BYTES] !== 'string') return value;
+        const buffer = Uint8Array.from(atob(value[BYTES]), (c) => c.charCodeAt(0)).buffer;
+        const kind = frame.contentWindow[value.as];
+        return value.as === 'ArrayBuffer' || !kind || !kind.BYTES_PER_ELEMENT
+          ? buffer
+          : new kind(buffer);
+      }
+
+      // What the document's `acquireVsCodeApi` calls.
+      window.osscode = {
+        post: (message) => send('message', JSON.stringify(message, encode) ?? 'null'),
+        save: (state) => send('state', JSON.stringify(state) ?? 'null'),
+      };
+
+      const deliver = (data) =>
+        frame.contentWindow.postMessage(JSON.parse(JSON.stringify(data), decode), '*');
+
+      function paint() {
+        const document = frame.contentDocument;
+        if (!document || !document.body) return;
+        for (const [name, value] of Object.entries(theme.variables)) {
+          document.documentElement.style.setProperty(name, value);
+        }
+        const { classList, dataset } = document.body;
+        classList.remove('vscode-light', 'vscode-dark', 'vscode-high-contrast');
+        classList.remove('vscode-high-contrast-light', 'vscode-reduce-motion');
+        classList.add(theme.class);
+        dataset.vscodeThemeKind = theme.class;
+      }
+
+      function follow(event) {
+        const link = event.composedPath().find((node) => node.tagName === 'A' || node.tagName === 'a');
+        const href = link && link.getAttribute('href');
+        if (!href || event.defaultPrevented) return;
+        if (link.hasAttribute('download') || /^(blob|data|javascript):/i.test(href)) return;
+        event.preventDefault();
+        if (href.startsWith('#')) {
+          const name = decodeURIComponent(href.slice(1));
+          const document = frame.contentDocument;
+          const target = document.getElementById(name) || document.getElementsByName(name)[0];
+          if (target) target.scrollIntoView();
+          else if (!name || name === 'top') document.documentElement.scrollTop = 0;
+          return;
+        }
+        send('link', typeof link.href === 'string' ? link.href : link.href.baseVal);
+      }
+
+      function load(event) {
+        document.title = event.title;
+        theme = event.theme;
+        // The same one: the connection was lost for a moment.
+        if (event.generation === generation) return;
+        generation = event.generation;
+        ready = false;
+        queue = [];
+        if (frame) frame.remove();
+        frame = document.createElement('iframe');
+        const allowed = ['allow-same-origin', 'allow-pointer-lock'];
+        if (event.scripts) allowed.push('allow-scripts', 'allow-downloads');
+        if (event.forms) allowed.push('allow-forms');
+        frame.setAttribute('sandbox', allowed.join(' '));
+        frame.setAttribute('allow', 'cross-origin-isolated; autoplay; clipboard-read; clipboard-write');
+        const loading = frame;
+        frame.addEventListener('load', () => {
+          if (loading !== frame || ready) return;
+          ready = true;
+          paint();
+          frame.contentDocument.addEventListener('click', follow);
+          frame.contentDocument.addEventListener('auxclick', follow);
+          frame.contentWindow.focus();
+          for (const data of queue.splice(0)) deliver(data);
+        });
+        frame.src = `${base}content?${generation}`;
+        document.body.append(frame);
+      }
+
+      const events = new EventSource(`${base}events`);
+      events.onmessage = ({ data }) => {
+        const event = JSON.parse(data);
+        switch (event.kind) {
+          case 'load':
+            load(event);
+            break;
+          case 'title':
+            document.title = event.title;
+            break;
+          case 'theme':
+            theme = event.theme;
+            paint();
+            break;
+          case 'message':
+            if (ready) deliver(event.data);
+            else queue.push(event.data);
+            break;
+          case 'closed':
+            events.close();
+            if (frame) frame.remove();
+            window.close();
+            break;
+        }
+      };
+    </script>
+  </body>
+</html>

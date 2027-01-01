@@ -39,6 +39,11 @@ install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
 install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
 install('status', env('OSSCODE_FIXTURE') .. '/../status')
 install('words', env('OSSCODE_FIXTURE') .. '/../words')
+local webviews = install('webviews', env('OSSCODE_FIXTURE') .. '/../webviews')
+vim.fn.mkdir(webviews .. '/media')
+for name in vim.fs.dir(env('OSSCODE_FIXTURE') .. '/../webviews/media') do
+  assert(vim.uv.fs_copyfile(env('OSSCODE_FIXTURE') .. '/../webviews/media/' .. name, webviews .. '/media/' .. name))
+end
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -213,7 +218,7 @@ vim.ui.select = function(items, opts, done)
   end
 end
 vim.cmd('OsscodeViews')
-check('the views are listed by their name, but those not to show', offered and #offered == 1 and offered[1]:find('Plants', 1, true) ~= nil, offered)
+check('the views are listed by their name, but those not to show', offered and #offered == 2 and offered[1]:find('Plants', 1, true) ~= nil and offered[2]:find('A view', 1, true) ~= nil, offered)
 local panel = vim.api.nvim_get_current_buf()
 local function shows(name, expected)
   local function lines()
@@ -305,6 +310,28 @@ status('hide')
 check('a hidden item is gone', vim.wait(5000, function()
   return bar.text() == ''
 end, 20), bar.text())
+
+-- Webviews, in the browser: Neovim answers `window/showDocument` itself.
+local opened = {}
+vim.ui.open = function(uri)
+  table.insert(opened, uri)
+  return { wait = function() return { code = 0 } end }
+end
+client:request_sync('workspace/executeCommand', { command = 'webviews.run', arguments = { 'open' } }, 30000)
+check('a webview opens in the browser', vim.wait(5000, function()
+  return #opened == 1
+end, 20) and opened[1]:find('^http://127%.0%.0%.1:%d+/%x+/$') ~= nil, opened)
+vim.ui.select = function(items, options, done)
+  for _, item in ipairs(items) do
+    if options.format_item(item):find('A view', 1, true) then
+      done(item)
+    end
+  end
+end
+vim.cmd('OsscodeViews')
+check('so does a view the extension draws', vim.wait(5000, function()
+  return #opened == 2
+end, 20), opened)
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

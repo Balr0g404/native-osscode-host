@@ -23,6 +23,7 @@
 pub mod decoration;
 pub mod status;
 pub mod tree;
+pub mod webview;
 
 pub use native_osscode_languages as languages;
 pub use native_osscode_theme as theme;
@@ -39,6 +40,7 @@ use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use status::{NoStatus, StatusHost};
 use std::path::Path;
 use tree::{NoTrees, TreeHost};
+use webview::{NoWebviews, WebviewHost};
 
 /// `vscode.commands`.
 pub trait CommandHost {
@@ -477,6 +479,10 @@ pub trait EditorHost {
     /// The panels extensions fill; ignored unless overridden.
     fn trees(&self) -> &dyn TreeHost {
         &NoTrees
+    }
+    /// Webviews; not shown unless overridden.
+    fn webviews(&self) -> &dyn WebviewHost {
+        &NoWebviews
     }
     /// The status bar and progress; ignored unless overridden.
     fn status(&self) -> &dyn StatusHost {
