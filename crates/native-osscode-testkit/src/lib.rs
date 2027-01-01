@@ -8,6 +8,7 @@ use futures::StreamExt;
 use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
 use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
+use native_osscode_api::status::{Progress, StatusHost, StatusItem};
 use native_osscode_api::theme::color_theme::ColorTheme;
 use native_osscode_api::theme::editor_theme::EditorTheme;
 use native_osscode_api::theme::file_icon_theme::FileIconTheme;
@@ -31,7 +32,7 @@ use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
 use native_osscode_platform::{NativePlatform, Platform};
 use native_osscode_runtime::{DenoRuntime, ExtensionRuntime, NodeRuntime, RuntimeKind, Storage};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -71,6 +72,9 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    status_items: RefCell<BTreeMap<String, StatusItem>>,
+    status_changes: Cell<usize>,
+    progress: RefCell<Vec<(String, Progress)>>,
     contexts: RefCell<BTreeMap<String, Option<serde_json::Value>>>,
     tree_views: RefCell<BTreeMap<String, TreeView>>,
     tree_changes: RefCell<Vec<(String, Option<Vec<TreeItem>>)>>,
@@ -158,6 +162,19 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// The status bar items shown now, and how many times one changed.
+    pub fn status_items(&self) -> (BTreeMap<String, StatusItem>, usize) {
+        (
+            self.status_items.borrow().clone(),
+            self.status_changes.get(),
+        )
+    }
+
+    /// The progress of tasks, in order, by key.
+    pub fn progress_reports(&self) -> Vec<(String, Progress)> {
+        self.progress.borrow().clone()
     }
 
     /// The keys extensions set with `setContext`, `None` once unset.
@@ -375,6 +392,23 @@ impl DecorationHost for TestEditor {
     }
 }
 
+impl StatusHost for TestEditor {
+    fn set_status_item(&self, key: &str, item: Option<&StatusItem>) {
+        self.status_changes.set(self.status_changes.get() + 1);
+        let mut items = self.status_items.borrow_mut();
+        match item {
+            Some(item) => items.insert(key.to_owned(), item.clone()),
+            None => items.remove(key),
+        };
+    }
+
+    fn progress(&self, key: &str, progress: &Progress) {
+        self.progress
+            .borrow_mut()
+            .push((key.to_owned(), progress.clone()));
+    }
+}
+
 impl TreeHost for TestEditor {
     fn update_tree_view(&self, view: &str, state: &TreeView) {
         self.tree_views
@@ -429,6 +463,10 @@ impl EditorHost for TestEditor {
     }
 
     fn trees(&self) -> &dyn TreeHost {
+        self
+    }
+
+    fn status(&self) -> &dyn StatusHost {
         self
     }
 

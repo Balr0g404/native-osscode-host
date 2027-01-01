@@ -549,32 +549,6 @@ module.exports = function createWindowApi(send, workspace) {
       return channel;
     },
 
-    // Both overloads: (alignment?, priority?) and (id, alignment?, priority?).
-    createStatusBarItem(idOrAlignment, alignmentOrPriority, priority) {
-      const named = typeof idOrAlignment === 'string';
-      return {
-        id: named ? idOrAlignment : undefined,
-        alignment: (named ? alignmentOrPriority : idOrAlignment) || StatusBarAlignment.Left,
-        priority: named ? priority : alignmentOrPriority,
-        name: undefined,
-        text: '',
-        tooltip: undefined,
-        color: undefined,
-        backgroundColor: undefined,
-        command: undefined,
-        visible: false,
-        show() {
-          this.visible = true;
-        },
-        hide() {
-          this.visible = false;
-        },
-        dispose() {
-          this.visible = false;
-        },
-      };
-    },
-
     createTextEditorDecorationType: (options) => decorations.createType(options),
     get activeTextEditor() {
       return activeTextEditor;

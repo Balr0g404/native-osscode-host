@@ -37,6 +37,12 @@ minor version may break the API or the protocol.
   included (`when::When`, `menus::Menus`). Over LSP, `osscode/treeMenu` gives
   the entries to show, and a view says whether it is `visible`. An editor that
   runs the `Hub` itself calls `Hub::declare` and `Hub::tree_menu`.
+- **The status bar and progress**: `window.createStatusBarItem`,
+  `setStatusBarMessage` and `withProgress` reach the editor, through
+  `EditorHost::status` or, over LSP, `osscode/statusItem` and LSP's own
+  `$/progress`, which can be cancelled. Nothing used to be shown. Neovim has
+  the items for its status line, and `:OsscodeStatus`.
+  `native_osscode_core::Notification` is no longer `Eq`.
 - The `setContext` command reaches the editor (`CommandHost::set_context`).
 
 ### Fixed

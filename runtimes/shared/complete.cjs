@@ -24,6 +24,7 @@ const classes = require('./classes.cjs');
 const createL10n = require('./l10n.cjs');
 const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
+const createStatus = require('./status.cjs');
 const createTrees = require('./trees.cjs');
 const addFiles = require('./files.cjs');
 const commandResult = require('./command-result.cjs');
@@ -326,6 +327,7 @@ module.exports.install = function install(api, internals) {
   // the rest is the editor's to run, or to say it has not got.
   const providerCommands = require('./provider-commands.cjs')(api);
   const trees = createTrees(send, api);
+  const status = createStatus(send, api);
   const runOwn = api.commands.executeCommand.bind(api.commands);
   api.commands.executeCommand = async (command, ...args) => {
     if (commands.has(command)) {
@@ -478,6 +480,7 @@ module.exports.install = function install(api, internals) {
       return picked && picked.folder;
     },
     ...trees.window,
+    ...status.window,
     createWebviewPanel(viewType, title, showOptions, options) {
       const received = new EventEmitter();
       const viewState = new EventEmitter();
@@ -648,5 +651,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, languageConfigurations, trees };
+  return { terminals, tasks, languageConfigurations, trees, status };
 };

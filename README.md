@@ -116,6 +116,7 @@ runtimes/
 ├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events, configuration, fs) both hosts load
 ├── shared/ask.cjs              Questions to the person or desktop (quick pick, dialogs, showTextDocument, openExternal)
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
+├── shared/status.cjs           Status bar items and `withProgress`
 ├── shared/trees.cjs            `window.createTreeView`, `registerTreeDataProvider`: the items of the panels extensions fill
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/storage.cjs         An extension's state and folders (`globalState`, `globalStorageUri`, ...), kept between runs

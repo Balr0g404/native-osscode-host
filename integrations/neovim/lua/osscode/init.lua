@@ -11,11 +11,13 @@
 -- the answer to `osscode/ask` (the questions extensions ask the person; see
 -- docs/EDITOR-PROTOCOL.md), the decorations extensions draw over the text,
 -- where the cursor is, a command palette for the extensions' commands
--- (:OsscodeCommands) and the panels they fill (:OsscodeViews).
+-- (:OsscodeCommands), the panels they fill (:OsscodeViews) and what they put in
+-- the status bar (:OsscodeStatus).
 
 local ask = require('osscode.ask')
 local decorations = require('osscode.decorations')
 local editors = require('osscode.editors')
+local status = require('osscode.status')
 local trees = require('osscode.trees')
 
 local M = {}
@@ -24,7 +26,7 @@ local config = {}
 
 function M.capabilities()
   local capabilities = vim.lsp.protocol.make_client_capabilities()
-  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true } })
+  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true, status = true } })
   capabilities.workspace = capabilities.workspace or {}
   capabilities.workspace.applyEdit = true
   return capabilities
@@ -42,6 +44,7 @@ function M.start(bufnr)
       ['osscode/ask'] = ask.handler,
       ['osscode/decorationType'] = decorations.on_type,
       ['osscode/decorations'] = decorations.on_ranges,
+      ['osscode/statusItem'] = status.on_item,
       ['osscode/treeView'] = trees.on_view,
       ['osscode/treeChanged'] = trees.on_changed,
       ['osscode/treeReveal'] = trees.on_reveal,
@@ -75,6 +78,7 @@ function M.setup(options)
   assert(config.server and config.runtime and config.extensions_dir, 'osscode: server, runtime and extensions_dir are needed')
   decorations.setup()
   editors.setup()
+  status.setup()
   trees.setup()
   vim.api.nvim_create_user_command('OsscodeCommands', M.commands, {})
   vim.api.nvim_create_autocmd('FileType', {

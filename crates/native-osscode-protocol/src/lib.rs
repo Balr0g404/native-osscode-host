@@ -176,6 +176,11 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         selected: Vec<String>,
     },
+    /// Request: the person picked a status bar item: run its command.
+    /// Answered by [`RuntimeMessage::CommandExecuted`].
+    ExecuteStatusItem { id: RequestId, key: String },
+    /// Notification: the person wants the task of this progress to end.
+    CancelProgress { key: String },
     /// Notification: what the person did to a tree view.
     TreeEvent { view: String, event: WireTreeEvent },
     /// Notification: the documents shown by the editor's visible text
@@ -300,6 +305,55 @@ pub struct WireMarkup {
     pub value: String,
     #[serde(default)]
     pub markdown: bool,
+}
+
+/// A `StatusBarItem` that is shown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WireStatusItem {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<WireMarkup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<WireDecorationColor>,
+    /// The id of a theme color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub left: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<f64>,
+}
+
+/// The progress of a task (`window.withProgress`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireProgress {
+    Begin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// `window`, `notification` or `source_control`.
+        location: String,
+        /// The view it is over, in place of `location`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+        #[serde(default)]
+        cancellable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percentage: Option<f64>,
+    },
+    Report {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percentage: Option<f64>,
+    },
+    End,
 }
 
 /// A tree view's own properties (`TreeView.title`...).
@@ -1429,6 +1483,15 @@ pub enum RuntimeMessage {
         uri: String,
         decorations: Vec<WireDecoration>,
     },
+    /// Notification: a status bar item as it is now; without `item`, it is
+    /// not shown any more.
+    SetStatusItem {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<WireStatusItem>,
+    },
+    /// Notification: `window.withProgress`.
+    Progress { key: String, progress: WireProgress },
     /// Notification: the extension has a tree view (`window.createTreeView`,
     /// `registerTreeDataProvider`), or changed its properties.
     UpdateTreeView { view: String, state: WireTreeView },
@@ -1570,6 +1633,8 @@ impl RuntimeMessage {
             | RuntimeMessage::CreateDecorationType { .. }
             | RuntimeMessage::RemoveDecorationType { .. }
             | RuntimeMessage::SetDecorations { .. }
+            | RuntimeMessage::SetStatusItem { .. }
+            | RuntimeMessage::Progress { .. }
             | RuntimeMessage::UpdateTreeView { .. }
             | RuntimeMessage::RemoveTreeView { .. }
             | RuntimeMessage::TreeChanged { .. }

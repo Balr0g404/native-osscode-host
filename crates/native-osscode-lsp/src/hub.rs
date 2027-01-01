@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
+use native_osscode_api::status::{Progress, StatusItem};
 use native_osscode_api::tree::{TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Selection, Uri, WorkspaceEdit};
@@ -26,6 +27,7 @@ use crate::convert;
 use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
+use crate::status::{self, StatusItems};
 use crate::trees::{self, TreeMenu, Trees};
 
 /// Messages waiting for the client to read them; a client further behind is
@@ -149,6 +151,11 @@ pub(crate) struct SessionHandle {
     draws_decorations: AtomicBool,
     /// The client said it shows tree views, and knows of those there are.
     shows_trees: AtomicBool,
+    /// The client said it shows status bar items, and knows of those there
+    /// are.
+    shows_status: AtomicBool,
+    /// The client said it shows progress (`window.workDoneProgress`).
+    pub(crate) shows_progress: AtomicBool,
     /// The client is gone: nothing is sent to it, and nobody waits for it.
     closed: AtomicBool,
     next_request: AtomicU64,
@@ -165,6 +172,8 @@ impl SessionHandle {
             can_ask: AtomicBool::new(false),
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
+            shows_status: AtomicBool::new(false),
+            shows_progress: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             waiting: Mutex::new(HashMap::new()),
@@ -194,6 +203,17 @@ impl SessionHandle {
         let message = answer.recv_timeout(timeout).ok();
         lock(&self.waiting).remove(&number);
         message?.get("result").cloned()
+    }
+
+    /// Asks the client something whose answer changes nothing.
+    fn request_and_forget(&self, method: &str, params: Value) {
+        let number = self.next_request.fetch_add(1, Ordering::Relaxed);
+        self.output.send(&json!({
+            "jsonrpc": "2.0",
+            "id": format!("{REQUEST_PREFIX}{number}"),
+            "method": method,
+            "params": params,
+        }));
     }
 
     /// The client left: whoever waits for one of its answers is told there is
@@ -259,6 +279,9 @@ pub struct Hosted {
 /// uri → (extension, collection) → diagnostics.
 type DiagnosticsByUri = HashMap<String, HashMap<(String, String), Vec<Diagnostic>>>;
 
+/// (extension, key) of the tasks under way → the clients that show them.
+type Tasks = HashMap<(String, String), Vec<Weak<SessionHandle>>>;
+
 #[derive(Default)]
 pub struct Hub {
     hosts: Mutex<Vec<Arc<Hosted>>>,
@@ -267,6 +290,8 @@ pub struct Hub {
     diagnostics: Mutex<DiagnosticsByUri>,
     decorations: Mutex<Decorations>,
     trees: Mutex<Trees>,
+    status: Mutex<StatusItems>,
+    progress: Mutex<Tasks>,
     /// What the client said last of its editors, for the extensions that
     /// start later.
     editors: Mutex<Editors>,
@@ -386,6 +411,20 @@ impl Hub {
         let mut trees = lock(&self.trees);
         for gone in trees.forget(id) {
             self.tell_trees("osscode/treeView", gone);
+        }
+        drop(trees);
+        let mut items = lock(&self.status);
+        for gone in items.forget(id) {
+            self.tell_status(gone);
+        }
+        drop(items);
+        let running: Vec<String> = lock(&self.progress)
+            .keys()
+            .filter(|(owner, _)| owner == id)
+            .map(|(_, key)| key.clone())
+            .collect();
+        for key in running {
+            self.progress(id, &key, &Progress::End);
         }
     }
 
@@ -810,6 +849,67 @@ impl Hub {
             session.output.notify("osscode/treeView", params);
         }
         session.shows_trees.store(true, Ordering::SeqCst);
+    }
+
+    /// Tells the clients that show status bar items.
+    fn tell_status(&self, params: Value) {
+        for session in lock(&self.sessions).iter().filter_map(Weak::upgrade) {
+            if session.shows_status.load(Ordering::SeqCst) {
+                session.output.notify("osscode/statusItem", params.clone());
+            }
+        }
+    }
+
+    /// A status bar item of extension `id` as it is now, or its end.
+    pub fn set_status_item(&self, id: &str, key: &str, item: Option<&StatusItem>) {
+        let mut items = lock(&self.status);
+        if let Some(params) = items.set(id, key, item) {
+            self.tell_status(params);
+        }
+    }
+
+    /// `session` shows status bar items from now on.
+    pub(crate) fn start_showing_status(&self, session: &SessionHandle) {
+        // Held, so that the client hears of each item once.
+        let items = lock(&self.status);
+        for params in items.all() {
+            session.output.notify("osscode/statusItem", params);
+        }
+        session.shows_status.store(true, Ordering::SeqCst);
+    }
+
+    /// The progress of a task of extension `id`, for the clients there are
+    /// when it begins.
+    pub fn progress(&self, id: &str, key: &str, progress: &Progress) {
+        let token = status::token(id, key);
+        let mut running = lock(&self.progress);
+        let task = (id.to_string(), key.to_string());
+        if let Progress::Begin { .. } = progress {
+            let clients: Vec<_> = lock(&self.sessions)
+                .iter()
+                .filter_map(Weak::upgrade)
+                .filter(|session| session.shows_progress.load(Ordering::SeqCst))
+                .collect();
+            for session in &clients {
+                // Clients take what follows without having answered.
+                session.request_and_forget(
+                    "window/workDoneProgress/create",
+                    json!({ "token": token }),
+                );
+            }
+            running.insert(task.clone(), clients.iter().map(Arc::downgrade).collect());
+        }
+        let value = status::progress_json(id, progress);
+        for session in running.get(&task).into_iter().flatten() {
+            if let Some(session) = session.upgrade() {
+                session
+                    .output
+                    .notify("$/progress", json!({ "token": token, "value": value }));
+            }
+        }
+        if *progress == Progress::End {
+            running.remove(&task);
+        }
     }
 
     pub(crate) fn host_of(&self, id: &str) -> Option<Arc<Hosted>> {

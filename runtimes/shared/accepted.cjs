@@ -72,13 +72,6 @@ module.exports = function addAccepted(api) {
   define('workspace', 'registerFileSystemProvider', () => new Disposable(() => {}));
   api.tasks = api.tasks || {};
 
-  // Runs the task now; progress is not shown. Resolves with its result, as
-  // VS Code's does.
-  define('window', 'withProgress', (options, task) => {
-    const source = new CancellationTokenSource();
-    return Promise.resolve(task({ report() {} }, source.token));
-  });
-
   for (const [name, value] of Object.entries({
     CancellationTokenSource,
     CancellationError,

@@ -21,6 +21,7 @@
 //! `ExtensionHost::provide_*`. `documents()` is still to come.
 
 pub mod decoration;
+pub mod status;
 pub mod tree;
 
 pub use native_osscode_languages as languages;
@@ -35,6 +36,7 @@ use native_osscode_theme::file_icon_theme::FileIconTheme;
 use native_osscode_theme::product_icon_theme::ProductIconTheme;
 use native_osscode_workspace::language::{Diagnostic, ProviderKind};
 use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
+use status::{NoStatus, StatusHost};
 use std::path::Path;
 use tree::{NoTrees, TreeHost};
 
@@ -455,6 +457,10 @@ pub trait EditorHost {
     /// The panels extensions fill; ignored unless overridden.
     fn trees(&self) -> &dyn TreeHost {
         &NoTrees
+    }
+    /// The status bar and progress; ignored unless overridden.
+    fn status(&self) -> &dyn StatusHost {
+        &NoStatus
     }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {

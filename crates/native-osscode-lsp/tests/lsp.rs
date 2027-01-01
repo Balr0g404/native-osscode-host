@@ -1278,3 +1278,70 @@ fn a_client_that_shows_trees_gets_their_items_and_says_what_the_person_does() {
     assert_eq!(missing["error"]["code"], -32602);
     client.finish();
 }
+
+#[test]
+fn a_client_shows_the_status_bar_and_the_progress_of_extensions() {
+    let capabilities = json!({
+        "window": { "workDoneProgress": true },
+        "experimental": { "osscode": { "status": true } },
+    });
+    let mut client = Client::start_with_capabilities("status", "status", capabilities);
+    let told = client.notification("osscode/statusItem");
+    assert_eq!(told["extension"], "native-osscode-host.status");
+    assert_eq!(
+        told["state"],
+        json!({
+            "text": "$(check) fine",
+            "name": "Main",
+            "tooltip": { "kind": "markdown", "value": "**all** fine" },
+            "color": { "theme": "charts.green" },
+            "command": "status.click",
+            "alignment": "right",
+            "priority": 10.5,
+        })
+    );
+    let run = |client: &mut Client, what: &str| {
+        let params = json!({ "command": "status.run", "arguments": [what] });
+        client.request("workspace/executeCommand", params)["result"].clone()
+    };
+    let clicked = client.request(
+        "osscode/statusExecute",
+        json!({ "extension": told["extension"], "item": told["item"] }),
+    );
+    assert_eq!(clicked["error"], Value::Null, "{clicked}");
+    assert_eq!(run(&mut client, "clicks"), json!(["me"]));
+    run(&mut client, "hide");
+    assert_eq!(
+        client.notification("osscode/statusItem")["state"],
+        Value::Null
+    );
+
+    run(&mut client, "start");
+    let begun = client.notification("$/progress");
+    assert_eq!(
+        begun["value"],
+        json!({
+            "kind": "begin",
+            "title": "Indexing",
+            "cancellable": true,
+            "message": "a.js",
+            "percentage": 25,
+        })
+    );
+    let created = client.notification("window/workDoneProgress/create");
+    assert_eq!(created["token"], begun["token"]);
+    client.notify(
+        "window/workDoneProgress/cancel",
+        json!({ "token": begun["token"] }),
+    );
+    client.notify(
+        "window/workDoneProgress/cancel",
+        json!({ "token": "another" }),
+    );
+    let ended = client.notification("$/progress");
+    assert_eq!(
+        (&ended["token"], &ended["value"]),
+        (&begun["token"], &json!({ "kind": "end" }))
+    );
+    client.finish();
+}
