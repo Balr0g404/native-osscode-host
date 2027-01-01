@@ -87,6 +87,10 @@ function activate(context) {
       return result;
     }),
 
+    commands.registerCommand('apiSurface.proposals', () => [
+      typeof vscode.TimelineItem,
+      typeof vscode.commands.registerDiffInformationCommand,
+    ]),
     commands.registerCommand('apiSurface.files', async () => {
       const root = scratch('files');
       fs.mkdirSync(path.join(root, 'src/deep'), { recursive: true });

@@ -1,0 +1,76 @@
+{
+  "name": "scm",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "enabledApiProposals": [
+    "timeline",
+    "diffCommand",
+    "scmActionButton",
+    "scmValidation@2"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "pen.run",
+        "title": "Pen: run"
+      },
+      {
+        "command": "pen.commit",
+        "title": "Commit"
+      },
+      {
+        "command": "pen.pull",
+        "title": "Pull"
+      },
+      {
+        "command": "pen.stage",
+        "title": "Stage"
+      },
+      {
+        "command": "pen.stageAll",
+        "title": "Stage All"
+      },
+      {
+        "command": "pen.open",
+        "title": "Open"
+      }
+    ],
+    "menus": {
+      "scm/title": [
+        {
+          "command": "pen.pull",
+          "when": "scmProvider == pen && scmProviderHasRootUri"
+        },
+        {
+          "command": "pen.commit",
+          "when": "scmProvider == git"
+        }
+      ],
+      "scm/resourceGroup/context": [
+        {
+          "command": "pen.stageAll",
+          "when": "scmResourceGroup == changes",
+          "group": "inline"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "pen.stage",
+          "when": "scmProvider == pen && scmResourceGroup == changes && scmResourceState == edited",
+          "group": "inline"
+        },
+        {
+          "command": "pen.open",
+          "when": "scmResourceState == new"
+        }
+      ]
+    }
+  }
+}

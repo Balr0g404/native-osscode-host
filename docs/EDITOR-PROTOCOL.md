@@ -334,6 +334,16 @@ extensions compute nothing until then.
 Limits the server keeps: texts are cut at 4096 characters, the children of an
 item at 1 MB, and there are at most 1024 views.
 
+### Source control
+
+What an extension lists as changes (`scm.createSourceControl`) is a tree view
+too, `osscode.scm`, with `scm` as its container: nothing more is needed to show
+it. Its first items are the source controls, and in each are the message, which
+the person writes when they run the item (`input_box`), the command that
+commits, then the groups of files. The menus extensions add to source control
+(`scm/title`, `scm/resourceGroup/context`, `scm/resourceState/context`) are
+those of the items. The view's `badge` counts the changes.
+
 ## 6. The status bar and progress
 
 **Progress** is LSP's own: a client that says `window.workDoneProgress` in its
@@ -579,12 +589,13 @@ Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
 ## 12. What this does not give an editor
 
-Source control, notebooks and custom editors are not
+Notebooks and custom editors are not
 reachable from here: they need a UI that the host has no way to hand to an
 editor yet. Webviews have VS Code's default dark colors, whatever the editor's
 theme, and are not restored when the editor starts again. Test coverage is not
 told, nor are tests run again as the code changes (`continuous`). Extensions are
 not told which thread or frame the person looks at while debugging
-(`debug.activeStackItem`), nor of breakpoints before a session has them. Nor are
+(`debug.activeStackItem`), nor of breakpoints before a session has them. The
+lines a source control says changed (`quickDiffProvider`) are not told. Nor are
 the texts shown in an empty tree view (`viewsWelcome`), drag and drop between
 items, and the menus an extension adds to other places than its tree views.

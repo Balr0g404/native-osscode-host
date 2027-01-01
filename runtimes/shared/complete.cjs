@@ -26,7 +26,9 @@ const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
 const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
+const addProposals = require('./proposed.cjs');
 const createDebug = require('./debug.cjs');
+const createScm = require('./scm.cjs');
 const createTesting = require('./testing.cjs');
 const createTrees = require('./trees.cjs');
 const createWebviews = require('./webviews.cjs');
@@ -278,6 +280,10 @@ module.exports.install = function install(api, internals) {
         if ((!answer || typeof answer.text !== 'string') && ONLY_SHOWS.has(command)) {
           return undefined;
         }
+        if (command === 'vscode.diff' && (!answer || typeof answer.text !== 'string')) {
+          // An editor that compares nothing still shows the file.
+          return api.commands.executeCommand('vscode.open', args[1]);
+        }
         if (!answer || typeof answer.text !== 'string') {
           throw new Error(`command '${command}' not found`);
         }
@@ -461,30 +467,7 @@ module.exports.install = function install(api, internals) {
     registerNotebookCellStatusBarItemProvider: disposable,
   };
 
-  api.scm = {
-    inputBox: { value: '', placeholder: '', enabled: true, visible: true },
-    createSourceControl(id, label, rootUri) {
-      return {
-        id,
-        label,
-        rootUri,
-        inputBox: { value: '', placeholder: '', enabled: true, visible: true },
-        count: undefined,
-        quickDiffProvider: undefined,
-        commitTemplate: undefined,
-        acceptInputCommand: undefined,
-        statusBarCommands: undefined,
-        createResourceGroup: (groupId, groupLabel) => ({
-          id: groupId,
-          label: groupLabel,
-          hideWhenEmpty: false,
-          resourceStates: [],
-          dispose: noop,
-        }),
-        dispose: noop,
-      };
-    },
-  };
+  api.scm = createScm(api);
 
   const testing = createTesting(send, api);
   api.tests = testing.tests;
@@ -513,6 +496,8 @@ module.exports.install = function install(api, internals) {
     registerMcpServerDefinitionProvider: disposable,
     onDidChangeChatModels: never(),
   };
+
+  addProposals(api, extensionDir);
 
   return { terminals, tasks, trees, status, testing, debug, webviews };
 };

@@ -124,6 +124,9 @@ impl Trees {
         let Some((_, menus)) = self.menus.get(extension) else {
             return Vec::new();
         };
+        if view == SOURCE_CONTROL {
+            return self.source_control_menu(menus, of);
+        }
         let (place, item, selected) = match of {
             TreeMenu::Title => ("view/title", None, 0),
             TreeMenu::Item { context, selected } => ("view/item/context", context, selected),
@@ -135,6 +138,53 @@ impl Trees {
             "listDoubleSelection" => Some((selected == 2).into()),
             _ => self.contexts.get(key),
         })
+    }
+
+    /// The menus of source control, whose view is made of `scm.cjs`'s items:
+    /// their context is their kind, then what conditions read (`scmMenus.ts`
+    /// in src/vs/workbench/contrib/scm/browser).
+    fn source_control_menu(&self, menus: &Menus, of: TreeMenu<'_>) -> Vec<MenuEntry> {
+        let TreeMenu::Item {
+            context: Some(context),
+            selected,
+        } = of
+        else {
+            return Vec::new();
+        };
+        let mut parts = context.split('\n');
+        let (kind, provider) = (parts.next(), parts.next());
+        let root = parts.next().filter(|root| !root.is_empty());
+        let (places, keys): (&[&str], [&str; 2]) = match kind {
+            Some("scmProvider") => (
+                &["scm/title", "scm/sourceControl"],
+                ["scmProviderContext", ""],
+            ),
+            Some("scmResourceGroup") => (
+                &["scm/resourceGroup/context"],
+                ["scmResourceGroup", "scmResourceGroupState"],
+            ),
+            Some("scmResourceState") => (
+                &["scm/resourceState/context"],
+                ["scmResourceGroup", "scmResourceState"],
+            ),
+            _ => return Vec::new(),
+        };
+        let values: Vec<&str> = parts.collect();
+        let lookup = |key: &str| match key {
+            "scmProvider" => provider.map(Value::from),
+            "scmProviderRootUri" => root.map(Value::from),
+            "scmProviderHasRootUri" => Some(root.is_some().into()),
+            "listMultiSelection" => Some((selected > 1).into()),
+            "listDoubleSelection" => Some((selected == 2).into()),
+            _ => match keys.iter().position(|each| *each == key) {
+                Some(at) => values.get(at).copied().map(Value::from),
+                None => self.contexts.get(key),
+            },
+        };
+        places
+            .iter()
+            .flat_map(|place| menus.entries(place, &lookup))
+            .collect()
     }
 
     pub(crate) fn menu_json(&self, extension: &str, entries: &[MenuEntry]) -> Value {
@@ -242,6 +292,9 @@ impl Trees {
     }
 }
 
+/// The view of the source controls of an extension (`scm.cjs`).
+const SOURCE_CONTROL: &str = "osscode.scm";
+
 /// Which menu of a tree view.
 #[derive(Debug, Clone, Copy)]
 pub enum TreeMenu<'a> {
@@ -294,7 +347,9 @@ fn view_json(extension: &str, view: &str, known: &Known) -> Value {
             ),
             (
                 "container",
-                declared.map(|declared| declared.container.clone()),
+                declared
+                    .map(|declared| declared.container.clone())
+                    .or_else(|| (view == SOURCE_CONTROL).then(|| json!({ "id": "scm" }))),
             ),
             (
                 "webview",
