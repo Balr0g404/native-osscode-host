@@ -30,13 +30,16 @@ use native_osscode_api::{
 use native_osscode_core::{ExtensionHost, HostError, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::NativePlatform;
-use native_osscode_runtime::{NodeRuntime, Storage};
+use native_osscode_runtime::{
+    DenoRuntime, ExtensionRuntime, NodeRuntime, Permissions, RuntimeKind, Storage,
+};
 use serde_json::{json, Value};
 
 use crate::convert;
 use crate::debug;
 use crate::framing::read_message;
 use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
+use crate::permissions::{may_apply, PermissionRules};
 use crate::status;
 use crate::testing;
 use crate::trees::{self, TreeMenu};
@@ -59,7 +62,10 @@ const REQUEST_FAILED: i64 = -32803;
 type Failure = (i64, String);
 
 pub struct ServerConfig {
-    /// The Node runtime script (`runtimes/node/host.js` of the host).
+    /// What runs the extensions: Node, or Deno.
+    pub runtime: RuntimeKind,
+    /// The script of that runtime (`runtimes/node/host.js` or
+    /// `runtimes/deno/host.js` of the host).
     pub runtime_script: PathBuf,
     /// Extension folders (each with its `package.json`). Those without code
     /// have no language features to offer and are skipped.
@@ -70,6 +76,9 @@ pub struct ServerConfig {
     pub workspace_trusted: bool,
     /// Where the extensions keep their state and files.
     pub storage: Storage,
+    /// What each extension may do: everything, by default. One whose limits
+    /// the runtime cannot enforce is not started.
+    pub permissions: PermissionRules,
 }
 
 /// What one extension's runtime does in the editor, as a standalone server
@@ -79,6 +88,8 @@ struct HubEditor {
     hub: Arc<Hub>,
     /// Where a question's answer goes, once the person gave it.
     host: std::sync::Weak<ExtensionHost>,
+    /// What it may do; `None` for everything.
+    permissions: Option<Permissions>,
 }
 
 impl PromptHost for HubEditor {
@@ -318,6 +329,15 @@ impl TreeHost for HubEditor {
 
 impl WorkspaceHost for HubEditor {
     fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+        if let Some(permissions) = &self.permissions {
+            if !may_apply(permissions, edit) {
+                eprintln!(
+                    "native-osscode-lsp: {} may not make the edit it asks for",
+                    self.extension
+                );
+                return EditOutcome::refused();
+            }
+        }
         self.hub.apply_edit(edit)
     }
 }
@@ -355,6 +375,24 @@ impl EditorHost for HubEditor {
     }
 }
 
+/// The runtime of an extension that may do `permissions`.
+fn runtime(config: &ServerConfig, permissions: Option<&Permissions>) -> Box<dyn ExtensionRuntime> {
+    let script = config.runtime_script.clone();
+    let storage = config.storage.clone();
+    if config.runtime == RuntimeKind::Deno {
+        let runtime = DenoRuntime::new(script).with_storage(storage);
+        return Box::new(match permissions {
+            Some(permissions) => runtime.with_permissions(permissions.clone()),
+            None => runtime,
+        });
+    }
+    let runtime = NodeRuntime::new(script).with_storage(storage);
+    Box::new(match permissions {
+        Some(permissions) => runtime.with_permissions(permissions.clone()),
+        None => runtime,
+    })
+}
+
 /// A server that runs the extensions itself, for one client at a time.
 pub struct Server {
     hub: Arc<Hub>,
@@ -365,8 +403,6 @@ impl Server {
     pub fn launch(config: &ServerConfig) -> Self {
         let hub = Hub::new();
         hub.set_workspace_trusted(config.workspace_trusted);
-        let runtime =
-            NodeRuntime::new(config.runtime_script.clone()).with_storage(config.storage.clone());
         for directory in &config.extensions {
             let manifest = match Manifest::load(directory) {
                 Ok(manifest) => manifest,
@@ -378,7 +414,9 @@ impl Server {
             if !manifest.has_code() {
                 continue;
             }
-            let launched = ExtensionHost::launch(&runtime, &NativePlatform, directory);
+            let permissions = config.permissions.of(manifest.id().as_str());
+            let runtime = runtime(config, permissions);
+            let launched = ExtensionHost::launch(&*runtime, &NativePlatform, directory);
             let (host, mut notifications) = match launched {
                 Ok(launched) => launched,
                 Err(error) => {
@@ -399,6 +437,7 @@ impl Server {
                 extension: manifest.id().to_string(),
                 hub: hub.clone(),
                 host: Arc::downgrade(&host),
+                permissions: permissions.cloned(),
             };
             let weak = Arc::downgrade(&host);
             std::thread::spawn(move || {

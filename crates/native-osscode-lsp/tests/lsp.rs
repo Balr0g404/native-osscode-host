@@ -112,18 +112,23 @@ impl Client {
 
     /// The server, serving the extension in `directory` and `others`.
     fn spawn_with(directory: PathBuf, others: &[PathBuf]) -> Self {
+        let others: Vec<&OsStr> = others
+            .iter()
+            .flat_map(|other| [OsStr::new("--extension"), other.as_os_str()])
+            .collect();
+        Self::spawn_given(&directory, &others)
+    }
+
+    /// The server with more `arguments`, serving the extension in `directory`.
+    fn spawn_given(directory: &Path, arguments: &[&OsStr]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
             .arg("--runtime")
             .arg(host_root().join("runtimes/node/host.js"))
             .arg("--extension")
-            .arg(&directory)
+            .arg(directory)
             .arg("--storage-dir")
             .arg(directory.join(".storage"))
-            .args(
-                others
-                    .iter()
-                    .flat_map(|other| [OsStr::new("--extension"), other.as_os_str()]),
-            )
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -145,7 +150,7 @@ impl Client {
             messages,
             next_id: 0,
             pending: Vec::new(),
-            directory,
+            directory: directory.to_path_buf(),
             apply_edits: false,
             asked_to_apply: Vec::new(),
             answers: Vec::new(),
@@ -2042,4 +2047,91 @@ fn source_control_is_a_tree_view_with_its_menus() {
         expected.map(|(label, menu)| (label.to_string(), menu.to_string()))
     );
     client.finish();
+}
+
+/// `--permissions`: the runtime holds the extension to its limits, and the
+/// server the edits it asks the editor to make.
+fn a_limited_extension_stays_within_its_permissions(tag: &str, network: bool, runtime: &[&OsStr]) {
+    let directory = extension_of(tag, "permissions");
+    let work = directory.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::write(directory.join("secret"), "secret").unwrap();
+    let rules = directory.join("rules.json");
+    std::fs::write(
+        &rules,
+        json!({
+            "default": "all",
+            "Native-OSSCode-Host.Permissions": { "write": [work], "network": network },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut arguments = vec![OsStr::new("--permissions"), rules.as_os_str()];
+    arguments.extend(runtime);
+    let mut client = Client::spawn_given(&directory, &arguments);
+    client.apply_edits = true;
+    client.request(
+        "initialize",
+        json!({ "capabilities": { "workspace": { "applyEdit": true } } }),
+    );
+    client.notify("initialized", json!({}));
+    let mut attempt = |what: &str, path: PathBuf| {
+        let answer = client.request(
+            "workspace/executeCommand",
+            json!({ "command": "permissions.try", "arguments": [what, path] }),
+        );
+        answer["result"].clone()
+    };
+    assert_eq!(attempt("edit", work.join("new")), json!({ "done": true }));
+    assert_eq!(
+        attempt("edit", directory.join("new")),
+        json!({ "done": false })
+    );
+    let written = attempt("write", work.join("file"));
+    assert_eq!(written, json!({ "done": null }));
+    let refused = attempt("write", directory.join("file"));
+    assert!(refused.get("refused").is_some(), "{refused}");
+    let refused = attempt("run", PathBuf::new());
+    assert!(refused.get("refused").is_some(), "{refused}");
+}
+
+#[test]
+fn a_limited_extension_stays_within_its_permissions_in_node() {
+    // Not every Node can deny the network.
+    a_limited_extension_stays_within_its_permissions("permissions-node", true, &[]);
+}
+
+#[test]
+fn a_limited_extension_stays_within_its_permissions_in_deno() {
+    if Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipped: no deno");
+        return;
+    }
+    let script = host_root().join("runtimes/deno/host.js");
+    let runtime = [
+        OsStr::new("--deno"),
+        OsStr::new("--runtime"),
+        script.as_os_str(),
+    ];
+    a_limited_extension_stays_within_its_permissions("permissions-deno", false, &runtime);
+}
+
+/// Extensions never start with more than what was meant.
+#[test]
+fn rules_that_are_not_understood_stop_the_server() {
+    let directory = extension_of("permissions-bad", "permissions");
+    let rules = directory.join("rules.json");
+    std::fs::write(&rules, r#"{ "default": { "reed": [] } }"#).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
+        .arg("--runtime")
+        .arg(host_root().join("runtimes/node/host.js"))
+        .arg("--permissions")
+        .arg(&rules)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(error.contains("reed"), "{error}");
+    std::fs::remove_dir_all(&directory).ok();
 }

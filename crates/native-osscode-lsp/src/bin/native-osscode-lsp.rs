@@ -4,10 +4,10 @@
 use std::io::{self, BufReader};
 use std::path::PathBuf;
 
-use native_osscode_lsp::{Server, ServerConfig, Storage};
+use native_osscode_lsp::{PermissionRules, RuntimeKind, Server, ServerConfig, Storage};
 
 fn usage() -> ! {
-    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--extension <folder>]... [--extensions-dir <folder of extensions>] [--untrusted] [--storage-dir <folder>]\n       native-osscode-lsp --connect <socket of a program that runs the extensions>");
+    eprintln!("usage: native-osscode-lsp --runtime <runtimes/node/host.js> [--deno] [--extension <folder>]... [--extensions-dir <folder of extensions>] [--untrusted] [--storage-dir <folder>] [--permissions <file>]\n       native-osscode-lsp --connect <socket of a program that runs the extensions>");
     std::process::exit(2);
 }
 
@@ -17,6 +17,8 @@ fn main() {
     let mut extensions = Vec::new();
     let mut workspace_trusted = true;
     let mut storage = Storage::default();
+    let mut kind = RuntimeKind::Node;
+    let mut permissions = PermissionRules::default();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         let mut value = || {
@@ -34,6 +36,16 @@ fn main() {
             // Where extensions keep their state, instead of the person's
             // data directory.
             "--storage-dir" => storage = Storage::Directory(value()),
+            // The script of `--runtime` is for Deno.
+            "--deno" => kind = RuntimeKind::Deno,
+            // What each extension may do.
+            "--permissions" => {
+                let file = value();
+                permissions = PermissionRules::load(&file).unwrap_or_else(|error| {
+                    eprintln!("native-osscode-lsp: {}: {error}", file.display());
+                    std::process::exit(1);
+                });
+            }
             "--extensions-dir" => {
                 let directory = value();
                 let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -70,10 +82,12 @@ fn main() {
         usage()
     };
     let server = Server::launch(&ServerConfig {
+        runtime: kind,
         runtime_script,
         extensions,
         workspace_trusted,
         storage,
+        permissions,
     });
     if let Err(error) = server.serve(BufReader::new(io::stdin().lock()), Box::new(io::stdout())) {
         eprintln!("native-osscode-lsp: {error}");

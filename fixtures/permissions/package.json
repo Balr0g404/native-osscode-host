@@ -1,0 +1,22 @@
+{
+  "name": "permissions",
+  "displayName": "Permissions",
+  "description": "Fixture: an extension that tries what it is asked to, and tells whether the runtime let it.",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.0.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "*"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "permissions.try",
+        "title": "Permissions: Try"
+      }
+    ]
+  }
+}

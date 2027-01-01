@@ -1,6 +1,9 @@
 use native_osscode_api::MessageSeverity;
-use native_osscode_core::HostError;
-use native_osscode_testkit::launch_fixture;
+use native_osscode_core::{ExtensionHost, HostError};
+use native_osscode_platform::NativePlatform;
+use native_osscode_runtime::Permissions;
+use native_osscode_testkit::{launch_fixture, node_runtime, TestHost};
+use std::path::Path;
 
 /// End-to-end scenario (docs/PLAN.md §29): a real Hello World VS Code extension,
 /// run under the Node runtime, driven through `ExtensionHost` into the Rust
@@ -65,4 +68,27 @@ fn dropping_the_host_does_not_leak_the_runtime() {
         "node runtime {pid} still running after drop"
     );
     let _ = pid;
+}
+
+/// Tests run in the folder of their crate.
+#[test]
+fn an_extension_folder_can_be_relative() {
+    for (runtime, limited) in [
+        (node_runtime(), false),
+        (
+            node_runtime().with_permissions(Permissions {
+                network: true,
+                ..Permissions::default()
+            }),
+            true,
+        ),
+    ] {
+        let directory = Path::new("../../fixtures/hello-world");
+        let (host, notifications) =
+            ExtensionHost::launch(&runtime, &NativePlatform, directory).expect("launch");
+        let mut host = TestHost::new(host, notifications);
+        host.activate()
+            .unwrap_or_else(|error| panic!("limited: {limited}: {error}"));
+        host.shutdown().expect("shutdown");
+    }
 }

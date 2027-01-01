@@ -27,13 +27,21 @@ if (!extensionDir) {
   process.exit(1);
 }
 
+// An error for the log. Node does not say in the message what it refused to an
+// extension with limited permissions.
+function describe(error) {
+  const text = error && error.stack ? error.stack : String(error);
+  const refused = error && error.code === 'ERR_ACCESS_DENIED' && error.resource;
+  return refused ? `${text}\n    refused: ${refused}` : text;
+}
+
 // What extension code throws without catching, or rejects without handling,
 // is logged and the host goes on, as VS Code's extension host does.
 process.on('unhandledRejection', (reason) => {
-  process.stderr.write(`unhandled rejection: ${reason && reason.stack ? reason.stack : reason}\n`);
+  process.stderr.write(`unhandled rejection: ${describe(reason)}\n`);
 });
 process.on('uncaughtException', (error) => {
-  process.stderr.write(`uncaught exception: ${error && error.stack ? error.stack : error}\n`);
+  process.stderr.write(`uncaught exception: ${describe(error)}\n`);
 });
 
 const commands = new Map();
@@ -204,13 +212,13 @@ async function deactivate() {
       await extensionModule.deactivate();
     }
   } catch (error) {
-    process.stderr.write(`deactivate() failed: ${error && error.stack ? error.stack : error}\n`);
+    process.stderr.write(`deactivate() failed: ${describe(error)}\n`);
   }
   for (const subscription of extensionContext.subscriptions.splice(0)) {
     try {
       subscription.dispose();
     } catch (error) {
-      process.stderr.write(`dispose() failed: ${error && error.stack ? error.stack : error}\n`);
+      process.stderr.write(`dispose() failed: ${describe(error)}\n`);
     }
   }
 }
@@ -329,7 +337,7 @@ rl.on('line', (line) => {
   handleMessage(message).catch((error) => {
     // The wire carries the message; the stack goes to stderr, for whoever
     // runs the extension to read.
-    process.stderr.write(`${message.type} failed: ${error && error.stack ? error.stack : error}\n`);
+    process.stderr.write(`${message.type} failed: ${describe(error)}\n`);
     respond(message.id, {
       type: 'error',
       message: error && error.message ? error.message : String(error),

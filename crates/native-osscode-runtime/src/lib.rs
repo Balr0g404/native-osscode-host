@@ -5,9 +5,11 @@
 
 mod deno;
 mod node;
+mod permissions;
 
 pub use deno::DenoRuntime;
 pub use node::NodeRuntime;
+pub use permissions::{Access, Permissions};
 
 use native_osscode_platform::{self as platform, Os, Platform};
 use native_osscode_protocol::{HostMessage, RuntimeMessage, Transport};
@@ -449,6 +451,12 @@ pub enum LaunchError {
         kind: RuntimeKind,
         os: Os,
     },
+    /// The runtime cannot hold the extension to its [`Permissions`], so it
+    /// was not started.
+    CannotEnforce {
+        kind: RuntimeKind,
+        what: String,
+    },
     Io(io::Error),
 }
 
@@ -460,6 +468,12 @@ impl fmt::Display for LaunchError {
             }
             LaunchError::UnsupportedPlatform { kind, os } => {
                 write!(f, "{kind} runtime is not supported on {os:?}")
+            }
+            LaunchError::CannotEnforce { kind, what } => {
+                write!(
+                    f,
+                    "{kind} cannot enforce the extension's permissions: {what}"
+                )
             }
             LaunchError::Io(error) => write!(f, "failed to launch runtime: {error}"),
         }
