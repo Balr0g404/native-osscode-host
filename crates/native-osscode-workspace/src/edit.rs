@@ -168,6 +168,22 @@ impl WorkspaceEdit {
         });
     }
 
+    /// A new file with `contents` in it.
+    pub fn create_file_with(
+        &mut self,
+        uri: Uri,
+        contents: impl Into<String>,
+        overwrite: bool,
+        ignore_if_exists: bool,
+    ) {
+        self.file_operations.push(FileOperation::Create {
+            uri,
+            overwrite,
+            ignore_if_exists,
+            contents: Some(contents.into()),
+        });
+    }
+
     pub fn delete_file(&mut self, uri: Uri, recursive: bool, ignore_if_not_exists: bool) {
         self.file_operations.push(FileOperation::Delete {
             uri,

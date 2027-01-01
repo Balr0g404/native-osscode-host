@@ -122,6 +122,18 @@ function activate(context) {
       edit.insert(document.uri, new vscode.Position(0, 0), String(text));
       return { applied: await workspace.applyEdit(edit) };
     }),
+    // Creates, renames and deletes files around the document, through the editor.
+    commands.registerCommand('languageFeatures.files', async (contents) => {
+      const document = workspace.textDocuments[0].uri;
+      const beside = (name) => vscode.Uri.joinPath(document, '..', name);
+      const edit = new vscode.WorkspaceEdit();
+      edit.createFile(beside('new.txt'), { overwrite: true, contents: Buffer.from(contents) });
+      edit.insert(document, new vscode.Position(0, 0), 'moved ');
+      edit.renameFile(document, beside('moved.txt'));
+      edit.insert(beside('other.txt'), new vscode.Position(0, 0), 'see moved.txt ');
+      edit.deleteFile(beside('old'), { recursive: true });
+      return { applied: await workspace.applyEdit(edit) };
+    }),
     // Asks the person three things, through the editor.
     commands.registerCommand('languageFeatures.ask', async () => {
       const name = await vscode.window.showInputBox({ prompt: 'Name?' });

@@ -214,7 +214,6 @@ fn a_session_goes_through_what_the_extension_says(runtime: &dyn ExtensionRuntime
         "active Mine",
         "> initialize",
         "< initialize",
-        "< initialized",
         "> launch",
         "< output",
         "custom steps/launched",
@@ -227,6 +226,8 @@ fn a_session_goes_through_what_the_extension_says(runtime: &dyn ExtensionRuntime
         "active undefined",
         "terminated Mine",
     ];
+    // It crosses `launch` on the way: either may be first.
+    assert!(heard.iter().any(|one| one == "< initialized"), "{heard:#?}");
     let mut rest = heard.iter();
     for each in expected {
         assert!(

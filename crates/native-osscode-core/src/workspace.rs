@@ -105,7 +105,16 @@ pub fn workspace_edit(wire: &WireWorkspaceEdit) -> Result<WorkspaceEdit, String>
                 uri: target,
                 overwrite,
                 ignore_if_exists,
-            } => edit.create_file(uri(target)?, *overwrite, *ignore_if_exists),
+                contents,
+            } => match contents {
+                Some(contents) => edit.create_file_with(
+                    uri(target)?,
+                    contents.clone(),
+                    *overwrite,
+                    *ignore_if_exists,
+                ),
+                None => edit.create_file(uri(target)?, *overwrite, *ignore_if_exists),
+            },
             WireFileOperation::Delete {
                 uri: target,
                 recursive,

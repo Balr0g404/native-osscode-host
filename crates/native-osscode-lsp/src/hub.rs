@@ -148,6 +148,8 @@ pub(crate) struct SessionHandle {
     /// The client said it applies the edits a server sends it
     /// (`workspace.applyEdit` in its capabilities).
     pub(crate) can_apply_edit: AtomicBool,
+    /// The file operations it makes as part of an edit.
+    pub(crate) file_operations: Mutex<convert::FileOperations>,
     /// The client said it answers `osscode/ask` (the person's questions).
     pub(crate) can_ask: AtomicBool,
     /// The client said it draws decorations, and knows of those there are:
@@ -190,6 +192,7 @@ impl SessionHandle {
             output,
             client_uris: Arc::new(ClientUris::default()),
             can_apply_edit: AtomicBool::new(false),
+            file_operations: Mutex::default(),
             can_ask: AtomicBool::new(false),
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
@@ -723,7 +726,9 @@ impl Hub {
         let Some(session) = target else {
             return EditOutcome::refused();
         };
-        let Some(json) = convert::workspace_edit_json(edit, &|uri| session.client_uris.text(uri))
+        let supported = *lock(&session.file_operations);
+        let Some(json) =
+            convert::workspace_edit_json(edit, supported, &|uri| session.client_uris.text(uri))
         else {
             return EditOutcome::refused();
         };

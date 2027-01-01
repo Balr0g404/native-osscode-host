@@ -92,6 +92,10 @@ minor version may break the API or the protocol.
 
 ### Fixed
 
+- LSP: the edits, actions and renames of extensions that create, rename or
+  delete files are sent to the clients that make them
+  (`workspace.workspaceEdit.resourceOperations`). They used to be dropped for
+  all. The contents given to `WorkspaceEdit.createFile` are no longer lost.
 - `workspace.fs.readFile` gives a `Buffer`, as VS Code does. Extensions that
   call its `toString()`, as the Go extension on `go.mod`, got numbers.
 - `vscode.diff` opens the changed file in an editor that compares none; it was
