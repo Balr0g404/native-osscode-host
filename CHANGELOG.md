@@ -56,6 +56,12 @@ minor version may break the API or the protocol.
   the items for its status line, and `:OsscodeStatus`.
   `native_osscode_core::Notification` is no longer `Eq`.
 - The `setContext` command reaches the editor (`CommandHost::set_context`).
+- **Webviews**: `window.createWebviewPanel` and `registerWebviewViewProvider`
+  show their pages, with their files, messages, state and command links. They
+  used to be objects nothing displayed. The new crate `native-osscode-webview`
+  serves each on a local address, which the LSP server has the client open in
+  the browser (`window/showDocument`) or gives to an editor that has a web
+  engine (`osscode/webview`). Embedders implement `EditorHost::webviews`.
 
 ### Fixed
 

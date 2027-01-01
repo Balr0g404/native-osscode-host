@@ -28,6 +28,9 @@ opens one on the left: `<CR>` expands an item or runs its command, `x` checks
 it, `m` opens its menu and `M` the panel's, `K` shows its tooltip, `q` closes
 the panel. Icons are not drawn.
 
+Webviews (the pages extensions draw) open in the browser, as do the views that
+are webviews when `:OsscodeViews` opens them.
+
 `require('osscode.status').text()` is what extensions put in the status bar, for
 a status line, and `:OsscodeStatus` runs the command of an item. Their progress
 is in `vim.lsp.status()`.

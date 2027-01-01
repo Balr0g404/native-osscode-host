@@ -47,8 +47,12 @@ concept of this library.
   or any server speaking its API.
 - **Linux, Windows and macOS**, all three in CI.
 
-Not there yet: WebViews, debugging, SCM and notebooks exist only as objects
-nothing displays; no sandbox or per-extension permissions; publisher
+- **Webviews**, each served on a local address: in the editor if it has a web
+  engine, in the browser otherwise, with nothing to write for an LSP client
+  that supports `window/showDocument`.
+
+Not there yet: debugging, SCM, tests, notebooks and custom editors exist only
+as objects nothing displays; no sandbox or per-extension permissions; publisher
 signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
 design and the roadmap (§29 says where each milestone stands).
 
@@ -99,6 +103,7 @@ crates/
 ├── native-osscode-theme      Color, file icon and product icon themes → editor-agnostic data, `theme-preview` CLI
 ├── native-osscode-testkit    TestEditor: recording EditorHost used in end-to-end tests
 ├── native-osscode-vsix       VSIX: validate, safely extract, install, classify
+├── native-osscode-webview    Serves an extension's webview on a local address, for a browser or a web engine
 └── native-osscode-workspace  Uri, Position, Range, TextDocument, WorkspaceEdit, DocumentStore, diagnostics and provider data (M10–M11)
 
 benchmarks/                   `compare`: Node vs Deno startup and memory (M4);
@@ -118,11 +123,12 @@ runtimes/
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
 ├── shared/status.cjs           Status bar items and `withProgress`
 ├── shared/trees.cjs            `window.createTreeView`, `registerTreeDataProvider`: the items of the panels extensions fill
+├── shared/webviews.cjs         `window.createWebviewPanel`, `registerWebviewViewProvider`: the pages extensions draw
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/storage.cjs         An extension's state and folders (`globalState`, `globalStorageUri`, ...), kept between runs
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
 ├── shared/complete.cjs         The rest of the surface: terminals as headless shells, tasks, l10n, authentication, the editor's own
-│                               commands, and the subsystems the editor shows nothing of (webviews, SCM, tests,
+│                               commands, and the subsystems the editor shows nothing of (SCM, tests,
 │                               debug, notebooks, chat) as working objects no one sees. Uses files.cjs, tasks.cjs, l10n.cjs,
 │                               authentication.cjs, classes.cjs, glob.cjs, settings-defaults.cjs, command-result.cjs, stdio.cjs
 ├── shared/vendor/vscode-uri/   `vscode.Uri`: vscode-uri 3.2.0, unmodified (M13)
@@ -294,7 +300,7 @@ scope resolution, and checked against VS Code's own `vscode.d.ts` (pinned in
 axes separate — API coverage, runtimes, platforms (including the targets of
 shipped `.node` binaries), contributions, blockers, analysis confidence —
 and its status favours critical dependencies over a global score: an
-extension that registers a formatter or creates a WebView the host cannot
+extension that registers a debugger or a custom editor the host cannot
 provide is `PARTIAL / BLOCKED` whatever its coverage; so is one the host
 can never activate, one depending on built-in VS Code extensions, or one
 using proposed APIs. Code the analysis cannot see — worker scripts, child
@@ -307,7 +313,7 @@ Declarative extensions — themes, icon themes, languages, grammars,
 snippets — come out `COMPATIBLE`: the host loads them natively (below).
 Extensions with code mostly come out `PARTIAL`: the shim covers the
 `vscode` API they call (the report counts it), but the subsystems an
-editor would have to draw — WebViews, debugging, SCM — are only
+editor would have to draw — debugging, SCM, notebooks — are only
 accepted, so the report never claims more than that. Runtime
 observation (§12 C) comes with the compatibility database (M20).
 

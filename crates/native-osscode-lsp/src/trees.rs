@@ -37,6 +37,8 @@ struct Known {
 }
 
 struct Declared {
+    /// The extension draws it: it is no tree.
+    webview: bool,
     name: String,
     container: Value,
     when: Option<When>,
@@ -45,8 +47,8 @@ struct Declared {
 }
 
 impl Trees {
-    /// What an extension's manifest says of its views and their menus. Those
-    /// it draws itself (webviews) are left out. What to tell the clients.
+    /// What an extension's manifest says of its views and their menus. What
+    /// to tell the clients.
     pub(crate) fn declare(
         &mut self,
         extension: &str,
@@ -59,10 +61,11 @@ impl Trees {
             extension.to_string(),
             (directory.to_path_buf(), Menus::new(manifest)),
         );
-        for view in manifest.views().iter().filter(|view| !view.webview) {
+        for view in &manifest.views() {
             // One that cannot be read is no condition, as in VS Code.
             let when = view.when.as_deref().and_then(When::parse);
             let declared = Declared {
+                webview: view.webview,
                 name: view.name.clone(),
                 container: json!({
                     "id": view.container.id,
@@ -218,6 +221,20 @@ impl Trees {
             .collect()
     }
 
+    /// The extension that draws the view with this id.
+    pub(crate) fn drawn_by(&self, view: &str) -> Option<String> {
+        self.views
+            .iter()
+            .find(|((_, id), known)| {
+                id == view
+                    && known
+                        .declared
+                        .as_ref()
+                        .is_some_and(|declared| declared.webview)
+            })
+            .map(|((extension, _), _)| extension.clone())
+    }
+
     pub(crate) fn all(&self) -> Vec<Value> {
         let all = self.views.iter();
         all.map(|((owner, view), known)| view_json(owner, view, known))
@@ -278,6 +295,12 @@ fn view_json(extension: &str, view: &str, known: &Known) -> Value {
             (
                 "container",
                 declared.map(|declared| declared.container.clone()),
+            ),
+            (
+                "webview",
+                declared
+                    .is_some_and(|declared| declared.webview)
+                    .then_some(true.into()),
             ),
             (
                 "visible",

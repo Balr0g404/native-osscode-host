@@ -863,17 +863,19 @@ The same policy on the three OSes as far as possible.
 
 The IDE never uses a WebView as its foundation.
 
-Extensions that officially need a WebView may later use:
+Extensions that need a WebView get one the IDE can show without having a web
+engine: `native-osscode-webview` serves it on a local address.
 
 ```text
 extension
    ↓
-isolated WebView
+local address, one per WebView
    ↓
-native panel
+the editor's web engine, or the person's browser
 ```
 
-Late and optional support.
+Not done yet: custom editors, serializers (`registerWebviewPanelSerializer`),
+and the editor's theme (the pages have VS Code's default dark colors).
 
 ---
 

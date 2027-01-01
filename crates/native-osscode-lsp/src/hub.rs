@@ -30,6 +30,7 @@ use crate::framing::frame;
 use crate::server::Session;
 use crate::status::{self, StatusItems};
 use crate::trees::{self, TreeMenu, Trees};
+use crate::webviews::Webviews;
 
 /// Messages waiting for the client to read them; a client further behind is
 /// not reading, and the messages are dropped.
@@ -155,6 +156,13 @@ pub(crate) struct SessionHandle {
     /// The client said it shows status bar items, and knows of those there
     /// are.
     shows_status: AtomicBool,
+    /// The client said it shows webviews itself.
+    pub(crate) shows_webviews: AtomicBool,
+    /// The client lists the views extensions draw: it shows webviews, or has
+    /// them opened in the browser.
+    pub(crate) lists_webviews: AtomicBool,
+    /// The client said it opens documents (`window/showDocument`).
+    pub(crate) shows_documents: AtomicBool,
     /// The client said it takes language configurations, and knows of those
     /// there are.
     takes_languages: AtomicBool,
@@ -177,6 +185,9 @@ impl SessionHandle {
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
+            shows_webviews: AtomicBool::new(false),
+            lists_webviews: AtomicBool::new(false),
+            shows_documents: AtomicBool::new(false),
             takes_languages: AtomicBool::new(false),
             shows_progress: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -299,6 +310,7 @@ pub struct Hub {
     decorations: Mutex<Decorations>,
     trees: Mutex<Trees>,
     status: Mutex<StatusItems>,
+    pub(crate) webviews: Mutex<Webviews>,
     /// (extension, key) → what the clients were told of it.
     languages: Mutex<BTreeMap<(String, String), Value>>,
     progress: Mutex<Tasks>,
@@ -428,6 +440,10 @@ impl Hub {
             self.tell_status(gone);
         }
         drop(items);
+        let webviews = lock(&self.webviews).keys_of(id);
+        for key in webviews {
+            self.close_webview(id, &key);
+        }
         let configured: Vec<(String, Value)> = lock(&self.languages)
             .iter()
             .filter(|((owner, _), _)| owner == id)
@@ -542,6 +558,16 @@ impl Hub {
             hosts
         };
         if self.host_for_command(command).is_none() {
+            // `<view>.focus`, a command VS Code makes for each view.
+            let drawn_by = command
+                .strip_suffix(".focus")
+                .and_then(|view| Some((view, lock(&self.trees).drawn_by(view)?)));
+            if let Some((view, owner)) = drawn_by {
+                if let Some(hosted) = self.host_of(&owner) {
+                    hosted.open_webview_view(view).await?;
+                    return Ok(Some(Value::Null));
+                }
+            }
             let event = ActivationEvent::OnCommand(command.to_string());
             for hosted in others() {
                 // Asked before it is waited for: an extension that is
@@ -874,10 +900,13 @@ impl Hub {
 
     /// Tells the clients that show tree views.
     fn tell_trees(&self, method: &str, params: Value) {
+        // A view that is no tree is for who can show it.
+        let drawn = params["state"]["webview"] == true;
         let sessions: Vec<_> = lock(&self.sessions)
             .iter()
             .filter_map(Weak::upgrade)
             .filter(|session| session.shows_trees.load(Ordering::SeqCst))
+            .filter(|session| !drawn || session.lists_webviews.load(Ordering::SeqCst))
             .collect();
         for session in sessions {
             session.output.notify(method, params.clone());
@@ -919,10 +948,60 @@ impl Hub {
     pub(crate) fn start_showing_trees(&self, session: &SessionHandle) {
         // Held, so that the client hears of each view once.
         let trees = lock(&self.trees);
+        let lists_webviews = session.lists_webviews.load(Ordering::SeqCst);
         for params in trees.all() {
-            session.output.notify("osscode/treeView", params);
+            if lists_webviews || params["state"]["webview"] != true {
+                session.output.notify("osscode/treeView", params);
+            }
         }
         session.shows_trees.store(true, Ordering::SeqCst);
+    }
+
+    /// Tells the clients that show webviews. Whether there are any.
+    pub(crate) fn tell_webviews(&self, method: &str, params: &Value) -> bool {
+        let sessions: Vec<_> = lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|session| session.shows_webviews.load(Ordering::SeqCst))
+            .collect();
+        for session in &sessions {
+            session.output.notify(method, params.clone());
+        }
+        !sessions.is_empty()
+    }
+
+    /// `session` shows webviews from now on.
+    pub(crate) fn start_showing_webviews(&self, session: &SessionHandle) {
+        // Held, so that the client hears of each one once.
+        let webviews = lock(&self.webviews);
+        for params in webviews.all() {
+            session.output.notify("osscode/webview", params);
+        }
+        session.shows_webviews.store(true, Ordering::SeqCst);
+    }
+
+    /// Has a client open `uri` in the person's browser. Whether one can.
+    pub(crate) fn open_in_browser(&self, uri: &str) -> bool {
+        let session = lock(&self.sessions)
+            .iter()
+            .rev()
+            .filter_map(Weak::upgrade)
+            .find(|session| !session.is_closed() && session.shows_documents.load(Ordering::SeqCst));
+        if let Some(session) = &session {
+            session.request_and_forget(
+                "window/showDocument",
+                json!({ "uri": uri, "external": true }),
+            );
+        }
+        session.is_some()
+    }
+
+    /// Something the person may want to know of, in the client's log.
+    pub(crate) fn log(&self, extension: &str, message: &str) {
+        self.broadcast(
+            "window/logMessage",
+            &json!({ "type": 2, "message": format!("{extension}: {message}") }),
+        );
     }
 
     /// Tells the clients that show status bar items.

@@ -14,8 +14,8 @@ const { killGroup, trackGroup } = require('./process-groups.cjs');
 //   `l10n`, `authentication`, `tasks`, terminals as headless shells, a test
 //   controller's bookkeeping...).
 // * Accepted: it exists so that an extension starts and its own logic keeps
-//   working, but nothing is shown by the editor (webviews, SCM, debug,
-//   notebooks, chat): the objects work, no one sees them.
+//   working, but nothing is shown by the editor (SCM, debug, notebooks,
+//   chat): the objects work, no one sees them.
 // * Absent: anything else; calling it throws.
 
 const childProcess = require('child_process');
@@ -27,6 +27,7 @@ const createTasks = require('./tasks.cjs');
 const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
 const createTrees = require('./trees.cjs');
+const createWebviews = require('./webviews.cjs');
 const addFiles = require('./files.cjs');
 const { commandResult } = require('./command-result.cjs');
 
@@ -244,7 +245,7 @@ function createTestController(send, id, label) {
 // ---------------------------------------------------------------- installer
 
 module.exports.install = function install(api, internals) {
-  const { send, commands, asker } = internals;
+  const { send, commands, asker, extensionDir } = internals;
   const { workspace, window } = api;
   const activeEditor = () => window.activeTextEditor;
 
@@ -329,6 +330,7 @@ module.exports.install = function install(api, internals) {
   const providerCommands = require('./provider-commands.cjs')(api);
   const trees = createTrees(send, api);
   const status = createStatus(send, api);
+  const webviews = createWebviews(send, api, { extensionDir });
   const runOwn = api.commands.executeCommand.bind(api.commands);
   api.commands.executeCommand = async (command, ...args) => {
     if (commands.has(command)) {
@@ -356,7 +358,7 @@ module.exports.install = function install(api, internals) {
         return undefined;
       }
       default: {
-        const focused = trees.focus(String(command));
+        const focused = trees.focus(String(command)) || webviews.focus(String(command));
         if (focused) {
           return focused;
         }
@@ -488,40 +490,7 @@ module.exports.install = function install(api, internals) {
     },
     ...trees.window,
     ...status.window,
-    createWebviewPanel(viewType, title, showOptions, options) {
-      const received = new EventEmitter();
-      const viewState = new EventEmitter();
-      const disposed = new EventEmitter();
-      return {
-        viewType,
-        title,
-        iconPath: undefined,
-        options: options || {},
-        viewColumn: undefined,
-        active: false,
-        visible: false,
-        webview: {
-          html: '',
-          options:
-            (options && {
-              enableScripts: options.enableScripts,
-              enableCommandUris: options.enableCommandUris,
-            }) ||
-            {},
-          cspSource: 'native-osscode:',
-          asWebviewUri: (uri) => uri,
-          postMessage: () => Promise.resolve(false),
-          onDidReceiveMessage: received.event,
-        },
-        onDidChangeViewState: viewState.event,
-        onDidDispose: disposed.event,
-        reveal: noop,
-        dispose() {
-          disposed.fire(undefined);
-        },
-      };
-    },
-    registerWebviewViewProvider: disposable,
+    ...webviews.window,
     registerWebviewPanelSerializer: disposable,
     registerCustomEditorProvider: disposable,
     registerFileDecorationProvider: disposable,
@@ -658,5 +627,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, trees, status };
+  return { terminals, tasks, trees, status, webviews };
 };

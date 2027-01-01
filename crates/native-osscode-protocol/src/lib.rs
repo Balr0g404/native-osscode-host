@@ -184,6 +184,20 @@ pub enum HostMessage {
     ExecuteStatusItem { id: RequestId, key: String },
     /// Notification: the person wants the task of this progress to end.
     CancelProgress { key: String },
+    /// Request: the person wants to see a view the extension draws itself
+    /// (`registerWebviewViewProvider`): its webview is made if it is not
+    /// there, and revealed. Answered by [`RuntimeMessage::CommandExecuted`].
+    ResolveWebviewView { id: RequestId, view: String },
+    /// Notification: a webview's document sent a message, as JSON.
+    WebviewMessage { key: String, message: String },
+    /// Notification: whether the person sees a webview, and works in it.
+    WebviewState {
+        key: String,
+        visible: bool,
+        active: bool,
+    },
+    /// Notification: the person closed a webview.
+    CloseWebview { key: String },
     /// Notification: what the person did to a tree view.
     TreeEvent { view: String, event: WireTreeEvent },
     /// Notification: the documents shown by the editor's visible text
@@ -308,6 +322,40 @@ pub struct WireMarkup {
     pub value: String,
     #[serde(default)]
     pub markdown: bool,
+}
+
+/// A webview's properties, without its document.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWebview {
+    pub view_type: String,
+    #[serde(default)]
+    pub title: String,
+    /// The view it fills; absent for a panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    #[serde(default)]
+    pub scripts: bool,
+    #[serde(default)]
+    pub forms: bool,
+    /// The commands its `command:` links may run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_uris: Option<Vec<String>>,
+    /// They may run any.
+    #[serde(default)]
+    pub all_command_uris: bool,
+    /// Paths of the folders it may load files from.
+    #[serde(default)]
+    pub roots: Vec<String>,
+}
+
+/// What a [`RuntimeMessage::WebviewText`] is a part of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebviewText {
+    /// The webview's document.
+    Html,
+    /// A message to it: JSON.
+    Message,
 }
 
 /// What a word is in a language: a JavaScript regular expression.
@@ -1510,6 +1558,28 @@ pub enum RuntimeMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         configuration: Option<serde_json::Value>,
     },
+    /// Notification: a webview as it is now; without `webview`, it is
+    /// closed.
+    SetWebview {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        webview: Option<WireWebview>,
+    },
+    /// Notification: a part of a webview's document or of a message to it:
+    /// either may be longer than a line may be.
+    WebviewText {
+        key: String,
+        what: WebviewText,
+        text: String,
+        /// The text is whole with this part.
+        last: bool,
+    },
+    /// Notification: the extension wants a webview seen.
+    RevealWebview {
+        key: String,
+        #[serde(default)]
+        preserve_focus: bool,
+    },
     /// Notification: a status bar item as it is now; without `item`, it is
     /// not shown any more.
     SetStatusItem {
@@ -1661,6 +1731,9 @@ impl RuntimeMessage {
             | RuntimeMessage::RemoveDecorationType { .. }
             | RuntimeMessage::SetDecorations { .. }
             | RuntimeMessage::SetLanguageConfiguration { .. }
+            | RuntimeMessage::SetWebview { .. }
+            | RuntimeMessage::WebviewText { .. }
+            | RuntimeMessage::RevealWebview { .. }
             | RuntimeMessage::SetStatusItem { .. }
             | RuntimeMessage::Progress { .. }
             | RuntimeMessage::UpdateTreeView { .. }

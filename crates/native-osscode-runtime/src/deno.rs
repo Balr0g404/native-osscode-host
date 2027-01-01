@@ -233,7 +233,7 @@ mod tests {
             PlatformSupport::Untested
         );
         assert!(capabilities.supports_api("commands.registerCommand"));
-        assert!(!capabilities.supports_api("window.createWebviewPanel"));
+        assert!(!capabilities.supports_api("tests.createTestController"));
     }
 
     #[test]

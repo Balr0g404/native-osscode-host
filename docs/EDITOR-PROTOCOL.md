@@ -403,7 +403,55 @@ patterns are JavaScript regular expressions, a text or
 language, part by part. The files themselves are not sent: an editor reads them
 in the extension's folder (`contributes.languages`).
 
-## 8. A plugin, step by step
+## 8. Webviews
+
+The server serves each webview at an address of its own on this machine,
+`http://127.0.0.1:<port>/<secret>/`. The page there does all of it: the
+extension's document, its files, the messages both ways, its state. An editor
+only has to show the address.
+
+**In the browser.** A client that says `window.showDocument.support` in its
+capabilities, as LSP has it, is asked to open the address with
+`window/showDocument` and `"external": true`. Nothing else is needed. Closing
+the tab closes the webview; a link in a webview comes the same way.
+
+**In the editor**, when it has a web engine: opt in with
+`capabilities.experimental.osscode.webviews = true`. The server then sends
+`osscode/webview` instead when a webview opens or changes its title, and with
+`"state": null` when it is gone; those there are already come right after
+`initialized`:
+
+```json
+{
+  "extension": "mhutchie.git-graph",
+  "webview": "1",
+  "state": {
+    "title": "Git Graph",
+    "viewType": "git-graph",
+    "url": "http://127.0.0.1:38601/50a03a9b744a1c78…/"
+  }
+}
+```
+
+`state.view` is there when the webview is the content of a view rather than a
+panel: it has the view's id. `osscode/webviewReveal`, `{ "extension",
+"webview", "preserveFocus" }`, asks to bring one to the front. Say what the
+person does with `osscode/didChangeWebview`, either
+`{ "extension", "webview", "closed": true }` or
+`{ "extension", "webview", "visible", "active" }`.
+
+**Views.** The views extensions draw come among the tree views, with
+`"webview": true` in their state, to a client that opted in to `trees` and to
+`webviews`, or to `"webviews": "browser"`, which lists them and keeps opening
+webviews in the browser. Such a view has no items: when the person opens it,
+send the request `osscode/webviewOpen`, `{ "extension", "view" }`, and its
+webview comes. A client with neither runs the command `<view>.focus`, which
+the server lists with the others.
+
+An address is a secret: who knows it reads the webview and speaks to the
+extension in its place. Do not log it. At most 64 webviews are open at once.
+
+## 9. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -413,7 +461,9 @@ in the extension's folder (`contributes.languages`).
 3. Apply `workspace/applyEdit` (declare it) and `window/showMessage`.
 4. Say which editor is active, and draw the decorations, the tree views and the
    status bar items if the editor can.
-5. List the server's commands (`executeCommandProvider.commands`) in the
+5. Say `window.showDocument.support` and open what is asked: webviews show in
+   the browser.
+6. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
 The tests in `crates/native-osscode-lsp/tests/lsp.rs` are a working client: a
@@ -421,9 +471,11 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 9. What this does not give an editor
+## 10. What this does not give an editor
 
-Webviews, the debugger, source control and notebooks are not reachable from
-here: they need a UI that the host has no way to hand to an editor yet. Nor are
+The debugger, source control, tests, notebooks and custom editors are not
+reachable from here: they need a UI that the host has no way to hand to an
+editor yet. Webviews have VS Code's default dark colors, whatever the editor's
+theme, and are not restored when the editor starts again. Nor are
 the texts shown in an empty tree view (`viewsWelcome`), drag and drop between
 items, and the menus an extension adds to other places than its tree views.

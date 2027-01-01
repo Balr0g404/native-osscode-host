@@ -225,9 +225,15 @@ local function view_menu(view)
   end)
 end
 
--- Shows a view in a window on the left, and returns the window.
+-- Shows a view in a window on the left, and returns the window. A webview has
+-- none.
 function M.open(key)
   local view = assert(views[key], 'osscode: no view ' .. key)
+  if view.state.webview then
+    -- The extension draws it: Neovim opens it in the browser when it is there.
+    client():request('osscode/webviewOpen', params_of(view), failed)
+    return
+  end
   local window = window_of(view)
   if window then
     vim.api.nvim_set_current_win(window)
