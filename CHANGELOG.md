@@ -85,6 +85,10 @@ minor version may break the API or the protocol.
   Open VSX): its changes, staging, commits and branches, in the source control
   view. The proposed APIs it needs are there for the extensions that enable them
   (`enabledApiProposals`), and for no other.
+- **Signatures of Open VSX are checked**: an extension is not installed unless
+  it has the signature the registry publishes for it. `Installed::signing_key`
+  says with which key, and `install_signed` can refuse what has no signature.
+  `Installed::signature_checked` used to be always `false`.
 
 ### Fixed
 

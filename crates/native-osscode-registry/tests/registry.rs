@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use native_osscode_manifest::ProductVersion;
 use native_osscode_registry::{
-    install, ExtensionDetails, ExtensionRef, HttpError, HttpGet, InstallError, Limits, OpenVsx,
-    Platform, RegistryError, ReleaseQuery, SearchQuery, VersionSelector,
+    install, install_signed, ExtensionDetails, ExtensionRef, HttpError, HttpGet, InstallError,
+    Limits, OpenVsx, Platform, RegistryError, Release, ReleaseQuery, SearchQuery, SignatureError,
+    Unsigned, VersionSelector,
 };
 use native_osscode_vsix::{IfInstalled, Installer};
 use serde_json::{json, Value};
@@ -868,6 +869,104 @@ fn a_download_that_does_not_match_its_checksum_installs_nothing() {
     );
     assert_eq!(leftovers(&extensions), 0, "nothing was installed");
     assert_eq!(leftovers(&scratch), 0, "the download does not stay");
+}
+
+/// The archive Open VSX makes of a signature of `signed`, by a key of `seed`,
+/// and that key.
+fn signature_of(signed: &[u8], seed: u8) -> (Vec<u8>, Vec<u8>) {
+    let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([seed; 32]));
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    archive.start_file(".signature.manifest", options).unwrap();
+    std::io::Write::write_all(&mut archive, b"{}").unwrap();
+    archive.start_file(".signature.sig", options).unwrap();
+    std::io::Write::write_all(&mut archive, &pair.sk.sign(signed, None)[..]).unwrap();
+    (
+        archive.finish().unwrap().into_inner(),
+        pair.pk.to_pem().into_bytes(),
+    )
+}
+
+#[test]
+fn a_signature_is_checked_against_the_download() {
+    let routes = Routes::default();
+    let (registry, base) = registry(&routes);
+    let vsix = catppuccin_release_routes(&routes, &base);
+    let dir = TempDir::new("signed");
+    let (installer, extensions, scratch) = installer(&dir);
+    let mut release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
+    let install = |release: &Release, unsigned| {
+        install_signed(
+            &registry,
+            &installer,
+            &scratch,
+            release,
+            IfInstalled::Replace,
+            unsigned,
+        )
+    };
+    // No key: as if it were not signed.
+    let refused = install(&release, Unsigned::Refuse).unwrap_err();
+    assert!(matches!(refused, InstallError::NotSigned), "{refused}");
+
+    release.public_key_url = Some(format!("{base}/key"));
+    let archive = "/files/Catppuccin.catppuccin-vsc-3.19.0.sigzip";
+    let (good, key) = signature_of(&vsix, 1);
+    let (of_another_file, _) = signature_of(b"another file", 1);
+    let (by_another_key, _) = signature_of(&vsix, 2);
+    for (signature, key, mismatch) in [
+        (&of_another_file, &key, true),
+        (&by_another_key, &key, true),
+        (&b"not a zip".to_vec(), &key, false),
+        (&good, &b"not a key".to_vec(), false),
+    ] {
+        routes.bytes(archive, signature.clone());
+        routes.bytes("/key", key.clone());
+        let error = install(&release, Unsigned::Accept).unwrap_err();
+        let InstallError::Signature(reason) = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(*reason == SignatureError::Mismatch, mismatch, "{error}");
+    }
+    assert_eq!(leftovers(&extensions), 0, "nothing was installed");
+    assert_eq!(leftovers(&scratch), 0, "the download does not stay");
+
+    routes.bytes(archive, good);
+    routes.bytes("/key", key);
+    let installed = install(&release, Unsigned::Refuse).unwrap();
+    assert!(installed.signature_checked);
+    assert_eq!(installed.signing_key.map(|key| key.len()), Some(64));
+}
+
+/// What Open VSX itself published, so that the format is theirs and not ours.
+#[test]
+fn a_signature_of_open_vsx_is_read() {
+    let routes = Routes::default();
+    let (registry, base) = registry(&routes);
+    let vsix = catppuccin_release_routes(&routes, &base);
+    routes.bytes(
+        "/files/Catppuccin.catppuccin-vsc-3.19.0.sigzip",
+        fixture("Catppuccin.catppuccin-vsc-3.19.0.sigzip"),
+    );
+    routes.bytes("/key", fixture("open-vsx.pem"));
+    let dir = TempDir::new("openvsx");
+    let (installer, _, scratch) = installer(&dir);
+    let mut release = registry
+        .release(&query("Catppuccin.catppuccin-vsc"))
+        .unwrap();
+    release.public_key_url = Some(format!("{base}/key"));
+    let installed = install(
+        &registry,
+        &installer,
+        &scratch,
+        &release,
+        IfInstalled::Replace,
+    )
+    .unwrap();
+    assert_eq!(installed.sha256, sha256(&vsix));
+    assert!(installed.signature_checked);
 }
 
 #[test]

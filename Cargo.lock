@@ -149,6 +149,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
+
+[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -181,6 +187,15 @@ name = "dragonbox_ecma"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd8e701084c37e7ef62d3f9e453b618130cbc0ef3573847785952a3ac3f746bf"
+
+[[package]]
+name = "ed25519-compact"
+version = "2.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "635a2c55660028df17abb43c09bcf7b7e04cad40f7cd4c6faf2f5edc8b0b7843"
+dependencies = [
+ "ct-codecs",
+]
 
 [[package]]
 name = "either"
@@ -581,11 +596,13 @@ dependencies = [
 name = "native-osscode-registry"
 version = "0.1.0"
 dependencies = [
+ "ed25519-compact",
  "native-osscode-manifest",
  "native-osscode-vsix",
  "serde",
  "serde_json",
  "sha2",
+ "zip",
 ]
 
 [[package]]

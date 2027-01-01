@@ -34,3 +34,7 @@ under Node: YAML on its own (diagnostics, formatting), ESLint against
 
 To check a package against the registry, compare its `sha256sum` with the
 `files.sha256` link of the API address above.
+
+`Catppuccin.catppuccin-vsc-3.19.0.sigzip` is the signature Open VSX publishes for
+that package (`files.signature` of the API), and `open-vsx.pem` the key it was
+made with (`files.publicKey`).

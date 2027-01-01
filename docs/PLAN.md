@@ -959,7 +959,7 @@ Where each milestone stands:
 | M13 Code-OSS Extension Host | In part: `vscode-uri` and VS Code's `extHostTypes` are reused, the rest of the shim is our own |
 | M14 Edge.js evaluation | Not started |
 | M15–M18 Zed adapter, Extension Manager | In part, in [Codoxa](https://github.com/Balr0g404/codoxa), a proof of concept |
-| M19 Registry | Done: Open VSX or any server speaking its API; publisher signatures not verified yet |
+| M19 Registry | Done: Open VSX or any server speaking its API; the registry's signature is checked |
 | M20 Compatibility Database | Not started |
 | M21 Permissions / sandbox | Not started: extensions run with the person's full rights |
 | M22 Runtime selection | Not started |

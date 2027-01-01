@@ -126,6 +126,7 @@ fn catppuccin_is_downloaded_verified_and_installed() {
         installed.sha256
     );
     assert_eq!(installed.sha256.len(), 64);
+    assert!(installed.signature_checked);
     assert!(installed.extension.location.join("package.json").is_file());
     assert_eq!(std::fs::read_dir(dir.join("downloads")).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).ok();

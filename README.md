@@ -43,8 +43,8 @@ concept of this library.
   a proof-of-concept fork of Zed, plugs the crates in directly: extensions
   view, palette, themes, formatting, language features, prompts. It is the
   worked example for `EditorHost`.
-- **Registry:** search, download (SHA-256 checked) and install from Open VSX
-  or any server speaking its API.
+- **Registry:** search, download (SHA-256 and signature checked) and install from
+  Open VSX or any server speaking its API.
 - **Linux, Windows and macOS**, all three in CI.
 
 - **Webviews**, each served on a local address: in the editor if it has a web
@@ -59,9 +59,8 @@ concept of this library.
   menus. VS Code's own Git extension (`vscode.git` on Open VSX) runs in it.
 
 Not there yet: notebooks and custom editors exist only as objects nothing
-displays; no sandbox or per-extension permissions; publisher
-signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
-design and the roadmap (§29 says where each milestone stands).
+displays; no sandbox or per-extension permissions. [docs/PLAN.md](docs/PLAN.md)
+is the design and the roadmap (§29 says where each milestone stands).
 
 This project is not affiliated with or endorsed by Microsoft. "Visual Studio
 Code" and "VS Code" are trademarks of Microsoft Corporation; this project
