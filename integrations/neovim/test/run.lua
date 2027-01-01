@@ -25,11 +25,16 @@ end
 
 -- A copy of the fixture as an installed extension; it starts with the editor.
 local root = vim.fn.tempname()
-local extension = root .. '/extensions/fixture.language-features'
-vim.fn.mkdir(extension, 'p')
-for _, name in ipairs({ 'extension.js', 'package.json' }) do
-  vim.uv.fs_copyfile(env('OSSCODE_FIXTURE') .. '/' .. name, extension .. '/' .. name)
+local function install(name, from)
+  local extension = root .. '/extensions/fixture.' .. name
+  vim.fn.mkdir(extension, 'p')
+  for _, file in ipairs({ 'extension.js', 'package.json' }) do
+    assert(vim.uv.fs_copyfile(from .. '/' .. file, extension .. '/' .. file))
+  end
+  return extension
 end
+local extension = install('language-features', env('OSSCODE_FIXTURE'))
+install('decorations', env('OSSCODE_FIXTURE') .. '/../decorations')
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -104,6 +109,50 @@ local function nothing(value)
   return value == nil or value == vim.NIL
 end
 check('dismissed questions leave the extension with nothing', result and nothing(result.name) and nothing(result.pick) and nothing(result.button), result)
+
+-- What an extension draws over the active buffer, and nowhere once cleared.
+vim.cmd('edit ' .. root .. '/b.txt')
+vim.bo.filetype = 'plaintext'
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'nothing', 'é TODO this' })
+osscode.start(vim.api.nvim_get_current_buf())
+local function marks()
+  local found = {}
+  for name, namespace in pairs(vim.api.nvim_get_namespaces()) do
+    if name:find('^osscode/') then
+      vim.list_extend(found, vim.api.nvim_buf_get_extmarks(0, namespace, 0, -1, { details = true }))
+    end
+  end
+  return found
+end
+local function run(command)
+  return client:request_sync('workspace/executeCommand', { command = 'decorations.' .. command, arguments = {} }, 30000)
+end
+vim.wait(1000)
+run('decorate')
+vim.wait(5000, function()
+  return #marks() == 4
+end, 20)
+local todo, after
+for _, mark in ipairs(marks()) do
+  local details = mark[4]
+  if details.sign_text then
+    todo = mark
+  elseif details.virt_text and details.virt_text[1][1] == 'first' then
+    after = mark
+  end
+end
+check('a range is decorated, in bytes', todo and todo[2] == 1 and todo[3] == 3 and todo[4].end_col == 7, marks())
+local look = todo and todo[4].hl_group and vim.api.nvim_get_hl(0, { name = todo[4].hl_group }) or {}
+check('it has the color, the weight and the underline', look.bg and look.bold and look.underline, look)
+check('the text after a line is drawn at its end', after and after[2] == 1 and after[3] == 12, marks())
+vim.api.nvim_buf_set_lines(0, 0, 0, false, { 'a new first line' })
+check('the range follows the text', vim.iter(marks()):any(function(mark)
+  return mark[4].sign_text and mark[2] == 2
+end), marks())
+run('clear')
+check('cleared decorations are gone', vim.wait(5000, function()
+  return #marks() == 0
+end, 20), marks())
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then
