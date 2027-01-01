@@ -1588,13 +1588,16 @@ mod tests {
     #[test]
     fn registering_what_the_host_cannot_host_blocks() {
         // docs/PLAN.md §14: high coverage does not help if the core feature is
-        // a custom editor or source control.
+        // a custom editor or a notebook.
         for (api, capability) in [
             (
                 "v.window.registerCustomEditorProvider('p', {})",
                 Capability::WebView,
             ),
-            ("v.scm.createSourceControl('c', 'l')", Capability::Scm),
+            (
+                "v.notebooks.createNotebookController('c', 't', 'l')",
+                Capability::Notebook,
+            ),
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Partial, "{api}");
@@ -1614,6 +1617,7 @@ mod tests {
             "v.window.registerWebviewViewProvider('p', {})",
             "v.tests.createTestController('c', 'l')",
             "v.debug.registerDebugConfigurationProvider('x', {})",
+            "v.scm.createSourceControl('c', 'l')",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Compatible, "{api}");

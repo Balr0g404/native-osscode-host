@@ -249,7 +249,7 @@ mod tests {
             PlatformSupport::Untested
         );
         assert!(capabilities.supports_api("commands.registerCommand"));
-        assert!(!capabilities.supports_api("scm.createSourceControl"));
+        assert!(!capabilities.supports_api("notebooks.createNotebookController"));
     }
 
     #[test]

@@ -183,6 +183,6 @@ mod tests {
             assert_eq!(capabilities.platform_support(os), PlatformSupport::Tested);
         }
         assert!(capabilities.supports_api("commands.registerCommand"));
-        assert!(!capabilities.supports_api("scm.createSourceControl"));
+        assert!(!capabilities.supports_api("notebooks.createNotebookController"));
     }
 }

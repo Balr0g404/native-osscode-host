@@ -329,6 +329,12 @@ module.exports = function createTrees(send, api) {
       }
       if (command !== undefined && command !== null) {
         const elements = selected.map((each) => this.nodes.get(each)).filter(Boolean);
+        if (this.options.argumentsOf) {
+          const chosen = elements.map((each) => each.element);
+          const args = this.options.argumentsOf(node.element, chosen);
+          await api.commands.executeCommand(command, ...args);
+          return;
+        }
         await api.commands.executeCommand(
           command,
           node.element,
@@ -338,7 +344,9 @@ module.exports = function createTrees(send, api) {
       }
       if (!node.item.command) await this.resolve(handle);
       const own = node.item.command;
-      if (own && own.command) {
+      if (own && own.run) {
+        await own.run(); // one of this runtime's own (scm.cjs)
+      } else if (own && own.command) {
         await api.commands.executeCommand(own.command, ...(own.arguments || []));
       }
     }

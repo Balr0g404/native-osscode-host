@@ -77,6 +77,10 @@ minor version may break the API or the protocol.
   used to accept everything and do nothing. With nvim-dap, the Neovim
   integration has an adapter for each. Under Deno, an extension that declares a
   debugger may use the network of this machine (`127.0.0.1`), and only it.
+- **Source control**: what `scm.createSourceControl` lists is a tree view,
+  `osscode.scm`, in any editor that shows them, with the message, the command
+  that commits, and the menus `scm/title`, `scm/resourceGroup/context` and
+  `scm/resourceState/context`. It used to be an object nothing displayed.
 
 ### Fixed
 

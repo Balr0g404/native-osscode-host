@@ -123,6 +123,7 @@ pub const SHIM_APIS: &[&str] = &[
     "window.createTextEditorDecorationType",
     "window.createWebviewPanel",
     "tests.createTestController",
+    "scm.createSourceControl",
     "debug.registerDebugConfigurationProvider",
     "debug.registerDebugAdapterDescriptorFactory",
     "debug.registerDebugAdapterTrackerFactory",

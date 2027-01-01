@@ -1914,3 +1914,61 @@ fn a_client_that_debugs_starts_the_sessions_of_extensions() {
     }
     client.finish();
 }
+
+#[test]
+fn source_control_is_a_tree_view_with_its_menus() {
+    let mut client = Client::start_with_capabilities(
+        "scm",
+        "scm",
+        json!({ "experimental": { "osscode": { "trees": true } } }),
+    );
+    let state = tree_view(&mut client, "osscode.scm", |state| {
+        state["badge"]["value"] == 2
+    });
+    assert_eq!(state["container"], json!({ "id": "scm" }));
+    assert_eq!(state["title"], "Source Control");
+
+    let of = json!({ "extension": "native-osscode-host.scm", "view": "osscode.scm" });
+    let mut level = Vec::new();
+    let mut seen = Vec::new();
+    for deeper in 0..3 {
+        let mut params = of.clone();
+        if deeper > 0 {
+            let last: &Value = level.last().unwrap();
+            params["item"] = last["handle"].clone();
+        }
+        let found = client.request("osscode/treeChildren", params)["result"].clone();
+        level = found.as_array().unwrap_or(&Vec::new()).clone();
+        seen.extend(level.iter().cloned());
+    }
+    let mut menus = Vec::new();
+    for item in &seen {
+        let mut params = of.clone();
+        params["item"] = item["handle"].clone();
+        params["context"] = item["context"].clone();
+        let menu = client.request("osscode/treeMenu", params)["result"].clone();
+        let titles: Vec<_> = menu
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["title"].as_str().unwrap().to_string())
+            .collect();
+        menus.push((
+            item["label"].as_str().unwrap().to_string(),
+            titles.join(","),
+        ));
+    }
+    let expected = [
+        ("Pen", "Pull"),
+        ("Message", ""),
+        ("Commit", ""),
+        ("Changes", "Stage All"),
+        ("a.txt", "Stage"),
+        ("b.txt", "Open"),
+    ];
+    assert_eq!(
+        menus,
+        expected.map(|(label, menu)| (label.to_string(), menu.to_string()))
+    );
+    client.finish();
+}
