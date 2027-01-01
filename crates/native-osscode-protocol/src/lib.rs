@@ -71,6 +71,9 @@ pub enum HostMessage {
     /// false`). Replaces the previous ones; the runtime layers them over the
     /// defaults of the extension's `contributes.configuration`.
     Configuration { values: serde_json::Value },
+    /// Notification: what a word is in languages the extension declares (the
+    /// `wordPattern` of their configuration files).
+    WordPatterns { patterns: Vec<WireWordPattern> },
     /// Notification: whether the person trusts the workspace (VS Code's
     /// Workspace Trust). Until the first one arrives the runtime reports a
     /// trusted workspace. After that, only `false` → `true` is honoured
@@ -305,6 +308,15 @@ pub struct WireMarkup {
     pub value: String,
     #[serde(default)]
     pub markdown: bool,
+}
+
+/// What a word is in a language: a JavaScript regular expression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWordPattern {
+    pub language: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub flags: String,
 }
 
 /// A `StatusBarItem` that is shown.
@@ -1489,6 +1501,15 @@ pub enum RuntimeMessage {
         uri: String,
         decorations: Vec<WireDecoration>,
     },
+    /// Notification: `languages.setLanguageConfiguration`, in the form of a
+    /// `language-configuration.json` file; without `configuration`, it was
+    /// disposed. `key` names the registration.
+    SetLanguageConfiguration {
+        key: String,
+        language: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        configuration: Option<serde_json::Value>,
+    },
     /// Notification: a status bar item as it is now; without `item`, it is
     /// not shown any more.
     SetStatusItem {
@@ -1639,6 +1660,7 @@ impl RuntimeMessage {
             | RuntimeMessage::CreateDecorationType { .. }
             | RuntimeMessage::RemoveDecorationType { .. }
             | RuntimeMessage::SetDecorations { .. }
+            | RuntimeMessage::SetLanguageConfiguration { .. }
             | RuntimeMessage::SetStatusItem { .. }
             | RuntimeMessage::Progress { .. }
             | RuntimeMessage::UpdateTreeView { .. }

@@ -11,9 +11,7 @@ function activate(context) {
     { pattern: '**/*.txt' },
     {
       provideHover(document, position) {
-        const range = document.getWordRangeAtPosition
-          ? document.getWordRangeAtPosition(position)
-          : new vscode.Range(position, position.translate(0, 1));
+        const range = document.getWordRangeAtPosition(position);
         const md = new vscode.MarkdownString().appendCodeblock('word', 'text');
         return new vscode.Hover([md, 'plain **markdown**'], range);
       },

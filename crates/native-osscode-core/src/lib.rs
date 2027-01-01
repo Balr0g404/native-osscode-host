@@ -50,9 +50,12 @@ use native_osscode_api::{
     Answer, Ask, EditorHost, FileChange, FileOperationKind, MessageSeverity, SaveReason,
     SelectionChangeKind, TabGroup,
 };
+use native_osscode_languages::{LanguageConfiguration, LanguageContribution};
 use native_osscode_manifest::{ActivationEvent, Manifest};
 use native_osscode_platform::Platform;
-use native_osscode_protocol::{HostMessage, RequestId, RuntimeMessage, Transport, WireAnswer};
+use native_osscode_protocol::{
+    HostMessage, RequestId, RuntimeMessage, Transport, WireAnswer, WireWordPattern,
+};
 use native_osscode_runtime::{
     ExtensionRuntime, LaunchError, RuntimeKind, RuntimeSession, DEFAULT_SHUTDOWN_GRACE,
 };
@@ -187,6 +190,12 @@ pub enum Notification {
         uri: Uri,
         decorations: Vec<Decoration>,
     },
+    /// `languages.setLanguageConfiguration`, or its end.
+    SetLanguageConfiguration {
+        key: String,
+        language: String,
+        configuration: Option<Box<LanguageConfiguration>>,
+    },
     /// A status bar item (`window.createStatusBarItem`), or its end.
     SetStatusItem {
         key: String,
@@ -318,6 +327,15 @@ impl Notification {
                 uri,
                 decorations,
             } => editor.decorations().set_decorations(key, uri, decorations),
+            Notification::SetLanguageConfiguration {
+                key,
+                language,
+                configuration,
+            } => editor.languages().set_language_configuration(
+                key,
+                language,
+                configuration.as_deref(),
+            ),
             Notification::SetStatusItem { key, item } => {
                 editor.status().set_status_item(key, item.as_ref());
             }
@@ -340,6 +358,26 @@ impl Notification {
         }
         None
     }
+}
+
+/// What a word is in the languages the extension declares (VS Code gives its
+/// extension host those of every language: `$setWordDefinitions`).
+fn word_patterns(manifest: &Manifest, extension_dir: &Path) -> Vec<WireWordPattern> {
+    let declared = manifest.contributes.get("languages");
+    declared
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| LanguageContribution::load(extension_dir, entry).ok())
+        .filter_map(|language| {
+            let word = language.configuration?.word_pattern?;
+            Some(WireWordPattern {
+                language: language.id,
+                pattern: word.pattern,
+                flags: word.flags,
+            })
+        })
+        .collect()
 }
 
 /// Notifications the driver may queue before it stops reading the runtime
@@ -712,6 +750,16 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     "decorations for an invalid URI {uri:?}: {error}"
                 ))),
             },
+            RuntimeMessage::SetLanguageConfiguration {
+                key,
+                language,
+                configuration,
+            } => notify(Notification::SetLanguageConfiguration {
+                configuration: configuration
+                    .map(|value| Box::new(LanguageConfiguration::from_value(&language, &value))),
+                key,
+                language,
+            }),
             RuntimeMessage::SetStatusItem { key, item } => notify(Notification::SetStatusItem {
                 key,
                 item: item.map(status::item),
@@ -820,6 +868,10 @@ impl ExtensionHost {
         // extension: `activate` still works.
         if let Ok(manifest) = Manifest::load(extension_dir) {
             host.set_activation_events(manifest.effective_activation_events());
+            let patterns = word_patterns(&manifest, extension_dir);
+            if !patterns.is_empty() {
+                host.send_notification(&HostMessage::WordPatterns { patterns })?;
+            }
         }
         Ok((host, notifications))
     }

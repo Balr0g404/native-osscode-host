@@ -38,6 +38,7 @@ install('decorations', env('OSSCODE_FIXTURE') .. '/../decorations')
 install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
 install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
 install('status', env('OSSCODE_FIXTURE') .. '/../status')
+install('words', env('OSSCODE_FIXTURE') .. '/../words')
 local manifest = table.concat(vim.fn.readfile(extension .. '/package.json'), '\n')
 manifest = manifest:gsub('onCommand:languageFeatures%.lint', '*')
 vim.fn.writefile(vim.split(manifest, '\n'), extension .. '/package.json')
@@ -272,6 +273,15 @@ log = (garden('log') or {}).log
 check('what is picked in a menu runs', vim.deep_equal(log, { { 'sown' }, { 'watered', 'rose', vim.NIL } }), log)
 press(1, 'q')
 check('the panel closes', vim.fn.bufwinid(panel) == -1)
+
+-- How to comment a line, in a language Neovim does not know.
+local dollar = vim.api.nvim_create_buf(false, true)
+vim.bo[dollar].filetype = 'dollar'
+check('nothing says how to comment yet', vim.bo[dollar].commentstring == '', vim.bo[dollar].commentstring)
+client:request_sync('workspace/executeCommand', { command = 'words.configure', arguments = {} }, 30000)
+check('an extension says how to comment', vim.wait(5000, function()
+  return vim.bo[dollar].commentstring == '# %s'
+end, 20), vim.bo[dollar].commentstring)
 
 -- The status bar.
 local function status(what)

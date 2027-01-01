@@ -7,6 +7,7 @@ use futures::executor::block_on;
 use futures::StreamExt;
 use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
+use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::languages::{Grammar, LanguageContribution, LanguageRegistry, SnippetFile};
 use native_osscode_api::status::{Progress, StatusHost, StatusItem};
 use native_osscode_api::theme::color_theme::ColorTheme;
@@ -72,6 +73,7 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    language_configurations: RefCell<BTreeMap<String, (String, LanguageConfiguration)>>,
     status_items: RefCell<BTreeMap<String, StatusItem>>,
     status_changes: Cell<usize>,
     progress: RefCell<Vec<(String, Progress)>>,
@@ -162,6 +164,12 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// The language configurations registered now, with their language.
+    pub fn language_configurations(&self) -> Vec<(String, LanguageConfiguration)> {
+        let all = self.language_configurations.borrow();
+        all.values().cloned().collect()
     }
 
     /// The status bar items shown now, and how many times one changed.
@@ -357,6 +365,21 @@ impl LanguageHost for TestEditor {
         if !diagnostics.is_empty() {
             all.push((collection.to_owned(), uri.clone(), diagnostics.to_vec()));
         }
+    }
+
+    fn set_language_configuration(
+        &self,
+        key: &str,
+        language: &str,
+        configuration: Option<&LanguageConfiguration>,
+    ) {
+        let mut all = self.language_configurations.borrow_mut();
+        match configuration {
+            Some(configuration) => {
+                all.insert(key.to_owned(), (language.to_owned(), configuration.clone()))
+            }
+            None => all.remove(key),
+        };
     }
 
     fn provider_changed(&self, kind: ProviderKind, uri: Option<&Uri>) {

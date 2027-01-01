@@ -175,7 +175,7 @@ fn hover_and_definition(runtime: &dyn ExtensionRuntime) {
     assert_eq!(hover.contents[1].value, "plain **markdown**");
     assert_eq!(
         hover.range,
-        Some(Range::new(Position::new(1, 1), Position::new(1, 2)))
+        Some(Range::new(Position::new(1, 0), Position::new(1, 3)))
     );
 
     let locations = host.provide_definition(&uri, Position::new(0, 0)).unwrap();

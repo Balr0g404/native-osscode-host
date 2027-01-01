@@ -115,6 +115,8 @@ pub const SHIM_APIS: &[&str] = &[
     "languages.registerDocumentFormattingEditProvider",
     // M12 (what Prettier's real VSIX uses)
     "commands.executeCommand",
+    "commands.getCommands",
+    "languages.setLanguageConfiguration",
     "window.createOutputChannel",
     "window.createStatusBarItem",
     "window.activeTextEditor",

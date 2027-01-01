@@ -17,6 +17,7 @@
 local ask = require('osscode.ask')
 local decorations = require('osscode.decorations')
 local editors = require('osscode.editors')
+local languages = require('osscode.languages')
 local status = require('osscode.status')
 local trees = require('osscode.trees')
 
@@ -26,7 +27,7 @@ local config = {}
 
 function M.capabilities()
   local capabilities = vim.lsp.protocol.make_client_capabilities()
-  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true, status = true } })
+  capabilities.experimental = vim.tbl_extend('force', capabilities.experimental or {}, { osscode = { asks = true, decorations = true, trees = true, status = true, languages = true } })
   capabilities.workspace = capabilities.workspace or {}
   capabilities.workspace.applyEdit = true
   return capabilities
@@ -44,6 +45,7 @@ function M.start(bufnr)
       ['osscode/ask'] = ask.handler,
       ['osscode/decorationType'] = decorations.on_type,
       ['osscode/decorations'] = decorations.on_ranges,
+      ['osscode/languageConfiguration'] = languages.on_configuration,
       ['osscode/statusItem'] = status.on_item,
       ['osscode/treeView'] = trees.on_view,
       ['osscode/treeChanged'] = trees.on_changed,
@@ -78,6 +80,7 @@ function M.setup(options)
   assert(config.server and config.runtime and config.extensions_dir, 'osscode: server, runtime and extensions_dir are needed')
   decorations.setup()
   editors.setup()
+  languages.setup()
   status.setup()
   trees.setup()
   vim.api.nvim_create_user_command('OsscodeCommands', M.commands, {})

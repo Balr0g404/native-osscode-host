@@ -20,6 +20,7 @@
 const nodeFs = require('fs');
 const nodePath = require('path');
 const builtinDefaults = require('./settings-defaults.cjs');
+const { setWordPattern, wordAt } = require('./words.cjs');
 
 class Disposable {
   constructor(callOnDispose) {
@@ -264,6 +265,12 @@ class TextDocument {
       return this._text;
     }
     return this._text.slice(this.offsetAt(range.start), this.offsetAt(range.end));
+  }
+
+  getWordRangeAtPosition(position, regexp) {
+    const { line, character } = this.validatePosition(position);
+    const word = wordAt(this._index()[line].text, character, this.languageId, regexp);
+    return word ? new Range(line, word[0], line, word[1]) : undefined;
   }
 
   lineAt(lineOrPosition) {
@@ -727,6 +734,16 @@ function createWorkspace(send, options) {
         const removed = before.filter((b) => !folders.some((f) => same(f, b)));
         if (added.length || removed.length) {
           foldersChanged.fire({ added, removed });
+        }
+        return true;
+      }
+      case 'word_patterns': {
+        for (const { language, pattern, flags } of message.patterns) {
+          try {
+            setWordPattern(language, new RegExp(pattern, flags));
+          } catch {
+            // Not one JavaScript reads: the language keeps the usual words.
+          }
         }
         return true;
       }

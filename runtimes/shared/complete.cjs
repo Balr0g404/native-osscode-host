@@ -24,6 +24,7 @@ const classes = require('./classes.cjs');
 const createL10n = require('./l10n.cjs');
 const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
+const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
 const createTrees = require('./trees.cjs');
 const addFiles = require('./files.cjs');
@@ -418,12 +419,8 @@ module.exports.install = function install(api, internals) {
   });
 
   // ------------------------------------------------------------- languages
-  const languageConfigurations = new Map();
   Object.assign(api.languages, {
-    setLanguageConfiguration(languageId, configuration) {
-      languageConfigurations.set(languageId, configuration);
-      return new Disposable(() => languageConfigurations.delete(languageId));
-    },
+    setLanguageConfiguration: createLanguageConfigurations(send, Disposable),
     async setTextDocumentLanguage(document, languageId) {
       const answer = await asker.ask({
         kind: 'set_language',
@@ -661,5 +658,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, languageConfigurations, trees, status };
+  return { terminals, tasks, trees, status };
 };

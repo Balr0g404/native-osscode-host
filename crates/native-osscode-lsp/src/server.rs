@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use futures::executor::block_on;
 use futures::StreamExt as _;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
+use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::status::{Progress, StatusHost, StatusItem};
 use native_osscode_api::tree::{TreeEvent, TreeHost, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
@@ -195,6 +196,16 @@ impl LanguageHost for HubEditor {
     fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {
         self.hub.clear_diagnostics(&self.extension, collection, uri);
     }
+
+    fn set_language_configuration(
+        &self,
+        key: &str,
+        language: &str,
+        configuration: Option<&LanguageConfiguration>,
+    ) {
+        self.hub
+            .set_language_configuration(&self.extension, key, language, configuration);
+    }
 }
 
 impl DecorationHost for HubEditor {
@@ -375,6 +386,8 @@ pub(crate) struct Session {
     shows_trees: AtomicBool,
     /// The client said it shows status bar items.
     shows_status: AtomicBool,
+    /// The client said it takes language configurations.
+    takes_languages: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -420,6 +433,7 @@ impl Session {
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
+            takes_languages: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -592,6 +606,10 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["status"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.takes_languages.store(
+            params["capabilities"]["experimental"]["osscode"]["languages"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
         self.handle.shows_progress.store(
             params["capabilities"]["window"]["workDoneProgress"].as_bool() == Some(true),
             Ordering::SeqCst,
@@ -639,7 +657,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -737,6 +755,9 @@ impl Session {
                 }
                 if self.shows_status.load(Ordering::SeqCst) {
                     self.hub.start_showing_status(&self.handle);
+                }
+                if self.takes_languages.load(Ordering::SeqCst) {
+                    self.hub.start_telling_languages(&self.handle);
                 }
                 let folders: Vec<PathBuf> = lock(&self.store)
                     .folders()

@@ -65,7 +65,7 @@ them, so the server sends its own.
 
 **Opt in.** In `initialize`, the client sends
 `capabilities.experimental.osscode.asks = true`. The server's capabilities
-answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true }`. A client
+answer with `experimental.osscode = { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true }`. A client
 that does not opt in is never asked: the questions are dismissed, and every
 message is shown as a plain `window/showMessage`. A message without buttons is
 always a `window/showMessage`, for a client that opted in too: it asks nothing.
@@ -375,7 +375,35 @@ When the person picks an item, the request `osscode/statusExecute`,
 
 At most 1024 items are kept, and texts are cut at 4096 characters.
 
-## 7. A plugin, step by step
+## 7. Language configurations
+
+An extension can say how a language is written while it runs
+(`languages.setLanguageConfiguration`). Opt in with
+`capabilities.experimental.osscode.languages = true`: the server sends
+`osscode/languageConfiguration`, and the same with `"configuration": null` when
+the extension takes it back:
+
+```json
+{
+  "extension": "example.dollar",
+  "item": "1",
+  "language": "dollar",
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "onEnterRules": [
+      { "beforeText": "^/\\*\\*", "action": { "indent": "none", "appendText": " * " } }
+    ]
+  }
+}
+```
+
+`configuration` is what VS Code's `language-configuration.json` files hold. Its
+patterns are JavaScript regular expressions, a text or
+`{ "pattern", "flags" }`. It comes over what the editor and the files say of the
+language, part by part. The files themselves are not sent: an editor reads them
+in the extension's folder (`contributes.languages`).
+
+## 8. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -393,7 +421,7 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 8. What this does not give an editor
+## 9. What this does not give an editor
 
 Webviews, the debugger, source control and notebooks are not reachable from
 here: they need a UI that the host has no way to hand to an editor yet. Nor are
