@@ -198,6 +198,29 @@ pub enum HostMessage {
     },
     /// Notification: the person closed a webview.
     CloseWebview { key: String },
+    /// Notification: the person wants to see the tests under `test`, or the
+    /// first ones: the extension looks for them, if it did not yet.
+    ResolveTests {
+        controller: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+    },
+    /// Notification: the person wants the tests looked for again.
+    RefreshTests { controller: String },
+    /// Notification: run tests with a profile; without `include`, all. What
+    /// happens is told by [`RuntimeMessage::TestRun`] with the key `run`,
+    /// until its end.
+    RunTests {
+        controller: String,
+        run: String,
+        profile: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exclude: Vec<String>,
+    },
+    /// Notification: the person wants a run to end.
+    CancelTestRun { controller: String, run: String },
     /// Notification: what the person did to a tree view.
     TreeEvent { view: String, event: WireTreeEvent },
     /// Notification: the documents shown by the editor's visible text
@@ -365,6 +388,111 @@ pub struct WireWordPattern {
     pub pattern: String,
     #[serde(default)]
     pub flags: String,
+}
+
+/// A `TestController`, without its tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTestController {
+    pub label: String,
+    /// It can look for its tests again.
+    #[serde(default)]
+    pub refreshes: bool,
+    /// It looks for its tests when it is asked to.
+    #[serde(default)]
+    pub resolves: bool,
+    #[serde(default)]
+    pub profiles: Vec<WireTestProfile>,
+}
+
+/// A `TestRunProfile`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTestProfile {
+    pub key: String,
+    pub label: String,
+    /// `run`, `debug` or `coverage`.
+    pub kind: String,
+    #[serde(default)]
+    pub default: bool,
+    /// It runs the tests with this tag only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub continuous: bool,
+}
+
+/// A `TestItem`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTest {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<WireRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub busy: bool,
+    /// Its children are looked for when [`HostMessage::ResolveTests`] asks.
+    #[serde(default)]
+    pub resolves: bool,
+}
+
+/// A `TestMessage`: why a test failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTestMessage {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<WireRange>,
+}
+
+/// What happens in a test run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireTestEvent {
+    Begin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// The first of a test's messages, when they do not fit with its state.
+    Messages {
+        test: String,
+        messages: Vec<WireTestMessage>,
+    },
+    State {
+        test: String,
+        /// `queued`, `running`, `passed`, `failed`, `errored` or `skipped`.
+        state: String,
+        /// In milliseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        messages: Vec<WireTestMessage>,
+    },
+    Output {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uri: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<WireRange>,
+    },
+    End,
 }
 
 /// A `StatusBarItem` that is shown.
@@ -1580,6 +1708,35 @@ pub enum RuntimeMessage {
         #[serde(default)]
         preserve_focus: bool,
     },
+    /// Notification: a test controller as it is now; without `state`, it is
+    /// gone, and its tests with it.
+    SetTestController {
+        controller: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<WireTestController>,
+    },
+    /// Notification: tests that are new or changed, each after its parent,
+    /// and the keys of those that are gone.
+    ChangeTests {
+        controller: String,
+        tests: Vec<WireTest>,
+        #[serde(default)]
+        removed: Vec<String>,
+    },
+    /// Notification: what happens in a test run, the editor's or one the
+    /// extension started.
+    TestRun {
+        controller: String,
+        run: String,
+        event: WireTestEvent,
+    },
+    /// Notification: the results of these tests, or of all, are of another
+    /// time (`invalidateTestResults`).
+    OutdateTests {
+        controller: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tests: Option<Vec<String>>,
+    },
     /// Notification: a status bar item as it is now; without `item`, it is
     /// not shown any more.
     SetStatusItem {
@@ -1734,6 +1891,10 @@ impl RuntimeMessage {
             | RuntimeMessage::SetWebview { .. }
             | RuntimeMessage::WebviewText { .. }
             | RuntimeMessage::RevealWebview { .. }
+            | RuntimeMessage::SetTestController { .. }
+            | RuntimeMessage::ChangeTests { .. }
+            | RuntimeMessage::TestRun { .. }
+            | RuntimeMessage::OutdateTests { .. }
             | RuntimeMessage::SetStatusItem { .. }
             | RuntimeMessage::Progress { .. }
             | RuntimeMessage::UpdateTreeView { .. }

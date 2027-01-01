@@ -29,6 +29,7 @@ use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
 use crate::status::{self, StatusItems};
+use crate::testing::Tests;
 use crate::trees::{self, TreeMenu, Trees};
 use crate::webviews::Webviews;
 
@@ -156,6 +157,11 @@ pub(crate) struct SessionHandle {
     /// The client said it shows status bar items, and knows of those there
     /// are.
     shows_status: AtomicBool,
+    /// The client said it shows tests, and knows of those there are.
+    pub(crate) shows_tests: AtomicBool,
+    /// The client asks for code lenses again when it is told to
+    /// (`workspace.codeLens.refreshSupport`).
+    pub(crate) refreshes_lenses: AtomicBool,
     /// The client said it shows webviews itself.
     pub(crate) shows_webviews: AtomicBool,
     /// The client lists the views extensions draw: it shows webviews, or has
@@ -185,6 +191,8 @@ impl SessionHandle {
             draws_decorations: AtomicBool::new(false),
             shows_trees: AtomicBool::new(false),
             shows_status: AtomicBool::new(false),
+            shows_tests: AtomicBool::new(false),
+            refreshes_lenses: AtomicBool::new(false),
             shows_webviews: AtomicBool::new(false),
             lists_webviews: AtomicBool::new(false),
             shows_documents: AtomicBool::new(false),
@@ -222,7 +230,7 @@ impl SessionHandle {
     }
 
     /// Asks the client something whose answer changes nothing.
-    fn request_and_forget(&self, method: &str, params: Value) {
+    pub(crate) fn request_and_forget(&self, method: &str, params: Value) {
         let number = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.output.send(&json!({
             "jsonrpc": "2.0",
@@ -311,6 +319,9 @@ pub struct Hub {
     trees: Mutex<Trees>,
     status: Mutex<StatusItems>,
     pub(crate) webviews: Mutex<Webviews>,
+    pub(crate) tests: Mutex<Tests>,
+    /// The clients will be told to ask for the lenses again.
+    pub(crate) refreshing_lenses: AtomicBool,
     /// (extension, key) → what the clients were told of it.
     languages: Mutex<BTreeMap<(String, String), Value>>,
     progress: Mutex<Tasks>,
@@ -440,6 +451,10 @@ impl Hub {
             self.tell_status(gone);
         }
         drop(items);
+        let controllers = lock(&self.tests).controllers_of(id);
+        for controller in controllers {
+            self.forget_tests(id, &controller);
+        }
         let webviews = lock(&self.webviews).keys_of(id);
         for key in webviews {
             self.close_webview(id, &key);
@@ -1115,6 +1130,13 @@ impl Hub {
             .iter()
             .find(|hosted| hosted.id == id)
             .cloned()
+    }
+
+    pub(crate) fn sessions(&self) -> Vec<Arc<SessionHandle>> {
+        lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect()
     }
 
     /// The clients that draw decorations.

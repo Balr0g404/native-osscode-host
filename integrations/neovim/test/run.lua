@@ -39,6 +39,7 @@ install('selection', env('OSSCODE_FIXTURE') .. '/../selection')
 install('trees', env('OSSCODE_FIXTURE') .. '/../trees')
 install('status', env('OSSCODE_FIXTURE') .. '/../status')
 install('words', env('OSSCODE_FIXTURE') .. '/../words')
+install('testing', env('OSSCODE_FIXTURE') .. '/../testing')
 local webviews = install('webviews', env('OSSCODE_FIXTURE') .. '/../webviews')
 vim.fn.mkdir(webviews .. '/media')
 for name in vim.fs.dir(env('OSSCODE_FIXTURE') .. '/../webviews/media') do
@@ -332,6 +333,24 @@ vim.cmd('OsscodeViews')
 check('so does a view the extension draws', vim.wait(5000, function()
   return #opened == 2
 end, 20), opened)
+
+-- Tests, by Neovim's own code lenses.
+local sums = root .. '/a.sums'
+vim.fn.writefile({ '# small', '1 + 1 = 2', '2 + 2 = 5' }, sums)
+vim.cmd('edit ' .. vim.fn.fnameescape(sums))
+vim.bo.filetype = 'text'
+local tests = vim.api.nvim_get_current_buf()
+local function lenses()
+  local reply = client:request_sync('textDocument/codeLens', { textDocument = { uri = vim.uri_from_bufnr(tests) } }, 30000, tests)
+  return reply and reply.result or {}
+end
+check('tests have lenses', vim.wait(5000, function()
+  return #lenses() == 3
+end, 100), lenses())
+client:exec_cmd(lenses()[1].command, { bufnr = tests })
+check('a test that fails has a diagnostic', vim.wait(5000, function()
+  return #vim.diagnostic.get(tests) == 1
+end, 20), vim.diagnostic.get(tests))
 
 vim.fn.delete(root, 'rf')
 if #failures > 0 then

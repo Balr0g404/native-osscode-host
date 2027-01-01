@@ -13,6 +13,7 @@ use futures::StreamExt as _;
 use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
 use native_osscode_api::languages::LanguageConfiguration;
 use native_osscode_api::status::{Progress, StatusHost, StatusItem};
+use native_osscode_api::testing::{Test, TestController, TestEvent, TestingHost};
 use native_osscode_api::tree::{TreeEvent, TreeHost, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::webview::{Webview, WebviewHost};
 use native_osscode_api::workspace::language::{
@@ -36,6 +37,7 @@ use crate::convert;
 use crate::framing::read_message;
 use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
 use crate::status;
+use crate::testing;
 use crate::trees::{self, TreeMenu};
 
 /// Requests answered at the same time; more are told the server is busy.
@@ -243,6 +245,23 @@ impl WebviewHost for HubEditor {
     }
 }
 
+impl TestingHost for HubEditor {
+    fn set_test_controller(&self, controller: &str, state: Option<&TestController>) {
+        self.hub
+            .set_test_controller(&self.extension, controller, state);
+    }
+    fn change_tests(&self, controller: &str, tests: &[Test], removed: &[String]) {
+        self.hub
+            .change_tests(&self.extension, controller, tests, removed);
+    }
+    fn test_run(&self, controller: &str, run: &str, event: &TestEvent) {
+        self.hub.test_run(&self.extension, controller, run, event);
+    }
+    fn outdate_tests(&self, controller: &str, tests: Option<&[String]>) {
+        self.hub.outdate_tests(&self.extension, controller, tests);
+    }
+}
+
 impl StatusHost for HubEditor {
     fn set_status_item(&self, key: &str, item: Option<&StatusItem>) {
         self.hub.set_status_item(&self.extension, key, item);
@@ -297,6 +316,9 @@ impl EditorHost for HubEditor {
         self
     }
     fn status(&self) -> &dyn StatusHost {
+        self
+    }
+    fn testing(&self) -> &dyn TestingHost {
         self
     }
     fn webviews(&self) -> &dyn WebviewHost {
@@ -421,6 +443,8 @@ pub(crate) struct Session {
     takes_languages: AtomicBool,
     /// The client said it shows webviews itself.
     shows_webviews: AtomicBool,
+    /// The client said it shows tests itself.
+    shows_tests: AtomicBool,
     shutting_down: AtomicBool,
     in_flight: AtomicUsize,
     /// What the client sent, in order, for the worker thread: activating an
@@ -468,6 +492,7 @@ impl Session {
             shows_status: AtomicBool::new(false),
             takes_languages: AtomicBool::new(false),
             shows_webviews: AtomicBool::new(false),
+            shows_tests: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             queue: Mutex::new(Some(queue)),
@@ -640,6 +665,15 @@ impl Session {
             params["capabilities"]["experimental"]["osscode"]["status"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        self.shows_tests.store(
+            params["capabilities"]["experimental"]["osscode"]["tests"].as_bool() == Some(true),
+            Ordering::SeqCst,
+        );
+        self.handle.refreshes_lenses.store(
+            params["capabilities"]["workspace"]["codeLens"]["refreshSupport"].as_bool()
+                == Some(true),
+            Ordering::SeqCst,
+        );
         let webviews = &params["capabilities"]["experimental"]["osscode"]["webviews"];
         self.shows_webviews
             .store(webviews.as_bool() == Some(true), Ordering::SeqCst);
@@ -699,10 +733,15 @@ impl Session {
             hosted.host.set_workspace_folders(&folders).ok();
         }
         let hosts = self.hub.hosts();
-        let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
+        let commands: Vec<&str> = hosts
+            .iter()
+            .flat_map(|hosted| &hosted.commands)
+            .map(String::as_str)
+            .chain(testing::COMMANDS)
+            .collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true, "webviews": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true, "trees": true, "status": true, "languages": true, "webviews": true, "tests": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -804,6 +843,9 @@ impl Session {
                 if self.shows_webviews.load(Ordering::SeqCst) {
                     self.hub.start_showing_webviews(&self.handle);
                 }
+                if self.shows_tests.load(Ordering::SeqCst) {
+                    self.hub.start_showing_tests(&self.handle);
+                }
                 if self.takes_languages.load(Ordering::SeqCst) {
                     self.hub.start_telling_languages(&self.handle);
                 }
@@ -857,6 +899,24 @@ impl Session {
                     self.hub.set_selections(uri, selections, kind);
                 }
             }
+            "osscode/testResolve" | "osscode/testRefresh" | "osscode/testCancel" => {
+                let text = |key: &str| params[key].as_str();
+                let (Some(extension), Some(controller)) = (text("extension"), text("controller"))
+                else {
+                    return;
+                };
+                let Some(hosted) = self.hub.host_of(extension) else {
+                    return;
+                };
+                let host = &hosted.host;
+                match (method, text("run")) {
+                    ("osscode/testResolve", _) => host.resolve_tests(controller, text("test")),
+                    ("osscode/testRefresh", _) => host.refresh_tests(controller),
+                    (_, Some(run)) => host.cancel_test_run(controller, run),
+                    _ => Ok(()),
+                }
+                .ok();
+            }
             "osscode/didChangeWebview" => {
                 let text = |key: &str| params[key].as_str().unwrap_or_default();
                 if let Some(hosted) = self.hub.host_of(text("extension")) {
@@ -875,7 +935,14 @@ impl Session {
             "window/workDoneProgress/cancel" => {
                 if let Some((extension, key)) = status::read_token(&params["token"]) {
                     if let Some(hosted) = self.hub.host_of(extension) {
-                        hosted.host.cancel_progress(key).ok();
+                        match testing::run_of_progress(key) {
+                            Some((controller, run)) => {
+                                hosted.host.cancel_test_run(controller, run).ok();
+                            }
+                            None => {
+                                hosted.host.cancel_progress(key).ok();
+                            }
+                        }
                     }
                 }
             }
@@ -1512,6 +1579,17 @@ impl Session {
                         }
                     }
                 }
+                if !self.shows_tests.load(Ordering::SeqCst) {
+                    // An extension may have lenses of its own over its tests.
+                    let taken: HashSet<u32> =
+                        lenses.iter().map(|lens| lens.range.start.line).collect();
+                    let tests = self.hub.test_lenses(document.uri());
+                    lenses.extend(
+                        tests
+                            .into_iter()
+                            .filter(|lens| !taken.contains(&lens.range.start.line)),
+                    );
+                }
                 Ok(convert::code_lenses_json(&lenses))
             }
             "textDocument/inlayHint" => {
@@ -1543,6 +1621,28 @@ impl Session {
                     .await
                     .map_err(|error| internal(&error))?;
                 Ok(Value::Null)
+            }
+            "osscode/testRun" => {
+                let text = |key: &str| params[key].as_str();
+                let keys = |key: &str| -> Option<Vec<String>> {
+                    let keys = params[key].as_array()?;
+                    Some(
+                        keys.iter()
+                            .filter_map(|key| key.as_str().map(str::to_string))
+                            .collect(),
+                    )
+                };
+                let run = self
+                    .hub
+                    .run_tests(
+                        text("extension").unwrap_or_default(),
+                        text("controller").unwrap_or_default(),
+                        text("profile"),
+                        keys("include"),
+                        keys("exclude").unwrap_or_default(),
+                    )
+                    .ok_or((INVALID_PARAMS, "nothing runs these tests".to_string()))?;
+                Ok(json!({ "run": run }))
             }
             "osscode/webviewOpen" => {
                 let (hosted, view) = self.tree_of(params)?;
@@ -1602,6 +1702,9 @@ impl Session {
                     .as_str()
                     .ok_or((INVALID_PARAMS, "command is missing".to_string()))?;
                 let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
+                if testing::COMMANDS.contains(&command) {
+                    return Ok(json!(self.hub.run_test_command(command, &arguments)));
+                }
                 // What the command returned is the request's result.
                 self.hub
                     .execute_command(None, command, &arguments)

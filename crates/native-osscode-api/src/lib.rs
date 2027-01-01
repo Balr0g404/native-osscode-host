@@ -22,6 +22,7 @@
 
 pub mod decoration;
 pub mod status;
+pub mod testing;
 pub mod tree;
 pub mod webview;
 
@@ -39,6 +40,7 @@ use native_osscode_workspace::language::{Diagnostic, ProviderKind};
 use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use status::{NoStatus, StatusHost};
 use std::path::Path;
+use testing::{NoTesting, TestingHost};
 use tree::{NoTrees, TreeHost};
 use webview::{NoWebviews, WebviewHost};
 
@@ -483,6 +485,10 @@ pub trait EditorHost {
     /// Webviews; not shown unless overridden.
     fn webviews(&self) -> &dyn WebviewHost {
         &NoWebviews
+    }
+    /// Tests; ignored unless overridden.
+    fn testing(&self) -> &dyn TestingHost {
+        &NoTesting
     }
     /// The status bar and progress; ignored unless overridden.
     fn status(&self) -> &dyn StatusHost {

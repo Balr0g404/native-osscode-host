@@ -15,6 +15,7 @@ mod hub;
 mod relay;
 mod server;
 mod status;
+mod testing;
 mod trees;
 mod webviews;
 

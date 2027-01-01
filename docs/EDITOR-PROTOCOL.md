@@ -451,7 +451,64 @@ the server lists with the others.
 An address is a secret: who knows it reads the webview and speaks to the
 extension in its place. Do not log it. At most 64 webviews are open at once.
 
-## 9. A plugin, step by step
+## 9. Tests
+
+**With plain LSP.** Each test an extension finds (`tests.createTestController`)
+has a code lens that runs it: `▶ Run test`, then `✓` or `✗` as it went. The
+lenses are asked for again through `workspace/codeLens/refresh`, for a client
+that supports it. Why a test failed is a diagnostic where it failed, the run is
+a progress (`$/progress`) that can be cancelled, what the tests print goes to
+`window/logMessage`, and `window/showMessage` says how the run ended. The
+command `osscode.tests.runAll` runs every test that was found. Tests are looked
+for when the lenses of a document are first asked for. Where an extension has a
+lens of its own, there is no other.
+
+**A list of tests.** Opt in with `capabilities.experimental.osscode.tests =
+true`: the lenses and the messages above stop (the diagnostics and the progress
+stay), and the server tells what there is, all again after `initialized`:
+
+- `osscode/testController`: `{ "extension", "controller", "state" }`. `state`
+  is `{ "label", "refreshes", "resolves", "profiles" }`, or `null` when it is
+  gone with its tests. A profile is a way to run tests: `{ "profile", "label",
+  "kind", "default", "tag"? }`, where `kind` is `run`, `debug` or `coverage`.
+  One with a `tag` runs the tests that have it.
+- `osscode/tests`: `{ "extension", "controller", "tests", "removed" }`: those
+  that are new or changed, each after its parent, and the ids of those gone.
+
+```json
+{
+  "test": "4",
+  "parent": "2",
+  "label": "TestDoor",
+  "uri": "file:///work/door_test.go",
+  "range": { "start": { "line": 8, "character": 0 }, "end": { "line": 12, "character": 1 } },
+  "tags": [],
+  "busy": false,
+  "resolves": false
+}
+```
+
+  A test may also have a `description`, a `sortText` and an `error`. Its id
+  stays the same when it is found again.
+- `osscode/testRun`: `{ "extension", "controller", "run", "event" }`. The
+  `kind` of an event is `begin` (with a `name?`), `state`, `output` (`text`,
+  `test?`, `uri?`, `range?`) or `end`. A `state` has the `test`, its `state`
+  (`queued`, `running`, `passed`, `failed`, `errored`, `skipped`), the
+  `duration?` in milliseconds and `messages?`, each `{ "message", "expected"?,
+  "actual"?, "uri"?, "range"? }`. Extensions start runs too.
+- `osscode/testsOutdated`: the results of `tests`, or of all without it, are of
+  another time.
+
+The client sends, each with `extension` and `controller`:
+
+- the request `osscode/testRun` with `include?` (ids; all without it),
+  `exclude?` and `profile?` (the usual one without it). The result is
+  `{ "run" }`, at once;
+- the notifications `osscode/testCancel` with `run` (sent twice, it does not
+  wait for the extension), `osscode/testResolve` with `test?` when the person
+  opens a test that `resolves`, or the list, and `osscode/testRefresh`.
+
+## 10. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -463,7 +520,8 @@ extension in its place. Do not log it. At most 64 webviews are open at once.
    status bar items if the editor can.
 5. Say `window.showDocument.support` and open what is asked: webviews show in
    the browser.
-6. List the server's commands (`executeCommandProvider.commands`) in the
+6. Show code lenses: they run the extensions' tests.
+7. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
 The tests in `crates/native-osscode-lsp/tests/lsp.rs` are a working client: a
@@ -471,11 +529,12 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 10. What this does not give an editor
+## 11. What this does not give an editor
 
-The debugger, source control, tests, notebooks and custom editors are not
+The debugger, source control, notebooks and custom editors are not
 reachable from here: they need a UI that the host has no way to hand to an
 editor yet. Webviews have VS Code's default dark colors, whatever the editor's
-theme, and are not restored when the editor starts again. Nor are
+theme, and are not restored when the editor starts again. Test coverage is not
+told, nor are tests run again as the code changes (`continuous`). Nor are
 the texts shown in an empty tree view (`viewsWelcome`), drag and drop between
 items, and the menus an extension adds to other places than its tree views.

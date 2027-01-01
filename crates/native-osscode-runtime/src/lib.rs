@@ -122,6 +122,7 @@ pub const SHIM_APIS: &[&str] = &[
     "window.activeTextEditor",
     "window.createTextEditorDecorationType",
     "window.createWebviewPanel",
+    "tests.createTestController",
     "window.registerWebviewViewProvider",
     "window.visibleTextEditors",
     "window.onDidChangeActiveTextEditor",

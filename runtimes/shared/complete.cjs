@@ -26,12 +26,23 @@ const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
 const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
+const createTesting = require('./testing.cjs');
 const createTrees = require('./trees.cjs');
 const createWebviews = require('./webviews.cjs');
 const addFiles = require('./files.cjs');
 const { commandResult } = require('./command-result.cjs');
 
 const MAX_TERMINALS = 32;
+// Commands of VS Code that show the person something of a test run: where the
+// editor has nothing like it, the run goes on all the same.
+const ONLY_SHOWS = new Set([
+  'testing.clearTestResults',
+  'testing.openOutputPeek',
+  'testing.showMostRecentOutput',
+  'workbench.panel.testResults.view.focus',
+  'workbench.view.testing.focus',
+]);
+
 const NEVER_CANCELLED = Object.freeze({
   isCancellationRequested: false,
   onCancellationRequested: new EventEmitter().event,
@@ -133,113 +144,6 @@ function createTerminals(send) {
   }
 
   return { create, terminals, opened, closed };
-}
-
-// ------------------------------------------------------------------- tests
-
-class TestItemCollection {
-  constructor(parent) {
-    this._items = new Map();
-    this._parent = parent;
-  }
-
-  get size() {
-    return this._items.size;
-  }
-
-  replace(items) {
-    this._items.clear();
-    for (const item of items) this.add(item);
-  }
-
-  forEach(callback, thisArg) {
-    for (const item of this._items.values()) callback.call(thisArg, item, this);
-  }
-
-  add(item) {
-    item.parent = this._parent;
-    this._items.set(item.id, item);
-  }
-
-  delete(id) {
-    this._items.delete(id);
-  }
-
-  get(id) {
-    return this._items.get(id);
-  }
-
-  [Symbol.iterator]() {
-    return [...this._items.entries()][Symbol.iterator]();
-  }
-}
-
-function createTestController(send, id, label) {
-  const channel = `Tests: ${label}`;
-  const controller = {
-    id,
-    label,
-    items: new TestItemCollection(undefined),
-    refreshHandler: undefined,
-    resolveHandler: undefined,
-    createRunProfile(profileLabel, kind, runHandler, isDefault, tag, supportsContinuousRun) {
-      return {
-        label: profileLabel,
-        kind,
-        isDefault: !!isDefault,
-        tag,
-        supportsContinuousRun: !!supportsContinuousRun,
-        runHandler,
-        onDidChangeDefault: never(),
-        configureHandler: undefined,
-        loadDetailedCoverage: undefined,
-        loadDetailedCoverageForTest: undefined,
-        dispose: noop,
-      };
-    },
-    createTestItem(itemId, itemLabel, uri) {
-      const item = {
-        id: itemId,
-        uri,
-        parent: undefined,
-        tags: [],
-        canResolveChildren: false,
-        busy: false,
-        label: itemLabel,
-        description: undefined,
-        sortText: undefined,
-        range: undefined,
-        error: undefined,
-      };
-      item.children = new TestItemCollection(item);
-      return item;
-    },
-    createTestRun(request, name, persist = true) {
-      const ended = new EventEmitter();
-      return {
-        name,
-        token: NEVER_CANCELLED,
-        isPersisted: !!persist,
-        enqueued: noop,
-        started: noop,
-        skipped: noop,
-        failed: noop,
-        errored: noop,
-        passed: noop,
-        appendOutput(output) {
-          send({ type: 'append_output', channel, text: String(output) });
-        },
-        addCoverage: noop,
-        end() {
-          ended.fire(undefined);
-        },
-        onDidDispose: ended.event,
-      };
-    },
-    invalidateTestResults: noop,
-    dispose: noop,
-  };
-  return controller;
 }
 
 // ---------------------------------------------------------------- installer
@@ -369,6 +273,9 @@ module.exports.install = function install(api, internals) {
         });
         if (answer && answer.kind === 'failed') {
           throw new Error(answer.message);
+        }
+        if ((!answer || typeof answer.text !== 'string') && ONLY_SHOWS.has(command)) {
+          return undefined;
         }
         if (!answer || typeof answer.text !== 'string') {
           throw new Error(`command '${command}' not found`);
@@ -600,7 +507,8 @@ module.exports.install = function install(api, internals) {
     },
   };
 
-  api.tests = { createTestController: (id, label) => createTestController(send, id, label) };
+  const testing = createTesting(send, api);
+  api.tests = testing.tests;
 
   api.chat = {
     createChatParticipant: (id, handler) => ({
@@ -627,5 +535,5 @@ module.exports.install = function install(api, internals) {
     onDidChangeChatModels: never(),
   };
 
-  return { terminals, tasks, trees, status, webviews };
+  return { terminals, tasks, trees, status, testing, webviews };
 };

@@ -31,6 +31,9 @@ the panel. Icons are not drawn.
 Webviews (the pages extensions draw) open in the browser, as do the views that
 are webviews when `:OsscodeViews` opens them.
 
+Tests that extensions find have a code lens that runs them: turn on
+`vim.lsp.codelens` (`:h lsp-codelens`). Failures are diagnostics.
+
 `require('osscode.status').text()` is what extensions put in the status bar, for
 a status line, and `:OsscodeStatus` runs the command of an item. Their progress
 is in `vim.lsp.status()`.

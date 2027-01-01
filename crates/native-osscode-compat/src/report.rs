@@ -1590,10 +1590,7 @@ mod tests {
                 "v.window.registerCustomEditorProvider('p', {})",
                 Capability::WebView,
             ),
-            (
-                "v.tests.createTestController('c', 'l')",
-                Capability::Testing,
-            ),
+            ("v.scm.createSourceControl('c', 'l')", Capability::Scm),
             (
                 "v.debug.registerDebugConfigurationProvider('x', {})",
                 Capability::Debug,
@@ -1615,6 +1612,7 @@ mod tests {
             "v.workspace.applyEdit(new v.WorkspaceEdit())",
             "v.window.createWebviewPanel('p', 't', 1, {})",
             "v.window.registerWebviewViewProvider('p', {})",
+            "v.tests.createTestController('c', 'l')",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Compatible, "{api}");

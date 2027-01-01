@@ -62,6 +62,12 @@ minor version may break the API or the protocol.
   serves each on a local address, which the LSP server has the client open in
   the browser (`window/showDocument`) or gives to an editor that has a web
   engine (`osscode/webview`). Embedders implement `EditorHost::webviews`.
+- **Tests**: what `tests.createTestController` finds can be run. Nothing used
+  to run it. Over LSP, each test has a code lens, a failure is a diagnostic and
+  a run is a progress that can be cancelled; an editor with a list of tests
+  gets them with `osscode/tests` and the messages around it. Embedders
+  implement `EditorHost::testing` and call `ExtensionHost::run_tests`. What
+  tests print is no longer sent to an output channel named after them.
 
 ### Fixed
 
