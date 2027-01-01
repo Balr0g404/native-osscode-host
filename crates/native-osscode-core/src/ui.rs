@@ -182,6 +182,7 @@ pub(crate) fn ask(wire: &WireAsk) -> Result<Ask, String> {
             command: command.clone(),
             arguments: arguments.clone(),
         },
+        WireAsk::Commands => Ask::Commands,
     })
 }
 
@@ -209,6 +210,9 @@ pub(crate) fn selections_message(
         }),
     }
 }
+
+/// Most commands told: their ids fit in one message.
+const MAX_COMMANDS: usize = 10_000;
 
 /// The answer in wire form. An answer of the wrong shape for the question
 /// is the dismissed answer: the extension then sees "nothing chosen".
@@ -250,6 +254,12 @@ pub(crate) fn wire_answer(question: &Ask, answer: &Answer) -> WireAnswer {
             Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. },
             Answer::Text(text),
         ) => WireAnswer::Text { text: text.clone() },
+        (Ask::Commands, Answer::Commands(commands)) => WireAnswer::Commands {
+            commands: commands.iter().take(MAX_COMMANDS).cloned().collect(),
+        },
+        (Ask::ExecuteCommand { .. }, Answer::Failed(message)) => WireAnswer::Failed {
+            message: message.clone(),
+        },
         _ => wire_dismissed(question),
     }
 }
@@ -262,6 +272,8 @@ fn wire_dismissed(question: &Ask) -> WireAnswer {
         },
         Answer::Done(done) => WireAnswer::Done { done },
         Answer::Text(text) => WireAnswer::Text { text },
+        Answer::Commands(commands) => WireAnswer::Commands { commands },
+        Answer::Failed(message) => WireAnswer::Failed { message },
     }
 }
 

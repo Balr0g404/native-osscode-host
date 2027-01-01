@@ -303,11 +303,15 @@ pub enum Ask {
     /// `commands.executeCommand` of a command the extension did not register:
     /// one of the editor's own (`workbench.action.files.save`...). Answered by
     /// [`Answer::Text`]: the JSON of what it returned (`null` for nothing), or
-    /// `None` when the editor has no such command.
+    /// `None` when there is no such command; by [`Answer::Failed`] when it
+    /// failed. The command may be another extension's: an editor that runs
+    /// several has it run there.
     ExecuteCommand {
         command: String,
         arguments: Vec<serde_json::Value>,
     },
+    /// `commands.getCommands`. Answered by [`Answer::Commands`].
+    Commands,
 }
 
 /// The answer to an [`Ask`].
@@ -321,6 +325,10 @@ pub enum Answer {
     Done(bool),
     /// What was typed or read; `None` when dismissed.
     Text(Option<String>),
+    /// The ids of the commands there are, the asking extension's own or not.
+    Commands(Vec<String>),
+    /// The command failed, with this message: the extension gets the error.
+    Failed(String),
 }
 
 impl Ask {
@@ -342,6 +350,7 @@ impl Ask {
             Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. } => {
                 Answer::Text(None)
             }
+            Ask::Commands => Answer::Commands(Vec::new()),
         }
     }
 }

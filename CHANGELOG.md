@@ -37,6 +37,12 @@ minor version may break the API or the protocol.
   included (`when::When`, `menus::Menus`). Over LSP, `osscode/treeMenu` gives
   the entries to show, and a view says whether it is `visible`. An editor that
   runs the `Hub` itself calls `Hub::declare` and `Hub::tree_menu`.
+- **Extensions run each other's commands**: `commands.executeCommand` of a
+  command another extension has runs it there, starting that extension if need
+  be; it used to fail with "not found". An error comes back as one, and a `Uri`
+  given as an argument arrives as one. `getCommands` lists every extension's
+  commands. Embedders get `Ask::Commands`, and may answer with
+  `Answer::Failed`.
 - **The status bar and progress**: `window.createStatusBarItem`,
   `setStatusBarMessage` and `withProgress` reach the editor, through
   `EditorHost::status` or, over LSP, `osscode/statusItem` and LSP's own

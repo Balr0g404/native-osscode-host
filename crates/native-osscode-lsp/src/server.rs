@@ -94,7 +94,12 @@ impl PromptHost for HubEditor {
                 return Some(ask.dismissed());
             }
         }
-        if !self.hub.can_ask() {
+        if *ask == Ask::Commands {
+            return Some(Answer::Commands(self.hub.commands()));
+        }
+        // Another extension's command needs no client.
+        let runs_command = matches!(ask, Ask::ExecuteCommand { .. });
+        if !runs_command && !self.hub.can_ask() {
             return Some(ask.dismissed());
         }
         let (hub, extension, host, ask) = (
@@ -104,6 +109,22 @@ impl PromptHost for HubEditor {
             ask.clone(),
         );
         std::thread::spawn(move || {
+            if let Ask::ExecuteCommand { command, arguments } = &ask {
+                let result = block_on(hub.execute_command(Some(&extension), command, arguments));
+                let answer = match result {
+                    // Not an extension's: the client's, if it has it.
+                    Ok(None) => None,
+                    Ok(Some(value)) => Some(Answer::Text(Some(value.to_string()))),
+                    Err(HostError::Runtime(message)) => Some(Answer::Failed(message)),
+                    Err(error) => Some(Answer::Failed(error.to_string())),
+                };
+                if let Some(answer) = answer {
+                    if let Some(host) = host.upgrade() {
+                        host.answer(ask_id, answer);
+                    }
+                    return;
+                }
+            }
             let answer = hub.ask(&extension, &ask).unwrap_or_else(|| {
                 // Could not be put to the person: a message is still shown.
                 if let Ask::Message {
@@ -1489,38 +1510,12 @@ impl Session {
                     .as_str()
                     .ok_or((INVALID_PARAMS, "command is missing".to_string()))?;
                 let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
-                // A command the extension declared activates it first.
-                if self.hub.host_for_command(command).is_none() {
-                    let event = ActivationEvent::OnCommand(command.to_string());
-                    for hosted in &self.hub.hosts() {
-                        let _one_at_a_time = hosted.activation.lock().await;
-                        hosted.host.activate_on(&event).await.ok();
-                    }
-                }
-                // The extension that registered it; or, when the hub has not
-                // heard of the registration yet (the runtime says it before it
-                // answers, the hub learns it from a notification that may
-                // come a moment later), each extension is asked in turn: the
-                // runtime knows its own commands.
-                let owner = self.hub.host_for_command(command);
-                let candidates = match owner {
-                    Some(hosted) => vec![hosted],
-                    None => self.hub.hosts(),
-                };
-                for hosted in &candidates {
-                    // What the command returned is the request's result.
-                    match hosted
-                        .host
-                        .execute_command_returning(command, arguments.clone())
-                        .await
-                    {
-                        Ok(result) => return Ok(result.unwrap_or(Value::Null)),
-                        Err(HostError::Runtime(message))
-                            if message == format!("unknown command: {command}") => {}
-                        Err(error) => return Err(internal(&error)),
-                    }
-                }
-                Err((INVALID_PARAMS, format!("no extension registered {command}")))
+                // What the command returned is the request's result.
+                self.hub
+                    .execute_command(None, command, &arguments)
+                    .await
+                    .map_err(|error| internal(&error))?
+                    .ok_or((INVALID_PARAMS, format!("no extension registered {command}")))
             }
             other => Err((METHOD_NOT_FOUND, format!("{other} is not supported"))),
         }

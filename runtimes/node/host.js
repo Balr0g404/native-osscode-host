@@ -44,7 +44,7 @@ function send(message) {
   writeProtocol(JSON.stringify(message) + '\n');
 }
 
-const commandResult = require('../shared/command-result.cjs');
+const { commandResult, reviveArguments } = require('../shared/command-result.cjs');
 const workspaceApi = require('../shared/workspace.cjs')(send, { extensionDir });
 
 const languagesApi = require('../shared/languages.cjs')(send, workspaceApi.api.workspace);
@@ -272,7 +272,7 @@ async function handleMessage(message) {
         respond(message.id, { type: 'error', message: `unknown command: ${message.command}` });
         break;
       }
-      const returned = await callback(...(message.arguments || []));
+      const returned = await callback(...reviveArguments(message.arguments || [], vscodeShim.Uri));
       const result = commandResult(returned);
       respond(
         message.id,

@@ -4,6 +4,7 @@
 use native_osscode_api::workspace::Uri;
 use native_osscode_lsp::{read_message, write_message};
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -98,6 +99,11 @@ impl Client {
 
     /// The server, serving the extension in `directory`.
     fn spawn(directory: PathBuf) -> Self {
+        Self::spawn_with(directory, &[])
+    }
+
+    /// The server, serving the extension in `directory` and `others`.
+    fn spawn_with(directory: PathBuf, others: &[PathBuf]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_native-osscode-lsp"))
             .arg("--runtime")
             .arg(host_root().join("runtimes/node/host.js"))
@@ -105,6 +111,11 @@ impl Client {
             .arg(&directory)
             .arg("--storage-dir")
             .arg(directory.join(".storage"))
+            .args(
+                others
+                    .iter()
+                    .flat_map(|other| [OsStr::new("--extension"), other.as_os_str()]),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -1344,4 +1355,66 @@ fn a_client_shows_the_status_bar_and_the_progress_of_extensions() {
         (&begun["token"], &json!({ "kind": "end" }))
     );
     client.finish();
+}
+
+#[test]
+fn an_extension_runs_the_commands_of_another() {
+    let owner = extension_of("command-owner", "command-owner");
+    let caller = extension_of("command-caller", "command-caller");
+    let mut client = Client::spawn_with(caller, std::slice::from_ref(&owner));
+    client.request(
+        "initialize",
+        json!({ "rootUri": "file:///w", "capabilities": {} }),
+    );
+    client.notify("initialized", json!({}));
+    let run = |client: &mut Client, command: &str, arguments: Value| {
+        let params = json!({ "command": command, "arguments": arguments });
+        client.request("workspace/executeCommand", params)["result"].clone()
+    };
+    let call = |client: &mut Client, arguments: Value| run(client, "caller.call", arguments);
+
+    // Not before it started: VS Code lists what is registered.
+    let listed = run(&mut client, "caller.list", json!([]));
+    let listed = listed.as_array().unwrap();
+    assert!(listed.contains(&json!("caller.echo")) && !listed.contains(&json!("owner.add")));
+
+    // Its own activation event: `contributes.commands` implies it.
+    assert_eq!(
+        call(&mut client, json!(["owner.add", 2, 3])),
+        json!({ "returned": 5 })
+    );
+    assert_eq!(
+        call(&mut client, json!(["owner.nothing"])),
+        json!({ "returned": null })
+    );
+    assert_eq!(
+        call(&mut client, json!(["owner.fail"])),
+        json!({ "failed": "out of paint" })
+    );
+    assert_eq!(
+        call(&mut client, json!(["nobody.has.it"])),
+        json!({ "failed": "command 'nobody.has.it' not found" })
+    );
+    // There and back while the first call waits.
+    assert_eq!(
+        call(&mut client, json!(["owner.askBack", "hello"])),
+        json!({ "returned": "hello, said the caller" })
+    );
+    // A Uri is one on the other side.
+    let paths = run(
+        &mut client,
+        "caller.callWithUri",
+        json!(["owner.paths", "/w/a b.txt"]),
+    );
+    assert_eq!(paths["returned"][0], true, "{paths}");
+    assert_eq!(paths["returned"][1], paths["returned"][2]);
+
+    let listed = run(&mut client, "caller.list", json!([true]));
+    let listed = listed.as_array().unwrap();
+    for command in ["caller.call", "owner.add", "vscode.open"] {
+        assert!(listed.contains(&json!(command)), "{command}: {listed:?}");
+    }
+    assert!(!listed.contains(&json!("_caller.hidden")));
+    client.finish();
+    std::fs::remove_dir_all(owner).ok();
 }

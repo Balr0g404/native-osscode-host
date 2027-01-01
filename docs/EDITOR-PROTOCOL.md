@@ -108,7 +108,7 @@ chosen", and carries on.
 | `save_document_as` | `uri` | `uris` | Asks for a name, saves under it, answers the new URI (none if they gave up) |
 | `update_workspace_folders` | `start`, `delete_count?`, `add[]` (`uri`, `name`: may be null) | `done` | As `workspace.updateWorkspaceFolders`; `false` when it cannot (a folder already open, not a local folder, nothing to do) |
 | `set_language` | `uri`, `language_id` | `done` | Gives the document that language (VS Code's id: `python`, `typescriptreact`...) |
-| `execute_command` | `command`, `arguments[]` | `text` | One of the editor's own commands (`workbench.action.files.save`): the JSON of what it returned in `text` (`"null"` for nothing), or `{ "text": null }` when the editor has no such command |
+| `execute_command` | `command`, `arguments[]` | `text` | One of the editor's own commands (`workbench.action.files.save`): the JSON of what it returned in `text` (`"null"` for nothing), or `{ "text": null }` when the editor has no such command. The commands of the other extensions are not asked for: the server runs them |
 
 An editor answers what it can and dismisses the rest. A plugin that implements
 only `input_box`, `quick_pick` and `message` already runs most extensions.
