@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use crate::convert;
 use crate::framing::read_message;
 use crate::hub::{lock, Hosted, Hub, Output, SessionHandle};
-use crate::trees;
+use crate::trees::{self, TreeMenu};
 
 /// Requests answered at the same time; more are told the server is busy.
 const MAX_IN_FLIGHT: usize = 16;
@@ -130,6 +130,10 @@ impl PromptHost for HubEditor {
 impl CommandHost for HubEditor {
     fn register_command(&self, command: &str) {
         self.hub.register_command(&self.extension, command);
+    }
+
+    fn set_context(&self, key: &str, value: Option<&Value>) {
+        self.hub.set_context(&self.extension, key, value);
     }
 }
 
@@ -242,6 +246,7 @@ impl Server {
     /// Starts the extensions' runtimes.
     pub fn launch(config: &ServerConfig) -> Self {
         let hub = Hub::new();
+        hub.set_workspace_trusted(config.workspace_trusted);
         let runtime =
             NodeRuntime::new(config.runtime_script.clone()).with_storage(config.storage.clone());
         for directory in &config.extensions {
@@ -302,7 +307,7 @@ impl Server {
                     .map(|command| command.command.clone())
                     .collect(),
             );
-            hub.declare_views(&manifest.id().to_string(), directory, &manifest.views());
+            hub.declare(&manifest.id().to_string(), directory, &manifest);
         }
         Self { hub }
     }
@@ -579,6 +584,7 @@ impl Session {
                 .map(|folder| (folder.uri.clone(), folder.name.clone()))
                 .collect(),
         );
+        self.hub.set_folder_count(folders.len());
         for hosted in &self.hub.hosts() {
             hosted.host.set_workspace_folders(&folders).ok();
         }
@@ -648,6 +654,7 @@ impl Session {
             store.set_folders(folders);
             store.folders().to_vec()
         };
+        self.hub.set_folder_count(current.len());
         let new: Vec<PathBuf> = added
             .iter()
             .filter(|(uri, _)| uri.scheme() == "file")
@@ -759,6 +766,7 @@ impl Session {
             "workspace/didChangeWorkspaceFolders" => self.did_change_folders(params),
             "workspace/didChangeConfiguration" => {
                 if let Some(settings) = params.get("settings") {
+                    self.hub.set_settings(settings);
                     for hosted in &self.hub.hosts() {
                         hosted.host.set_configuration(settings.clone()).ok();
                     }
@@ -1400,6 +1408,17 @@ impl Session {
                     .await
                     .map_err(|error| internal(&error))?;
                 Ok(item.as_ref().map_or(Value::Null, trees::item_json))
+            }
+            "osscode/treeMenu" => {
+                let (hosted, view) = self.tree_of(params)?;
+                let menu = match params["item"].as_str() {
+                    None => TreeMenu::Title,
+                    Some(_) => TreeMenu::Item {
+                        context: params["context"].as_str(),
+                        selected: params["selected"].as_array().map_or(1, Vec::len),
+                    },
+                };
+                Ok(self.hub.tree_menu_json(&hosted.id, &view, menu))
             }
             "osscode/treeExecute" => {
                 let (hosted, view) = self.tree_of(params)?;

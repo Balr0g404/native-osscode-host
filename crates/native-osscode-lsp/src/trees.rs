@@ -1,64 +1,174 @@
 //! Tree views, as `osscode/treeView` and the messages around it
 //! (docs/EDITOR-PROTOCOL.md, "Tree views"): LSP has nothing for them.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use native_osscode_api::tree::{
     TreeEvent, TreeIcon, TreeItem, TreeItemState, TreeReveal, TreeView,
 };
 use native_osscode_api::workspace::Uri;
-use native_osscode_manifest::ViewContribution;
+use native_osscode_manifest::menus::{setting_defaults, Icon, MenuAction, MenuEntry, Menus};
+use native_osscode_manifest::when::When;
+use native_osscode_manifest::Manifest;
 use serde_json::{json, Map, Value};
 
+use crate::contexts::Contexts;
 use crate::convert::markup_json;
 
 /// Views kept at once, all extensions together.
 const MAX_VIEWS: usize = 1024;
 
-/// The tree views there are, by extension and view id.
+/// The tree views there are, by extension and view id, and what decides
+/// whether they and the entries of their menus are shown.
 #[derive(Default)]
-pub(crate) struct Trees(BTreeMap<(String, String), Known>);
+pub(crate) struct Trees {
+    views: BTreeMap<(String, String), Known>,
+    /// extension → its folder and its menus.
+    menus: HashMap<String, (PathBuf, Menus)>,
+    contexts: Contexts,
+}
 
 /// A view its extension's manifest declares, one the extension made, or both.
 #[derive(Default)]
 struct Known {
-    declared: Option<Value>,
+    declared: Option<Declared>,
     state: Option<TreeView>,
 }
 
+struct Declared {
+    name: String,
+    container: Value,
+    when: Option<When>,
+    /// Whether `when` held the last time the clients were told.
+    visible: bool,
+}
+
 impl Trees {
-    /// The views of an extension's manifest, drawn by the editor: those the
-    /// extension draws itself (webviews) are left out. What to tell the
-    /// clients, for each.
+    /// What an extension's manifest says of its views and their menus. Those
+    /// it draws itself (webviews) are left out. What to tell the clients.
     pub(crate) fn declare(
         &mut self,
         extension: &str,
         directory: &Path,
-        views: &[ViewContribution],
+        manifest: &Manifest,
     ) -> Vec<Value> {
-        for view in views.iter().filter(|view| !view.webview) {
+        self.contexts
+            .set_defaults(extension, setting_defaults(manifest));
+        self.menus.insert(
+            extension.to_string(),
+            (directory.to_path_buf(), Menus::new(manifest)),
+        );
+        for view in manifest.views().iter().filter(|view| !view.webview) {
+            // One that cannot be read is no condition, as in VS Code.
+            let when = view.when.as_deref().and_then(When::parse);
+            let declared = Declared {
+                name: view.name.clone(),
+                container: json!({
+                    "id": view.container.id,
+                    "title": view.container.title,
+                    "icon": view
+                        .container
+                        .icon
+                        .as_ref()
+                        .and_then(|icon| Icon::parse(&icon.as_str().into()))
+                        .map(|icon| icon_json(directory, &icon)),
+                }),
+                visible: self.holds(&when),
+                when,
+            };
             if let Some(known) = self.entry(extension, &view.id) {
-                known.declared = Some(json!({
-                    "name": view.name,
-                    "when": view.when,
-                    "container": {
-                        "id": view.container.id,
-                        "title": view.container.title,
-                        "icon": view.container.icon.as_deref().map(|icon| container_icon(directory, icon)),
-                    },
-                }));
+                known.declared = Some(declared);
             }
         }
         self.of(extension)
     }
 
+    fn holds(&self, when: &Option<When>) -> bool {
+        when.as_ref()
+            .is_none_or(|when| when.holds(&|key| self.contexts.get(key)))
+    }
+
+    /// Changes what conditions read. What to tell the clients: the views
+    /// that are shown from now on, or are not any more.
+    pub(crate) fn change(&mut self, change: impl FnOnce(&mut Contexts)) -> Vec<Value> {
+        let Self {
+            views, contexts, ..
+        } = self;
+        change(contexts);
+        let mut changed = Vec::new();
+        for ((extension, view), known) in views {
+            let Some(Declared {
+                when: Some(when),
+                visible,
+                ..
+            }) = &mut known.declared
+            else {
+                continue;
+            };
+            let holds = when.holds(&|key| contexts.get(key));
+            if holds != *visible {
+                *visible = holds;
+                changed.push(view_json(extension, view, known));
+            }
+        }
+        changed
+    }
+
+    /// The menu of a view's title, or of one of its items, given what the
+    /// item says it is (`TreeItem::context`).
+    pub(crate) fn menu(&self, extension: &str, view: &str, of: TreeMenu<'_>) -> Vec<MenuEntry> {
+        let Some((_, menus)) = self.menus.get(extension) else {
+            return Vec::new();
+        };
+        let (place, item, selected) = match of {
+            TreeMenu::Title => ("view/title", None, 0),
+            TreeMenu::Item { context, selected } => ("view/item/context", context, selected),
+        };
+        menus.entries(place, &|key| match key {
+            "view" => Some(view.into()),
+            "viewItem" => item.map(Value::from),
+            "listMultiSelection" => Some((selected > 1).into()),
+            "listDoubleSelection" => Some((selected == 2).into()),
+            _ => self.contexts.get(key),
+        })
+    }
+
+    pub(crate) fn menu_json(&self, extension: &str, entries: &[MenuEntry]) -> Value {
+        let directory = self.menus.get(extension).map(|(directory, _)| directory);
+        let directory = directory.map(PathBuf::as_path).unwrap_or(Path::new(""));
+        entries
+            .iter()
+            .map(|entry| {
+                let (command, enabled, entries) = match &entry.action {
+                    MenuAction::Command { command, enabled } => {
+                        (Some(command.as_str().into()), Some((*enabled).into()), None)
+                    }
+                    MenuAction::Submenu(entries) => {
+                        (None, None, Some(self.menu_json(extension, entries)))
+                    }
+                };
+                Value::Object(object([
+                    ("title", Some(entry.title.as_str().into())),
+                    (
+                        "icon",
+                        entry.icon.as_ref().map(|icon| icon_json(directory, icon)),
+                    ),
+                    ("group", entry.group.clone().map(Value::from)),
+                    ("command", command),
+                    ("enabled", enabled),
+                    ("entries", entries),
+                ]))
+            })
+            .collect()
+    }
+
     fn entry(&mut self, extension: &str, view: &str) -> Option<&mut Known> {
         let key = (extension.to_string(), view.to_string());
-        if self.0.len() >= MAX_VIEWS && !self.0.contains_key(&key) {
+        if self.views.len() >= MAX_VIEWS && !self.views.contains_key(&key) {
             return None;
         }
-        Some(self.0.entry(key).or_default())
+        Some(self.views.entry(key).or_default())
     }
 
     /// The extension made this view or changed it: what to tell the clients,
@@ -78,52 +188,64 @@ impl Trees {
     /// no items.
     pub(crate) fn remove(&mut self, extension: &str, view: &str) -> Option<Value> {
         let key = (extension.to_string(), view.to_string());
-        let known = self.0.get_mut(&key)?;
+        let known = self.views.get_mut(&key)?;
         known.state = None;
         if known.declared.is_some() {
             return Some(view_json(extension, view, known));
         }
-        self.0.remove(&key);
+        self.views.remove(&key);
         Some(gone_json(extension, view))
     }
 
     /// The extension stopped: what to tell the clients.
     pub(crate) fn forget(&mut self, extension: &str) -> Vec<Value> {
+        self.menus.remove(extension);
         let mut gone = Vec::new();
-        self.0.retain(|(owner, view), _| {
+        self.views.retain(|(owner, view), _| {
             if owner == extension {
                 gone.push(gone_json(owner, view));
             }
             owner != extension
         });
+        gone.extend(self.change(|contexts| contexts.forget(extension)));
         gone
     }
 
     fn of(&self, extension: &str) -> Vec<Value> {
-        let all = self.0.iter();
+        let all = self.views.iter();
         all.filter(|((owner, _), _)| owner == extension)
             .map(|((owner, view), known)| view_json(owner, view, known))
             .collect()
     }
 
     pub(crate) fn all(&self) -> Vec<Value> {
-        let all = self.0.iter();
+        let all = self.views.iter();
         all.map(|((owner, view), known)| view_json(owner, view, known))
             .collect()
     }
 }
 
-/// `$(name)`, or the path of an image in the extension's folder.
-fn container_icon(directory: &Path, icon: &str) -> Value {
-    if let Some(id) = icon
-        .strip_prefix("$(")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        return json!({ "theme": id });
+/// Which menu of a tree view.
+#[derive(Debug, Clone, Copy)]
+pub enum TreeMenu<'a> {
+    Title,
+    Item {
+        /// The item's `context`.
+        context: Option<&'a str>,
+        /// How many items are selected.
+        selected: usize,
+    },
+}
+
+fn icon_json(directory: &Path, icon: &Icon) -> Value {
+    let uri = |path: &str| {
+        let path = directory.join(path.trim_start_matches("./"));
+        Uri::file(&path.to_string_lossy(), cfg!(windows)).to_string()
+    };
+    match icon {
+        Icon::Theme(id) => json!({ "theme": id }),
+        Icon::Files { light, dark } => json!({ "light": uri(light), "dark": uri(dark) }),
     }
-    let path = directory.join(icon.trim_start_matches("./"));
-    let uri = Uri::file(&path.to_string_lossy(), cfg!(windows)).to_string();
-    json!({ "light": uri, "dark": uri })
 }
 
 /// The fields that have a value.
@@ -139,12 +261,7 @@ fn gone_json(extension: &str, view: &str) -> Value {
 }
 
 fn view_json(extension: &str, view: &str, known: &Known) -> Value {
-    let declared = |key: &str| {
-        known
-            .declared
-            .as_ref()
-            .map(|declared| declared[key].clone())
-    };
+    let declared = known.declared.as_ref();
     let state = known.state.clone().unwrap_or_default();
     json!({
         "extension": extension,
@@ -155,11 +272,17 @@ fn view_json(extension: &str, view: &str, known: &Known) -> Value {
                 state
                     .title
                     .map(Value::from)
-                    .or_else(|| declared("name"))
+                    .or_else(|| Some(declared?.name.as_str().into()))
                     .or_else(|| Some(view.into())),
             ),
-            ("container", declared("container")),
-            ("when", declared("when")),
+            (
+                "container",
+                declared.map(|declared| declared.container.clone()),
+            ),
+            (
+                "visible",
+                Some(declared.is_none_or(|declared| declared.visible).into()),
+            ),
             ("description", state.description.map(Value::from)),
             ("message", state.message.map(Value::from)),
             (

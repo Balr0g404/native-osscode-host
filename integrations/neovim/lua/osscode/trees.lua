@@ -4,6 +4,7 @@
 --
 --   <CR>  expands an item that has children, runs the command of another
 --   x     checks or unchecks it, K shows its tooltip, q closes the window
+--   m     opens the menu of the item, M the one of the view
 --
 -- A terminal has no images, and VS Code's icons are not drawn.
 
@@ -177,6 +178,53 @@ local function hover(view)
   end
 end
 
+-- Picks an entry among those of a menu, or of the menu it opens.
+local function pick(entries, prompt, run)
+  local offered = vim.tbl_filter(function(entry)
+    return entry.entries or entry.enabled
+  end, entries)
+  if #offered == 0 then
+    vim.notify('osscode: nothing in this menu', vim.log.levels.INFO)
+    return
+  end
+  vim.ui.select(offered, {
+    prompt = prompt,
+    format_item = function(entry)
+      return entry.entries and entry.title .. ' …' or entry.title
+    end,
+  }, function(entry)
+    if entry and entry.entries then
+      pick(entry.entries, entry.title, run)
+    elseif entry then
+      run(entry.command)
+    end
+  end)
+end
+
+local function item_menu(view)
+  local item = current(view)
+  if not item then
+    return
+  end
+  client():request('osscode/treeMenu', params_of(view, { item = item.handle, context = some(item.context) }), function(err, entries)
+    if not failed(err) then
+      pick(entries, item.label, function(command)
+        client():request('osscode/treeExecute', params_of(view, { item = item.handle, command = command }), failed)
+      end)
+    end
+  end)
+end
+
+local function view_menu(view)
+  client():request('osscode/treeMenu', params_of(view), function(err, entries)
+    if not failed(err) then
+      pick(entries, view.state.title, function(command)
+        client():request('workspace/executeCommand', { command = command, arguments = {} }, failed)
+      end)
+    end
+  end)
+end
+
 -- Shows a view in a window on the left, and returns the window.
 function M.open(key)
   local view = assert(views[key], 'osscode: no view ' .. key)
@@ -200,6 +248,8 @@ function M.open(key)
     ['<CR>'] = M.activate,
     x = check,
     K = hover,
+    m = item_menu,
+    M = view_menu,
     q = function()
       vim.cmd('close')
     end,
@@ -220,9 +270,11 @@ function M.open(key)
   return window
 end
 
--- The views there are, in a picker.
+-- The views there are, in a picker: those whose condition holds.
 function M.pick()
-  local keys = vim.tbl_keys(views)
+  local keys = vim.tbl_filter(function(key)
+    return views[key].state.visible
+  end, vim.tbl_keys(views))
   table.sort(keys)
   if #keys == 0 then
     vim.notify('osscode: no extension has a view', vim.log.levels.WARN)

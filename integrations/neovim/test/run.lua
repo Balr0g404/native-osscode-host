@@ -211,7 +211,7 @@ vim.ui.select = function(items, opts, done)
   end
 end
 vim.cmd('OsscodeViews')
-check('the views are listed by their name', offered and offered[1]:find('Plants', 1, true) ~= nil, offered)
+check('the views are listed by their name, but those not to show', offered and #offered == 1 and offered[1]:find('Plants', 1, true) ~= nil, offered)
 local panel = vim.api.nvim_get_current_buf()
 local function shows(name, expected)
   local function lines()
@@ -250,6 +250,25 @@ garden('change', 'reveal')
 check('an item is revealed', vim.wait(10000, function()
   return vim.api.nvim_win_get_cursor(vim.fn.bufwinid(panel))[1] == 7
 end, 20), vim.api.nvim_buf_get_lines(panel, 0, -1, false))
+-- Its menus: the entries whose conditions hold, in the picker.
+local menus = {}
+vim.ui.select = function(items, opts, done)
+  table.insert(menus, vim.tbl_map(opts.format_item, items))
+  done(items[1], 1)
+end
+garden('log')
+press(1, 'M')
+vim.wait(5000, function()
+  return #menus == 1
+end, 20)
+press(7, 'm')
+vim.wait(5000, function()
+  return #menus == 2
+end, 20)
+vim.wait(200)
+check('the menus offer what their conditions allow', vim.deep_equal(menus, { { 'Sow' }, { 'Water', 'More …' } }), menus)
+log = (garden('log') or {}).log
+check('what is picked in a menu runs', vim.deep_equal(log, { { 'sown' }, { 'watered', 'rose', vim.NIL } }), log)
 press(1, 'q')
 check('the panel closes', vim.fn.bufwinid(panel) == -1)
 

@@ -1373,6 +1373,13 @@ pub enum RuntimeMessage {
     },
     /// Notification: the extension called `vscode.commands.registerCommand`.
     RegisterCommand { command: String },
+    /// Notification: the extension ran `setContext`. Without `value` the key
+    /// is not set any more.
+    SetContext {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<serde_json::Value>,
+    },
     /// Notification: the extension called
     /// `vscode.window.showInformationMessage`.
     ShowInformationMessage { message: String },
@@ -1552,6 +1559,7 @@ impl RuntimeMessage {
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
+            | RuntimeMessage::SetContext { .. }
             | RuntimeMessage::ShowInformationMessage { .. }
             | RuntimeMessage::AppendOutput { .. }
             | RuntimeMessage::ShowWarningMessage { .. }

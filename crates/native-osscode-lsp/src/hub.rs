@@ -16,15 +16,17 @@ use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Selection, Uri, WorkspaceEdit};
 use native_osscode_api::{Answer, Ask, EditOutcome, SelectionChangeKind};
 use native_osscode_core::ExtensionHost;
-use native_osscode_manifest::ViewContribution;
+use native_osscode_manifest::menus::MenuEntry;
+use native_osscode_manifest::Manifest;
 use serde_json::{json, Value};
 
 use crate::asks;
+use crate::contexts::Contexts;
 use crate::convert;
 use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
-use crate::trees::{self, Trees};
+use crate::trees::{self, TreeMenu, Trees};
 
 /// Messages waiting for the client to read them; a client further behind is
 /// not reading, and the messages are dropped.
@@ -387,14 +389,53 @@ impl Hub {
         }
     }
 
-    /// The views an extension's manifest declares (`Manifest::views`), for
-    /// the clients to list them before the extension starts. Call it after
+    /// The tree views an extension's manifest declares and their menus, for
+    /// the clients to have them before the extension starts. Call it after
     /// [`Hub::add_host`]. `directory` is the extension's folder.
-    pub fn declare_views(&self, id: &str, directory: &Path, views: &[ViewContribution]) {
+    pub fn declare(&self, id: &str, directory: &Path, manifest: &Manifest) {
         let mut trees = lock(&self.trees);
-        for view in trees.declare(id, directory, views) {
+        for view in trees.declare(id, directory, manifest) {
             self.tell_trees("osscode/treeView", view);
         }
+    }
+
+    /// Changes what the conditions of views and menus read.
+    fn change_contexts(&self, change: impl FnOnce(&mut Contexts)) {
+        let mut trees = lock(&self.trees);
+        for view in trees.change(change) {
+            self.tell_trees("osscode/treeView", view);
+        }
+    }
+
+    /// `setContext` of extension `id`; no value: the key is not set.
+    pub fn set_context(&self, id: &str, key: &str, value: Option<&Value>) {
+        self.change_contexts(|contexts| contexts.set(id, key, value.cloned()));
+    }
+
+    /// The editor's settings, for the conditions that read one (`config.`).
+    /// An LSP client gives them with `workspace/didChangeConfiguration`.
+    pub fn set_settings(&self, settings: &Value) {
+        self.change_contexts(|contexts| contexts.set_settings(settings));
+    }
+
+    /// How many folders the workspace has.
+    pub fn set_folder_count(&self, count: usize) {
+        self.change_contexts(|contexts| contexts.set_folders(count));
+    }
+
+    /// Whether the person trusts the workspace; they do until told otherwise.
+    pub fn set_workspace_trusted(&self, trusted: bool) {
+        self.change_contexts(|contexts| contexts.set_trusted(trusted));
+    }
+
+    /// What a menu of a tree view of extension `id` shows now.
+    pub fn tree_menu(&self, id: &str, view: &str, menu: TreeMenu<'_>) -> Vec<MenuEntry> {
+        lock(&self.trees).menu(id, view, menu)
+    }
+
+    pub(crate) fn tree_menu_json(&self, id: &str, view: &str, menu: TreeMenu<'_>) -> Value {
+        let trees = lock(&self.trees);
+        trees.menu_json(id, &trees.menu(id, view, menu))
     }
 
     /// The ids of the extensions being served.

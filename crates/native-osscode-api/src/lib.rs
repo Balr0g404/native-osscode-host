@@ -43,6 +43,10 @@ pub trait CommandHost {
     /// An extension registered `command`; the editor should make it
     /// invokable (command palette, keybindings, ...).
     fn register_command(&self, command: &str);
+
+    /// An extension set a key its `when` clauses read (`setContext`), or
+    /// (`None`) unset it. Keys are shared by all extensions.
+    fn set_context(&self, _key: &str, _value: Option<&serde_json::Value>) {}
 }
 
 /// Severity of a `vscode.window.show*Message` notification.

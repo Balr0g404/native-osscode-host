@@ -48,8 +48,8 @@ concept of this library.
 - **Linux, Windows and macOS**, all three in CI.
 
 Not there yet: WebViews, debugging, SCM and notebooks exist only as objects
-nothing displays; tree views are shown, without their menus; no sandbox or per-extension permissions;
-publisher signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
+nothing displays; no sandbox or per-extension permissions; publisher
+signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
 design and the roadmap (§29 says where each milestone stands).
 
 This project is not affiliated with or endorsed by Microsoft. "Visual Studio

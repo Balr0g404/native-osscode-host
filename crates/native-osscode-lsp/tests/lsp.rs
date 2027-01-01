@@ -1122,7 +1122,10 @@ fn a_client_that_shows_trees_gets_their_items_and_says_what_the_person_does() {
     );
     let simple = tree_view(&mut client, "garden.simple", |_| true);
     assert_eq!(simple["container"]["id"], "explorer");
-    assert_eq!(simple["when"], "garden.ready");
+    assert_eq!(
+        (&simple["visible"], &declared["visible"]),
+        (&json!(false), &json!(true))
+    );
 
     let of = |more: Value| {
         let mut params = json!({ "extension": GARDEN, "view": "garden.plants" });
@@ -1210,6 +1213,57 @@ fn a_client_that_shows_trees_gets_their_items_and_says_what_the_person_does() {
         (&reveal["select"], &reveal["expand"]),
         (&json!(true), &json!(3))
     );
+
+    // Menus, as their conditions stand.
+    let menu = |client: &mut Client, more: Value| {
+        let reply = client.request("osscode/treeMenu", of(more));
+        reply["result"].clone()
+    };
+    let title = menu(&mut client, json!({}));
+    assert_eq!(title.as_array().unwrap().len(), 1, "{title}");
+    assert_eq!(
+        (&title[0]["command"], &title[0]["group"]),
+        (&json!("garden.sow"), &json!("navigation"))
+    );
+    assert!(title[0]["icon"]["dark"]
+        .as_str()
+        .unwrap()
+        .ends_with("/d.svg"));
+    assert_eq!(menu(&mut client, json!({ "item": "1/trees" })), json!([]));
+    let plant = json!({ "item": handle, "context": "plant" });
+    let entries = menu(&mut client, plant.clone());
+    assert_eq!(
+        entries,
+        json!([
+            {
+                "title": "Water",
+                "icon": { "theme": "beaker" },
+                "group": "inline",
+                "command": "garden.water",
+                "enabled": true,
+            },
+            {
+                "title": "More",
+                "entries": [{ "title": "Garden: what happened", "command": "garden.log", "enabled": true }],
+            },
+        ])
+    );
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": { "garden": { "canCut": true } } }),
+    );
+    change(&mut client, "dry");
+    let simple = tree_view(&mut client, "garden.simple", |state| {
+        state["visible"] == true
+    });
+    assert_eq!(simple["title"], "Simple");
+    let entries = menu(&mut client, plant);
+    assert_eq!(entries[0]["enabled"], false);
+    assert_eq!(entries[1]["entries"][0]["title"], "Cut");
+    change(&mut client, "rain");
+    tree_view(&mut client, "garden.simple", |state| {
+        state["visible"] == false
+    });
 
     // A declared view stays listed when the extension lets go of it.
     change(&mut client, "dispose");

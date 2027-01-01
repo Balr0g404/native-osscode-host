@@ -85,6 +85,8 @@ exports.activate = (context) => {
   );
   command('pick', (element, number) => log.push(['picked', element.name, number ?? null]));
   command('water', (element, selected) => log.push(['watered', element.name, names(selected)]));
+  command('sow', () => log.push(['sown']));
+  command('cut', (element) => log.push(['cut', element.name]));
   command('log', () => ({ log: log.splice(0), resolutions }));
   command('change', async (what) => {
     switch (what) {
@@ -106,6 +108,14 @@ exports.activate = (context) => {
         break;
       case 'reveal':
         await view.reveal(leaf(plants.flowers, 1), { focus: true, expand: 9 });
+        break;
+      case 'dry':
+        await vscode.commands.executeCommand('setContext', 'garden.dry', true);
+        await vscode.commands.executeCommand('setContext', 'garden.ready', ['yes']);
+        break;
+      case 'rain':
+        await vscode.commands.executeCommand('setContext', 'garden.dry', undefined);
+        await vscode.commands.executeCommand('setContext', 'garden.ready', false);
         break;
       case 'dispose':
         simple.dispose();

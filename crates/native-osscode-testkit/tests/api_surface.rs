@@ -385,7 +385,7 @@ fn the_editors_own_commands_are_asked_of_the_editor(runtime: &dyn ExtensionRunti
     editor.queue_answer(Answer::Text(None)); // not.a.command
     editor.queue_answer(Answer::Done(true)); // vscode.open
     let result = run(&mut host, "apiSurface.builtins");
-    assert_eq!(result["setContext"], Value::Null, "kept in the runtime");
+    assert_eq!(result["setContext"], Value::Null, "it returns nothing");
     assert_eq!(result["editorCommand"], 42);
     assert_eq!(result["unknown"], "command 'not.a.command' not found");
     assert_eq!(

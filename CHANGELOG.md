@@ -31,7 +31,13 @@ minor version may break the API or the protocol.
   or, over LSP, `osscode/treeView` and the messages around it. They used to be
   objects nothing displayed. `onView:` activation, implied by
   `contributes.views` (`Manifest::views`), is supported. The Neovim integration
-  shows them (`:OsscodeViews`). Their menus are not there yet.
+  shows them (`:OsscodeViews`).
+- **Menus of tree views, and `when` clauses**: `native-osscode-manifest` reads
+  and evaluates them as VS Code does, look-around in their regular expressions
+  included (`when::When`, `menus::Menus`). Over LSP, `osscode/treeMenu` gives
+  the entries to show, and a view says whether it is `visible`. An editor that
+  runs the `Hub` itself calls `Hub::declare` and `Hub::tree_menu`.
+- The `setContext` command reaches the editor (`CommandHost::set_context`).
 
 ### Fixed
 

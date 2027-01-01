@@ -15,8 +15,28 @@
     },
     "commands": [
       { "command": "garden.change", "title": "Garden: change the trees" },
-      { "command": "garden.water", "title": "Water" },
+      { "command": "garden.water", "title": "Water", "icon": "$(beaker)", "enablement": "!garden.dry" },
+      { "command": "garden.sow", "title": "Sow", "icon": { "light": "l.svg", "dark": "d.svg" } },
+      { "command": "garden.cut", "title": "Garden: cut it down", "shortTitle": "Cut" },
       { "command": "garden.log", "title": "Garden: what happened" }
-    ]
+    ],
+    "configuration": {
+      "properties": { "garden.canCut": { "type": "boolean", "default": false } }
+    },
+    "submenus": [{ "id": "garden.more", "label": "More" }],
+    "menus": {
+      "view/title": [
+        { "command": "garden.sow", "group": "navigation", "when": "view == garden.plants" },
+        { "command": "garden.log", "when": "view == garden.simple" }
+      ],
+      "view/item/context": [
+        { "submenu": "garden.more", "when": "viewItem =~ /^(?!root)plant$/" },
+        { "command": "garden.water", "group": "inline", "when": "view == garden.plants && viewItem == plant" }
+      ],
+      "garden.more": [
+        { "command": "garden.cut", "when": "config.garden.canCut || listMultiSelection" },
+        { "command": "garden.log" }
+      ]
+    }
   }
 }

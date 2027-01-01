@@ -254,6 +254,7 @@ it is gone:
   "state": {
     "title": "Tree",
     "container": { "id": "todo-tree-container", "title": "TODOs", "icon": { "light": "file:///...", "dark": "file:///..." } },
+    "visible": true,
     "badge": { "value": 4, "tooltip": "4 to do" },
     "can_select_many": false,
     "show_collapse_all": true
@@ -268,7 +269,7 @@ it is gone:
 | `message?` | Text above the items |
 | `badge?` | `value`, and `tooltip` (may be null), for the view's icon |
 | `container?` | Where VS Code puts it: an `id` with a `title` and an `icon` of the extension's own, or `explorer`, `scm`, `debug`, `test`. Both are null for the latter |
-| `when?` | The condition VS Code shows it under, as written in the manifest. The server does not evaluate it |
+| `visible` | Whether the view's condition (its `when` in the manifest) holds now. Do not show it, nor list it, when `false`; the view is sent again when that changes |
 | `can_select_many` `show_collapse_all` | Whether several items can be selected; whether to offer to collapse everything |
 
 `osscode/treeChanged` says what to ask for again: `{ "extension", "view",
@@ -286,6 +287,7 @@ to be asked for again. Ignore it for a view that is not on screen.
 | --- | --- | --- |
 | `osscode/treeChildren` | `item?`, a handle; without it, the roots | The items, in order. Starts the extension. Empty when it has not made the view yet: a `treeChanged` comes when it does |
 | `osscode/treeItem` | `item` | The item with what the extension only computes on demand, mostly its `tooltip`: ask when the person points at it. `null` when it is gone |
+| `osscode/treeMenu` | `item?`, a handle, with its `context?` and the `selected?` handles; without it, the menu of the view's title | The entries to show, in order |
 | `osscode/treeExecute` | `item`, `command?`, `selected?` (handles) | `null`, once done. The person picked the item: runs its own command, or `command`, one of the extension's, with the item and the selected ones as arguments |
 
 | item field | |
@@ -298,8 +300,22 @@ to be asked for again. Ignore it for a view that is not on screen.
 | `icon?` | `{ "theme": id, "color": id? }`, one of VS Code's icons by name (`file` and `folder` stand for the icon of the item's `resource`), or `{ "light": uri, "dark": uri }` |
 | `resource?` | The URI of the file it stands for |
 | `checked?` | It has a check box, in this state |
-| `context?` | What VS Code's menus call `viewItem` |
+| `context?` | What the conditions of its menu call `viewItem`: give it back in `osscode/treeMenu` |
 | `command?` | It runs a command when picked, for the editor to show so |
+
+**Menus.** The server evaluates the conditions of `contributes.menus`
+(`view/title` and `view/item/context`): with the keys extensions set, the
+settings the client sent in `workspace/didChangeConfiguration`, the number of
+folders. Ask each time a menu opens, as the answer changes. Keys that only VS
+Code's own window sets (`focusedView`, `gitOpenRepositoryCount`...) are unset.
+
+| entry field | |
+| --- | --- |
+| `title` | |
+| `command?` `enabled?` | The command it runs, and whether it can now. For an item, give it to `osscode/treeExecute`; for a view's title, run it with `workspace/executeCommand` |
+| `entries?` | In place of a command: the entries of a submenu |
+| `group?` | Separate the entries of different groups. In a title, those of `navigation` are buttons; on an item, those of `inline` are |
+| `icon?` | As an item's |
 
 **What the person does** is the notification `osscode/didChangeTree`:
 `{ "extension", "view", "event" }`, where `event` is one of
@@ -340,4 +356,5 @@ Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
 Webviews, the debugger, source control and notebooks are not reachable from
 here: they need a UI that the host has no way to hand to an editor yet. Nor are
-the menus and buttons an extension adds to its tree views.
+the texts shown in an empty tree view (`viewsWelcome`), drag and drop between
+items, and the menus an extension adds to other places than its tree views.

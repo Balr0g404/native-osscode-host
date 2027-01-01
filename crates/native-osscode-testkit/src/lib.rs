@@ -71,6 +71,7 @@ pub enum Contribution {
 /// Records every call an extension makes into the editor.
 #[derive(Debug, Default)]
 pub struct TestEditor {
+    contexts: RefCell<BTreeMap<String, Option<serde_json::Value>>>,
     tree_views: RefCell<BTreeMap<String, TreeView>>,
     tree_changes: RefCell<Vec<(String, Option<Vec<TreeItem>>)>>,
     tree_reveals: RefCell<Vec<(String, TreeReveal)>>,
@@ -157,6 +158,11 @@ impl TestEditor {
     /// (read-only workspace, say) would.
     pub fn set_refuse_edits(&self, refuse: bool) {
         self.refuse_edits.set(refuse);
+    }
+
+    /// The keys extensions set with `setContext`, `None` once unset.
+    pub fn contexts(&self) -> BTreeMap<String, Option<serde_json::Value>> {
+        self.contexts.borrow().clone()
     }
 
     /// The tree views extensions have now.
@@ -288,6 +294,12 @@ impl ContributionHost for TestEditor {
 impl CommandHost for TestEditor {
     fn register_command(&self, command: &str) {
         self.commands.borrow_mut().push(command.to_string());
+    }
+
+    fn set_context(&self, key: &str, value: Option<&serde_json::Value>) {
+        self.contexts
+            .borrow_mut()
+            .insert(key.to_owned(), value.cloned());
     }
 }
 

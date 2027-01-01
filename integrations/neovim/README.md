@@ -25,7 +25,8 @@ first of the selections an extension makes is shown.
 
 `:OsscodeViews` lists the panels extensions fill (bookmarks, `TODO`s...) and
 opens one on the left: `<CR>` expands an item or runs its command, `x` checks
-it, `K` shows its tooltip, `q` closes the panel. Icons are not drawn.
+it, `m` opens its menu and `M` the panel's, `K` shows its tooltip, `q` closes
+the panel. Icons are not drawn.
 
 `./test.sh` starts Neovim headless against a real server and a fixture
 extension (needs Neovim 0.10 or later).
