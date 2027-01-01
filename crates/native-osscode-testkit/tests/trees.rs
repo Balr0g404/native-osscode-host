@@ -220,6 +220,18 @@ fn changes_say_what_to_ask_for_again(runtime: &dyn ExtensionRuntime) {
     );
 }
 
+fn the_keys_of_conditions_reach_the_editor(runtime: &dyn ExtensionRuntime) {
+    let mut host = launch(runtime);
+    change(&mut host, "dry");
+    let contexts = host.editor().contexts();
+    assert_eq!(contexts["garden.dry"], Some(json!(true)));
+    assert_eq!(contexts["garden.ready"], Some(json!(["yes"])));
+    change(&mut host, "rain");
+    let contexts = host.editor().contexts();
+    assert_eq!(contexts["garden.dry"], None);
+    assert_eq!(contexts["garden.ready"], Some(json!(false)));
+}
+
 fn an_item_is_revealed_with_its_ancestors(runtime: &dyn ExtensionRuntime) {
     let mut host = launch(runtime);
     // Nothing was shown yet: the extension is asked for the way there.
@@ -274,6 +286,7 @@ both_runtimes!(
     an_item_named_by_its_file_is_resolved_when_asked,
     what_the_person_does_reaches_the_extension,
     changes_say_what_to_ask_for_again,
+    the_keys_of_conditions_reach_the_editor,
     an_item_is_revealed_with_its_ancestors,
     failures_and_floods_stay_in_the_tree,
 );

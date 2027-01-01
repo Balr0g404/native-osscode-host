@@ -6,6 +6,8 @@
 
 pub mod activation;
 pub mod engine;
+pub mod menus;
+pub mod when;
 
 pub use activation::ActivationEvent;
 pub use engine::{

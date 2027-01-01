@@ -321,10 +321,9 @@ module.exports.install = function install(api, internals) {
   });
 
   // -------------------------------------------------------------- commands
-  // The editor's own commands: `setContext` is kept here (`getContext`-style
-  // reads are the extension's own business), `vscode.open` shows a document,
+  // The editor's own commands: `setContext` sets a key of the conditions of
+  // menus and views, `vscode.open` shows a document,
   // the rest is the editor's to run, or to say it has not got.
-  const contextKeys = new Map();
   const providerCommands = require('./provider-commands.cjs')(api);
   const runOwn = api.commands.executeCommand.bind(api.commands);
   api.commands.executeCommand = async (command, ...args) => {
@@ -336,7 +335,7 @@ module.exports.install = function install(api, internals) {
     }
     switch (command) {
       case 'setContext':
-        contextKeys.set(String(args[0]), args[1]);
+        send({ type: 'set_context', key: String(args[0]), value: commandResult(args[1]) });
         return undefined;
       case 'vscode.open': {
         const target = args[0];

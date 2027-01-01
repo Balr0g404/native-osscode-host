@@ -134,6 +134,11 @@ impl From<io::Error> for HostError {
 pub enum Notification {
     /// `vscode.commands.registerCommand`.
     RegisterCommand { command: String },
+    /// The `setContext` command: a key of `when` clauses, or its end.
+    SetContext {
+        key: String,
+        value: Option<serde_json::Value>,
+    },
     /// `vscode.window.show*Message`.
     ShowMessage {
         severity: MessageSeverity,
@@ -236,6 +241,9 @@ impl Notification {
         match self {
             Notification::RegisterCommand { command } => {
                 editor.commands().register_command(command);
+            }
+            Notification::SetContext { key, value } => {
+                editor.commands().set_context(key, value.as_ref());
             }
             Notification::ShowMessage { severity, message } => {
                 editor.window().show_message(*severity, message);
@@ -557,6 +565,9 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
         match message {
             RuntimeMessage::RegisterCommand { command } => {
                 notify(Notification::RegisterCommand { command });
+            }
+            RuntimeMessage::SetContext { key, value } => {
+                notify(Notification::SetContext { key, value });
             }
             RuntimeMessage::ShowInformationMessage { message } => {
                 notify(Notification::ShowMessage {

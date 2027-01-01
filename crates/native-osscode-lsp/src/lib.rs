@@ -7,6 +7,7 @@
 //! run in the host's runtime, the editor talks LSP to this server.
 
 mod asks;
+mod contexts;
 mod convert;
 mod decorations;
 mod framing;
@@ -20,3 +21,4 @@ pub use hub::Hub;
 pub use native_osscode_runtime::Storage;
 pub use relay::relay_to_socket;
 pub use server::{Server, ServerConfig};
+pub use trees::TreeMenu;
