@@ -65,6 +65,8 @@ minor version may break the API or the protocol.
 
 ### Fixed
 
+- `workspace.fs.readFile` gives a `Buffer`, as VS Code does. Extensions that
+  call its `toString()`, as the Go extension on `go.mod`, got numbers.
 - Neovim: showing a document that is already in the window no longer reads it
   again, nor fails when it has unsaved changes, and its selection is right on
   lines with characters of more than one byte.

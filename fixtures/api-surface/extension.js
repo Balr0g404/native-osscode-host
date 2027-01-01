@@ -106,6 +106,10 @@ function activate(context) {
       const rel = (uris) => uris.map((u) => slashed(path.relative(root, u.fsPath))).sort();
       const base = vscode.Uri.file(root);
       const result = {};
+      // Extensions call `toString()` on what they read: VS Code gives a `Buffer`.
+      result.read = (await vscode.workspace.fs.readFile(vscode.Uri.file(__filename)))
+        .toString()
+        .slice(0, 12);
       result.allTs = rel(
         await vscode.workspace.findFiles(new vscode.RelativePattern(base, '**/*.ts')),
       );

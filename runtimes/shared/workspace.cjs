@@ -572,7 +572,8 @@ function createWorkspace(send, options) {
     FileType.Unknown;
   const fs = {
     async readFile(uri) {
-      return new Uint8Array(await nodeFs.promises.readFile(fsPath(uri)));
+      // A `Buffer`, as in VS Code: extensions call its `toString()`.
+      return nodeFs.promises.readFile(fsPath(uri));
     },
     async writeFile(uri, content) {
       await nodeFs.promises.writeFile(fsPath(uri), content);
