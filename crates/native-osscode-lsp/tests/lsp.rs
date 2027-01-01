@@ -764,6 +764,77 @@ fn an_extension_edits_documents_through_the_client() {
     client.finish();
 }
 
+/// A client that applies edits and, of the file operations, `operations`.
+fn client_of_files(tag: &str, operations: &[&str]) -> Client {
+    let mut client = Client::start_with_capabilities(
+        tag,
+        "language-features",
+        json!({ "workspace": {
+            "applyEdit": true,
+            "workspaceEdit": { "resourceOperations": operations },
+        } }),
+    );
+    client.apply_edits = true;
+    client.open(A, "plaintext", "body");
+    client
+}
+
+#[test]
+fn an_extension_creates_renames_and_deletes_files_through_the_client() {
+    let mut client = client_of_files("files", &["create", "rename", "delete"]);
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.files", "arguments": ["h\u{e9}llo"] }),
+    );
+    assert_eq!(response["result"], json!({ "applied": true }), "{response}");
+    let insert = |uri: &str, text: &str| {
+        json!({
+            "textDocument": { "uri": uri, "version": null },
+            "edits": [{ "newText": text, "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 0, "character": 0 },
+            } }],
+        })
+    };
+    assert_eq!(
+        client.asked_to_apply[0]["edit"],
+        json!({ "documentChanges": [
+            insert(A, "moved "),
+            {
+                "kind": "create", "uri": "file:///w/new.txt",
+                "options": { "overwrite": true, "ignoreIfExists": false },
+            },
+            insert("file:///w/new.txt", "h\u{e9}llo"),
+            {
+                "kind": "rename", "oldUri": A, "newUri": "file:///w/moved.txt",
+                "options": { "overwrite": false, "ignoreIfExists": false },
+            },
+            {
+                "kind": "delete", "uri": "file:///w/old",
+                "options": { "recursive": true, "ignoreIfNotExists": false },
+            },
+            insert("file:///w/other.txt", "see moved.txt "),
+        ] })
+    );
+    client.finish();
+}
+
+#[test]
+fn a_client_that_does_not_do_all_of_an_edit_is_not_asked() {
+    let mut client = client_of_files("files-some", &["create", "rename"]);
+    let response = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "languageFeatures.files", "arguments": ["text"] }),
+    );
+    assert_eq!(
+        response["result"],
+        json!({ "applied": false }),
+        "{response}"
+    );
+    assert!(client.asked_to_apply.is_empty());
+    client.finish();
+}
+
 #[test]
 fn without_a_client_that_applies_edits_an_extension_is_told_no() {
     let mut client = Client::start("apply-edit-refused");

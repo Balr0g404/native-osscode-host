@@ -677,6 +677,7 @@ impl Session {
             params["capabilities"]["workspace"]["applyEdit"].as_bool() == Some(true),
             Ordering::SeqCst,
         );
+        *lock(&self.handle.file_operations) = convert::FileOperations::of(&params["capabilities"]);
         self.handle.can_ask.store(
             params["capabilities"]["experimental"]["osscode"]["asks"].as_bool() == Some(true),
             Ordering::SeqCst,
@@ -1370,10 +1371,13 @@ impl Session {
                     }
                 }
                 let uri_text = |uri: &Uri| self.handle.client_uris.text(uri);
+                let supported = *lock(&self.handle.file_operations);
                 Ok(Value::Array(
                     actions
                         .iter()
-                        .filter_map(|action| convert::code_action_json(action, &uri_text))
+                        .filter_map(|action| {
+                            convert::code_action_json(action, supported, &uri_text)
+                        })
                         .collect(),
                 ))
             }
@@ -1576,8 +1580,9 @@ impl Session {
                     {
                         Ok(Some(edit)) => {
                             let uri_text = |uri: &Uri| self.handle.client_uris.text(uri);
-                            return convert::workspace_edit_json(&edit, &uri_text)
-                                .ok_or((REQUEST_FAILED, "the rename also creates, renames or deletes files, which this server does not forward".to_string()));
+                            let supported = *lock(&self.handle.file_operations);
+                            return convert::workspace_edit_json(&edit, supported, &uri_text)
+                                .ok_or((REQUEST_FAILED, "the rename also creates, renames or deletes files, which this client does not do".to_string()));
                         }
                         Ok(None) => {}
                         Err(error) => return Err(internal(&error)),

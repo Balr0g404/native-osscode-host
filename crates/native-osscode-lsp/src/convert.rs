@@ -11,7 +11,9 @@ use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, DiagnosticSeverity, DiagnosticTag,
     Hover, Location, MarkupContent,
 };
-use native_osscode_api::workspace::{Position, Range, Selection, TextEdit, Uri, WorkspaceEdit};
+use native_osscode_api::workspace::{
+    FileOperation, Position, Range, Selection, TextEdit, Uri, WorkspaceEdit,
+};
 use serde_json::{json, Map, Value};
 
 /// Most of each thing sent to the client from what a runtime answered: a
@@ -274,12 +276,43 @@ pub fn diagnostic_json(diagnostic: &Diagnostic) -> Value {
     Value::Object(entry)
 }
 
-/// The text edits of a workspace edit, per document (`changes`); `None` when
-/// the edit also creates, renames or deletes files, which this server does
-/// not forward: an action that would only half happen is not offered.
-pub fn workspace_edit_json(edit: &WorkspaceEdit, uri_text: UriText) -> Option<Value> {
+/// The file operations a client makes as part of a workspace edit
+/// (`workspace.workspaceEdit.resourceOperations` of its capabilities). They
+/// only exist in `documentChanges`, which Neovim applies without saying so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileOperations {
+    pub create: bool,
+    pub rename: bool,
+    pub delete: bool,
+}
+
+impl FileOperations {
+    pub fn of(capabilities: &Value) -> Self {
+        let kinds = &capabilities["workspace"]["workspaceEdit"]["resourceOperations"];
+        let supports = |kind: &str| {
+            kinds
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|known| known == kind))
+        };
+        Self {
+            create: supports("create"),
+            rename: supports("rename"),
+            delete: supports("delete"),
+        }
+    }
+}
+
+/// A workspace edit: the text edits per document (`changes`), or a list of
+/// steps (`documentChanges`) when it also creates, renames or deletes files.
+/// `None` when the client does not make one of those: an edit that would only
+/// half happen is not offered.
+pub fn workspace_edit_json(
+    edit: &WorkspaceEdit,
+    supported: FileOperations,
+    uri_text: UriText,
+) -> Option<Value> {
     if !edit.file_operations().is_empty() {
-        return None;
+        return steps_json(edit, supported, uri_text);
     }
     let mut changes = Map::new();
     for (uri, edits) in edit.entries() {
@@ -293,14 +326,104 @@ pub fn workspace_edit_json(edit: &WorkspaceEdit, uri_text: UriText) -> Option<Va
     Some(json!({ "changes": changes }))
 }
 
-pub fn code_action_json(action: &CodeAction, uri_text: UriText) -> Option<Value> {
+fn steps_json(edit: &WorkspaceEdit, supported: FileOperations, uri_text: UriText) -> Option<Value> {
+    let text = |uri: &Uri, edits: Value| {
+        json!({
+            "textDocument": { "uri": uri_text(uri), "version": null },
+            "edits": edits,
+        })
+    };
+    let mut operations = Vec::new();
+    // Documents that are no longer there under this name afterwards.
+    let mut gone = Vec::new();
+    for operation in edit.file_operations().iter().take(MAX_EDITS) {
+        match operation {
+            FileOperation::Create {
+                uri,
+                overwrite,
+                ignore_if_exists,
+                contents,
+            } if supported.create => {
+                operations.push(json!({
+                    "kind": "create",
+                    "uri": uri_text(uri),
+                    "options": { "overwrite": overwrite, "ignoreIfExists": ignore_if_exists },
+                }));
+                if let Some(contents) = contents.as_ref().filter(|text| !text.is_empty()) {
+                    // In a file that was there, the text would be added to it.
+                    if *ignore_if_exists && !overwrite {
+                        return None;
+                    }
+                    let start = Position::new(0, 0);
+                    let insert = TextEdit::insert(start, contents.clone());
+                    operations.push(text(uri, text_edits_json(&[insert])));
+                }
+            }
+            FileOperation::Rename {
+                old_uri,
+                new_uri,
+                overwrite,
+                ignore_if_exists,
+            } if supported.rename => {
+                gone.push(old_uri);
+                operations.push(json!({
+                    "kind": "rename",
+                    "oldUri": uri_text(old_uri),
+                    "newUri": uri_text(new_uri),
+                    "options": { "overwrite": overwrite, "ignoreIfExists": ignore_if_exists },
+                }));
+            }
+            FileOperation::Delete {
+                uri,
+                recursive,
+                ignore_if_not_exists,
+            } if supported.delete => {
+                gone.push(uri);
+                operations.push(json!({
+                    "kind": "delete",
+                    "uri": uri_text(uri),
+                    "options": {
+                        "recursive": recursive,
+                        "ignoreIfNotExists": ignore_if_not_exists,
+                    },
+                }));
+            }
+            _ => return None,
+        }
+    }
+    // The order between texts and files is not kept by the runtime: what is
+    // written in a file that goes away comes before, the rest after.
+    let (before, after): (Vec<_>, Vec<_>) = edit
+        .entries()
+        .iter()
+        .partition(|(uri, _)| gone.contains(&uri));
+    let texts = |entries: Vec<&(Uri, Vec<TextEdit>)>| -> Vec<Value> {
+        entries
+            .into_iter()
+            .map(|(uri, edits)| text(uri, text_edits_json(edits)))
+            .collect()
+    };
+    let mut steps = texts(before);
+    steps.extend(operations);
+    steps.extend(texts(after));
+    Some(json!({ "documentChanges": steps }))
+}
+
+pub fn code_action_json(
+    action: &CodeAction,
+    supported: FileOperations,
+    uri_text: UriText,
+) -> Option<Value> {
     let mut entry = Map::new();
     entry.insert("title".into(), json!(action.title));
     if let Some(kind) = &action.kind {
         entry.insert("kind".into(), json!(kind));
     }
     if let Some(edit) = &action.edit {
-        entry.insert("edit".into(), workspace_edit_json(edit, uri_text)?);
+        entry.insert(
+            "edit".into(),
+            workspace_edit_json(edit, supported, uri_text)?,
+        );
     }
     if let Some(command) = &action.command {
         entry.insert(

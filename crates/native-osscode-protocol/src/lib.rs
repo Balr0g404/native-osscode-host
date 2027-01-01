@@ -1617,6 +1617,9 @@ pub enum WireFileOperation {
         overwrite: bool,
         #[serde(default)]
         ignore_if_exists: bool,
+        /// The text of the new file; empty without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contents: Option<String>,
     },
     Delete {
         uri: String,

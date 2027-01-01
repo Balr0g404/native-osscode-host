@@ -49,7 +49,10 @@ hover, definition, formatting and range formatting, code actions, code lenses,
 inlay hints, diagnostics, `workspace/executeCommand` (the commands the
 extensions declare are advertised in `executeCommandProvider.commands`; the
 result of a command comes back as the response), and `workspace/applyEdit` from
-the server to the client when the client declares `workspace.applyEdit`.
+the server to the client when the client declares `workspace.applyEdit`. An edit
+that creates, renames or deletes files is sent as `documentChanges` to a client
+that declares those operations (`workspace.workspaceEdit.resourceOperations`),
+and refused for another.
 `window/showMessage` and `window/logMessage` carry the extensions' messages and
 output. `workspace/didChangeWorkspaceFolders` is honoured, and extensions that
 wait for a file in the workspace (`workspaceContains:`) start when it is there.

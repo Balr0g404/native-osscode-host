@@ -105,10 +105,21 @@ const {
 
 // A WorkspaceEdit as the host wants it: text edits grouped by document in
 // order of first touch, then file operations. VS Code keeps one flat list of
-// entries; notebook and file-with-contents entries have no meaning here and
-// are refused rather than dropped. (A `SnippetString` passed as the text of a
+// entries; notebook entries, and new files that are not text, have no meaning
+// here and are refused rather than dropped. (A `SnippetString` passed as the text of a
 // plain `replace` is not detected: it is sent as the object it is.)
 function workspaceEditToWire(edit) {
+  const textOf = (contents) => {
+    if (contents === undefined) return undefined;
+    if (contents instanceof Uint8Array) {
+      try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(contents);
+      } catch {
+        // Not text.
+      }
+    }
+    throw new Error('a file can only be created with text by this host');
+  };
   const range = (r) => ({
     start: { line: r.start.line, character: r.start.character },
     end: { line: r.end.line, character: r.end.character },
@@ -135,6 +146,7 @@ function workspaceEditToWire(edit) {
             uri: entry.to.toString(),
             overwrite: !!options.overwrite,
             ignore_if_exists: !!options.ignoreIfExists,
+            contents: textOf(options.contents),
           });
         } else if (!entry.to) {
           file_operations.push({
