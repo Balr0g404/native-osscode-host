@@ -24,12 +24,16 @@ minor version may break the API or the protocol.
   `window.onDidChangeTextEditorSelection`. Assigning them moves the cursor
   (`Ask::Select`, the `select` question). They used to be a range that stayed
   at the start of the document. The Neovim integration does both.
+- An editor that runs the `Hub` in its own process reports its editors and
+  cursors with `Hub::set_editors` and `Hub::set_selections`.
 
 ### Fixed
 
 - Neovim: showing a document that is already in the window no longer reads it
   again, nor fails when it has unsaved changes, and its selection is right on
   lines with characters of more than one byte.
+- LSP: a document the client shows before it opens it, or opens again, is the
+  extensions' active editor once it is open. They used to have none.
 - The compatibility report no longer lists
   `workspace.onDidGrantWorkspaceTrust` as missing: the host already fired it.
 
