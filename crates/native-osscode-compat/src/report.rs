@@ -21,10 +21,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Contribution points whose absence means the extension's main feature
-/// cannot exist (a custom editor, a debugger, ...), not just a gap.
+/// cannot exist (a custom editor, a notebook, ...), not just a gap.
 const CRITICAL_CONTRIBUTIONS: &[&str] = &[
     "customEditors",
-    "debuggers",
     "notebooks",
     "notebookRenderer",
     "authentication",
@@ -51,7 +50,7 @@ const CRITICAL_CREATES: &[&str] = &[
 
 /// Activation event kinds the host can fire: those the editor reports to
 /// `ExtensionHost::activate_on` (startup, a command invoked, a document of a
-/// language opened, a view shown) and `ExtensionHost::activate_for_workspace` (a folder
+/// language opened, a view shown, debugging) and `ExtensionHost::activate_for_workspace` (a folder
 /// holds a file).
 const HOST_ACTIVATION: &[&str] = &[
     "*",
@@ -60,6 +59,11 @@ const HOST_ACTIVATION: &[&str] = &[
     "onLanguage",
     "onView",
     "workspaceContains",
+    "onDebug",
+    "onDebugResolve",
+    "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations",
+    "onDebugAdapterProtocolTracker",
 ];
 
 /// (OS, CPU) targets of docs/PLAN.md §31, and the CPU CI runs each OS on.
@@ -1557,7 +1561,7 @@ mod tests {
     #[test]
     fn an_extension_the_host_can_never_activate_is_blocked() {
         let report = Extension::with(
-            serde_json::json!({ "activationEvents": ["onWebviewPanel:foo", "onDebug"] }),
+            serde_json::json!({ "activationEvents": ["onWebviewPanel:foo", "onFileSystem:bar"] }),
             SUPPORTED_CODE,
         )
         .report();
@@ -1584,17 +1588,13 @@ mod tests {
     #[test]
     fn registering_what_the_host_cannot_host_blocks() {
         // docs/PLAN.md §14: high coverage does not help if the core feature is
-        // a custom editor or a debugger.
+        // a custom editor or source control.
         for (api, capability) in [
             (
                 "v.window.registerCustomEditorProvider('p', {})",
                 Capability::WebView,
             ),
             ("v.scm.createSourceControl('c', 'l')", Capability::Scm),
-            (
-                "v.debug.registerDebugConfigurationProvider('x', {})",
-                Capability::Debug,
-            ),
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Partial, "{api}");
@@ -1613,6 +1613,7 @@ mod tests {
             "v.window.createWebviewPanel('p', 't', 1, {})",
             "v.window.registerWebviewViewProvider('p', {})",
             "v.tests.createTestController('c', 'l')",
+            "v.debug.registerDebugConfigurationProvider('x', {})",
         ] {
             let report = Extension::code(&format!("{SUPPORTED_CODE} {api};")).report();
             assert_eq!(report.status, Status::Compatible, "{api}");

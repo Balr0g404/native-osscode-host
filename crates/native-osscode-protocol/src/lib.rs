@@ -39,6 +39,32 @@ pub enum HostMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         arguments: Vec<serde_json::Value>,
     },
+    /// Request: make a debug configuration ready and run its adapter, for a
+    /// client of the Debug Adapter Protocol to connect to. Answered by
+    /// [`RuntimeMessage::DebugSession`].
+    StartDebugSession {
+        id: RequestId,
+        /// The type of the debugger, which the configuration may not say.
+        debug_type: String,
+        configuration: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// The id of the session this one belongs to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// Request: the configurations an extension proposes for a type of
+    /// debugger. Answered by [`RuntimeMessage::DebugConfigurations`].
+    ProvideDebugConfigurations {
+        id: RequestId,
+        debug_type: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// Those found as they are asked for, not those `launch.json` begins
+        /// with.
+        #[serde(default)]
+        dynamic: bool,
+    },
     /// Notification: the host no longer waits for request `id`; the runtime
     /// must not send its response. Running JS cannot be preempted, so this
     /// is "stop caring", not "interrupt".
@@ -1010,6 +1036,17 @@ pub enum WireAsk {
     },
     /// `commands.getCommands`. Answered by [`WireAnswer::Commands`].
     Commands,
+    /// `debug.startDebugging`. Answered by [`WireAnswer::Done`].
+    StartDebugging {
+        configuration: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// The id of the session this one belongs to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default)]
+        no_debug: bool,
+    },
 }
 
 /// A folder `updateWorkspaceFolders` adds.
@@ -1018,6 +1055,16 @@ pub struct WireFolderToAdd {
     pub uri: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+/// A debug session that waits for its client, on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDebugSession {
+    /// `DebugSession.id`.
+    pub id: String,
+    pub port: u16,
+    /// What the extension made of the configuration.
+    pub configuration: serde_json::Value,
 }
 
 /// How serious a [`WireAsk::Message`] is.
@@ -1856,6 +1903,18 @@ pub enum RuntimeMessage {
         id: RequestId,
         edits: Vec<WireTextEdit>,
     },
+    /// Response to [`HostMessage::StartDebugSession`]: where the session is,
+    /// or none when the person or the extension gave up.
+    DebugSession {
+        id: RequestId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<WireDebugSession>,
+    },
+    /// Response to [`HostMessage::ProvideDebugConfigurations`].
+    DebugConfigurations {
+        id: RequestId,
+        configurations: Vec<serde_json::Value>,
+    },
 }
 
 impl RuntimeMessage {
@@ -1873,6 +1932,8 @@ impl RuntimeMessage {
             | RuntimeMessage::WillFilesEdit { id, .. }
             | RuntimeMessage::WillSaveEdits { id, .. }
             | RuntimeMessage::TreeItems { id, .. }
+            | RuntimeMessage::DebugSession { id, .. }
+            | RuntimeMessage::DebugConfigurations { id, .. }
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }

@@ -508,7 +508,53 @@ The client sends, each with `extension` and `controller`:
   wait for the extension), `osscode/testResolve` with `test?` when the person
   opens a test that `resolves`, or the list, and `osscode/testRefresh`.
 
-## 10. A plugin, step by step
+## 10. Debugging
+
+Editors that debug have a client of the
+[Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)
+(DAP). What an extension adds is which adapter to run, and how. So a debug
+session is an address the client connects to, and everything after that is the
+DAP, between the client and the adapter.
+
+Any LSP client gets one with `workspace/executeCommand`:
+
+- `osscode.debug.start`, with a configuration as `launch.json` has them, and
+  optionally `{ "folder": <uri> }`, its workspace folder (the first one without
+  it). The result is `{ "host", "port", "session", "configuration" }`, or `null`
+  when the person or the extension gave up;
+- `osscode.debug.configurations`, with a type of debugger or nothing: the
+  configurations extensions propose. They may ask the person first.
+
+The extension completes the configuration and the server replaces its
+`${variables}`: `${file}` and those like it are about the editor the client said
+is active (section 4). `${input:...}` are in `launch.json` beside the
+configurations: a client replaces them itself, or gives their definitions in the
+configuration, as `__inputs`.
+Then the client connects, within 30 seconds, and speaks DAP: `initialize`,
+`launch` or `attach`, and the rest. The arguments of `launch` do not matter: the
+adapter is given the `configuration` above. An address takes one connection. It
+is on the machine the server runs on, which a remote client has to reach by a
+tunnel of its own, and until then any program of that machine could connect.
+
+`{ "__osscode": { "empty": true } }` stands for no configuration at all: the
+extension works out what to run from the active editor, as VS Code does when
+there is no `launch.json`. With a `type` beside it, that debugger; without, one
+of the language of the active editor.
+
+A client that debugs says so, in `experimental.osscode`: `"debug": true`. It
+then also receives:
+
+- the notification `osscode/debuggers`: `{ "debuggers": [{ "type", "label",
+  "extension", "languages" }] }`, all there are, each time that changes;
+- the request `osscode/startDebugging`: `{ "extension", "configuration" }`: an
+  extension starts a session (`debug.startDebugging`, as the "debug test" of a
+  test does). The client starts it as it starts its own, with the whole
+  configuration, `__osscode` included, and answers `true`, or `false` if it does
+  not.
+
+`preLaunchTask` and `postDebugTask` are not run: the client does, or the person.
+
+## 11. A plugin, step by step
 
 1. Start `native-osscode-lsp` as a language server for the languages you want
    (an extension can serve any language, so register it for all of them or for
@@ -521,7 +567,9 @@ The client sends, each with `extension` and `controller`:
 5. Say `window.showDocument.support` and open what is asked: webviews show in
    the browser.
 6. Show code lenses: they run the extensions' tests.
-7. List the server's commands (`executeCommandProvider.commands`) in the
+7. If the editor has a client of the Debug Adapter Protocol, have it connect to
+   what `osscode.debug.start` answers.
+8. List the server's commands (`executeCommandProvider.commands`) in the
    editor's command palette and call `workspace/executeCommand` for them.
 
 The tests in `crates/native-osscode-lsp/tests/lsp.rs` are a working client: a
@@ -529,12 +577,14 @@ script that answers the questions an extension asks
 (`the_person_is_asked_through_the_client_and_the_extension_gets_the_answers`).
 Proofs of concept for Neovim, Emacs and Kate are in `integrations/`.
 
-## 11. What this does not give an editor
+## 12. What this does not give an editor
 
-The debugger, source control, notebooks and custom editors are not
+Source control, notebooks and custom editors are not
 reachable from here: they need a UI that the host has no way to hand to an
 editor yet. Webviews have VS Code's default dark colors, whatever the editor's
 theme, and are not restored when the editor starts again. Test coverage is not
-told, nor are tests run again as the code changes (`continuous`). Nor are
+told, nor are tests run again as the code changes (`continuous`). Extensions are
+not told which thread or frame the person looks at while debugging
+(`debug.activeStackItem`), nor of breakpoints before a session has them. Nor are
 the texts shown in an empty tree view (`viewsWelcome`), drag and drop between
 items, and the menus an extension adds to other places than its tree views.

@@ -80,6 +80,37 @@ use std::time::{Duration, Instant};
 /// (see [`ExtensionHost::set_request_timeout`]).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long [`ExtensionHost::start_debug_session`] waits: the extension may
+/// build the program, or ask the person which process to debug.
+pub const DEBUG_START_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A debug session to start: see [`ExtensionHost::start_debug_session`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DebugStart {
+    /// The type of the debugger; the configuration may not have it.
+    pub kind: String,
+    /// A configuration of `launch.json`. An empty one, as when there is no
+    /// such file, is the extension's to fill in.
+    pub configuration: serde_json::Value,
+    /// The workspace folder it is of.
+    pub folder: Option<String>,
+    /// The id of the session this one belongs to.
+    pub parent: Option<String>,
+}
+
+/// A debug session that waits for a client of the Debug Adapter Protocol at
+/// `127.0.0.1:port`, of the machine the runtime is on. It takes one
+/// connection, within 30 seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugSession {
+    /// `DebugSession.id`, which [`DebugStart::parent`] may name.
+    pub id: String,
+    pub port: u16,
+    /// What the extension made of the configuration. The adapter is given
+    /// this one, whatever the client launches with.
+    pub configuration: serde_json::Value,
+}
+
 #[derive(Debug)]
 pub enum HostError {
     Launch(LaunchError),
@@ -987,6 +1018,8 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             | RuntimeMessage::WillFilesEdit { .. }
             | RuntimeMessage::WillSaveEdits { .. }
             | RuntimeMessage::TreeItems { .. }
+            | RuntimeMessage::DebugSession { .. }
+            | RuntimeMessage::DebugConfigurations { .. }
             | RuntimeMessage::FormattingEdits { .. }) => {
                 if let Some(id) = response.response_to() {
                     shared.complete(id, Ok(response));
@@ -1234,6 +1267,64 @@ impl ExtensionHost {
         Ok(match reply {
             RuntimeMessage::CommandExecuted { result, .. } => result,
             _ => None,
+        })
+    }
+
+    /// Makes a debug configuration ready (`debug`'s configuration providers,
+    /// `${variables}`) and runs the adapter of its type, which this extension
+    /// declares. `None` when the person or the extension gave up. Activate the
+    /// extension on `onDebugResolve:<type>` first. Waits for
+    /// [`DEBUG_START_TIMEOUT`] at most, whatever the request timeout.
+    pub async fn start_debug_session(
+        &self,
+        start: &DebugStart,
+    ) -> Result<Option<DebugSession>, HostError> {
+        let start = start.clone();
+        let reply = self
+            .request_message_within(DEBUG_START_TIMEOUT, "a debug session", move |id| {
+                HostMessage::StartDebugSession {
+                    id,
+                    debug_type: start.kind,
+                    configuration: start.configuration,
+                    folder: start.folder,
+                    parent: start.parent,
+                }
+            })
+            .await?;
+        Ok(match reply {
+            RuntimeMessage::DebugSession { session, .. } => session.map(|session| DebugSession {
+                id: session.id,
+                port: session.port,
+                configuration: session.configuration,
+            }),
+            _ => None,
+        })
+    }
+
+    /// The configurations the extension proposes for a type of debugger:
+    /// those a `launch.json` begins with, or (`dynamic`) those it finds now.
+    /// It may ask the person, as [`start_debug_session`] may.
+    ///
+    /// [`start_debug_session`]: Self::start_debug_session
+    pub async fn debug_configurations(
+        &self,
+        kind: &str,
+        folder: Option<&str>,
+        dynamic: bool,
+    ) -> Result<Vec<serde_json::Value>, HostError> {
+        let reply = self
+            .request_message_within(DEBUG_START_TIMEOUT, "debug configurations", |id| {
+                HostMessage::ProvideDebugConfigurations {
+                    id,
+                    debug_type: kind.to_string(),
+                    folder: folder.map(str::to_string),
+                    dynamic,
+                }
+            })
+            .await?;
+        Ok(match reply {
+            RuntimeMessage::DebugConfigurations { configurations, .. } => configurations,
+            _ => Vec::new(),
         })
     }
 
@@ -1890,6 +1981,16 @@ impl ExtensionHost {
         waiting_for: &'static str,
         make: impl FnOnce(RequestId) -> HostMessage,
     ) -> Result<RuntimeMessage, HostError> {
+        self.request_message_within(self.request_timeout(), waiting_for, make)
+            .await
+    }
+
+    async fn request_message_within(
+        &self,
+        timeout: Duration,
+        waiting_for: &'static str,
+        make: impl FnOnce(RequestId) -> HostMessage,
+    ) -> Result<RuntimeMessage, HostError> {
         let id = RequestId(self.shared.next_id.fetch_add(1, Ordering::Relaxed));
         let (reply, response) = oneshot::channel();
         {
@@ -1914,7 +2015,6 @@ impl ExtensionHost {
             });
         }
 
-        let timeout = self.request_timeout();
         let reply = match future::select(response, Delay::new(timeout)).await {
             Either::Left((reply, _)) => reply,
             Either::Right(((), response)) => {

@@ -109,7 +109,7 @@ const vscodeShim = {
 createRequire(import.meta.url)('../shared/accepted.cjs')(vscodeShim);
 
 // Data classes and enums the shim has no hand-written version of.
-const { trees, status, testing, webviews } = createRequire(import.meta.url)(
+const { trees, status, testing, debug, webviews } = createRequire(import.meta.url)(
   '../shared/complete.cjs',
 ).install(vscodeShim, {
   send,
@@ -225,6 +225,7 @@ const REQUEST_TYPES = new Set([
   ...trees.requestTypes,
   ...status.requestTypes,
   ...webviews.requestTypes,
+  ...debug.requestTypes,
 ]);
 
 async function handleMessage(message) {
@@ -239,6 +240,7 @@ async function handleMessage(message) {
     trees.handle(message) ||
     status.handle(message) ||
     testing.handle(message) ||
+    debug.handle(message) ||
     webviews.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {

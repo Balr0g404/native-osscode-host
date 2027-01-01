@@ -68,6 +68,7 @@ fn answer_kind(ask: &Ask) -> &'static str {
         | Ask::ClipboardWrite { .. }
         | Ask::SaveDocuments { .. }
         | Ask::UpdateWorkspaceFolders { .. }
+        | Ask::StartDebugging { .. }
         | Ask::SetLanguage { .. } => "done",
         Ask::InputBox { .. } | Ask::ClipboardRead | Ask::ExecuteCommand { .. } => "text",
         // The hub answers it (`HubEditor::ask`).
@@ -268,6 +269,8 @@ pub(crate) fn ask_params(extension: &str, ask: &Ask) -> Value {
             map.insert("arguments".into(), json!(arguments));
             "execute_command"
         }
+        // The hub asks a client that debugs.
+        Ask::StartDebugging { .. } => "start_debugging",
         Ask::Commands => "commands",
     };
     map.insert("kind".into(), json!(kind));

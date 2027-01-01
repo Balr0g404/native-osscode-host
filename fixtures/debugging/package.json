@@ -1,0 +1,60 @@
+{
+  "name": "debugging",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onDebugResolve:steps",
+    "onCommand:debugging.run"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "debugging.run",
+        "title": "Debugging: run"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "steps",
+        "label": "Steps",
+        "languages": [
+          "plaintext"
+        ],
+        "runtime": "node",
+        "program": "./adapter.js",
+        "args": [
+          "--stdio"
+        ],
+        "variables": {
+          "pick": "debugging.pick"
+        },
+        "initialConfigurations": [
+          {
+            "type": "steps",
+            "request": "launch",
+            "name": "Steps",
+            "program": "${file}"
+          }
+        ]
+      },
+      {
+        "type": "inline",
+        "label": "Inline"
+      },
+      {
+        "type": "server",
+        "label": "Server"
+      },
+      {
+        "type": "broken",
+        "label": "Broken",
+        "runtime": "node",
+        "program": "./broken.js"
+      }
+    ]
+  }
+}
