@@ -164,41 +164,8 @@ function M.on_ranges(_, params)
   redraw(params.type, params.uri)
 end
 
--- Tells the server which buffers are in front of the person: extensions
--- decorate the active editor.
-local function tell_editors()
-  local client = vim.lsp.get_clients({ name = 'osscode' })[1]
-  if not client or not client.initialized then
-    return
-  end
-  local function uri_of(buffer)
-    return vim.lsp.buf_is_attached(buffer, client.id) and vim.uri_from_bufnr(buffer) or nil
-  end
-  local visible = {}
-  for _, window in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    local uri = uri_of(vim.api.nvim_win_get_buf(window))
-    if uri and not vim.list_contains(visible, uri) then
-      table.insert(visible, uri)
-    end
-  end
-  local params = {
-    active = uri_of(vim.api.nvim_get_current_buf()) or vim.NIL,
-    visible = visible,
-  }
-  if vim.fn.has('nvim-0.11') == 1 then
-    client:notify('osscode/didChangeActiveEditor', params)
-  else
-    client.notify('osscode/didChangeActiveEditor', params)
-  end
-end
-
 function M.setup()
   local group = vim.api.nvim_create_augroup('osscode_decorations', { clear = true })
-  vim.api.nvim_create_autocmd({ 'LspAttach', 'BufEnter', 'WinEnter', 'WinClosed' }, {
-    group = group,
-    -- Once the event is over: the document is open for the server then.
-    callback = vim.schedule_wrap(tell_editors),
-  })
   vim.api.nvim_create_autocmd('LspDetach', {
     group = group,
     callback = function(event)

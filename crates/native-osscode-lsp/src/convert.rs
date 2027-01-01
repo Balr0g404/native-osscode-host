@@ -11,7 +11,7 @@ use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, DiagnosticSeverity, DiagnosticTag,
     Hover, Location, MarkupContent,
 };
-use native_osscode_api::workspace::{Position, Range, TextEdit, Uri, WorkspaceEdit};
+use native_osscode_api::workspace::{Position, Range, Selection, TextEdit, Uri, WorkspaceEdit};
 use serde_json::{json, Map, Value};
 
 /// Most of each thing sent to the client from what a runtime answered: a
@@ -50,6 +50,21 @@ pub fn range_from(value: &Value) -> Option<Range> {
         position_from(value.get("start")?)?,
         position_from(value.get("end")?)?,
     ))
+}
+
+/// The cursors of an editor: all of them, or none when one is malformed.
+pub fn selections_from(value: &Value) -> Option<Vec<Selection>> {
+    let position = |selection: &Value, key| position_from(selection.get(key)?);
+    value
+        .as_array()?
+        .iter()
+        .map(|selection| {
+            Some(Selection::new(
+                position(selection, "anchor")?,
+                position(selection, "active")?,
+            ))
+        })
+        .collect()
 }
 
 pub fn position_json(position: Position) -> Value {

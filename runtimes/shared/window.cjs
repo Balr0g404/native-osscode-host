@@ -7,14 +7,14 @@
 // Output channels reach the editor (`append_output`). Status bar items and
 // language status items are accepted and kept — an extension can set their
 // text, command and colors — but not shown yet: there is no wire message
-// for them. `TextEditor` has its document, `edit()`, `setDecorations()` and
-// `options`; the editor does not say what is scrolled into view, so
-// `visibleRanges` is the whole document: what an extension computes for it is
-// right wherever the person looks.
+// for them. `TextEditor` has its document, `edit()`, `setDecorations()`,
+// `selections` and `options`; the editor does not say what is scrolled into
+// view, so `visibleRanges` is the whole document: what an extension computes
+// for it is right wherever the person looks.
 
 const createAsker = require('./ask.cjs');
 const createDecorations = require('./decorations.cjs');
-const { Disposable, EventEmitter, Range, TextEdit, WorkspaceEdit, Uri } =
+const { Disposable, EventEmitter, Position, Range, Selection, TextEdit, WorkspaceEdit, Uri } =
   require('./workspace.cjs').classes;
 
 const QuickPickItemKind = Object.freeze({
@@ -229,6 +229,17 @@ class ThemeIcon {
   }
 }
 
+// `vscode.TextEditorSelectionChangeKind`, by its name on the wire.
+const SELECTION_CHANGE_KINDS = { keyboard: 1, mouse: 2, command: 3 };
+// What a message to the editor holds (VS Code stops at 10,000 cursors).
+const MAX_SELECTIONS = 8000;
+
+const sameSelections = (a, b) =>
+  a.length === b.length &&
+  a.every((each, i) => each.anchor.isEqual(b[i].anchor) && each.active.isEqual(b[i].active));
+
+const positionToWire = ({ line, character }) => ({ line, character });
+
 // What `TextEditor.edit` hands its callback: edits are collected, then
 // applied together as one workspace edit.
 class TextEditorEdit {
@@ -264,9 +275,11 @@ module.exports = function createWindowApi(send, workspace) {
   const colorThemeChanged = new EventEmitter();
   const activeColorTheme = Object.freeze({ kind: ColorThemeKind.Dark });
   const visibleEditorsChanged = new EventEmitter();
+  const selectionChanged = new EventEmitter();
   const tabsChanged = new EventEmitter();
   const tabGroupsChanged = new EventEmitter();
   const editors = new Map(); // by document uri: one TextEditor per document
+  const accepters = new WeakMap(); // by TextEditor: takes the cursors the editor reports
 
   function editorFor(document) {
     const key = document.uri.toString();
@@ -277,6 +290,36 @@ module.exports = function createWindowApi(send, workspace) {
     // `editor.tabSize` and the like, until the extension assigns others: they
     // are its own view, the editor is not told.
     const assigned = {};
+
+    // As in VS Code (extHostTextEditor.ts, `_trySetSelection`): what an
+    // extension assigns is what it reads back at once, and the event comes
+    // when the editor says its cursors moved.
+    let selections = [new Selection(0, 0, 0, 0)];
+    let reported = selections;
+    let moving = false;
+    let moveAgain = false;
+    async function moveCursors() {
+      if (moving) {
+        // One question at a time; the last position assigned wins.
+        moveAgain = true;
+        return;
+      }
+      moving = true;
+      do {
+        moveAgain = false;
+        if (editors.get(key) !== editor) break; // closed
+        await asker.ask({
+          kind: 'select',
+          uri: key,
+          selections: selections.slice(0, MAX_SELECTIONS).map(({ anchor, active }) => ({
+            anchor: positionToWire(document.validatePosition(anchor)),
+            active: positionToWire(document.validatePosition(active)),
+          })),
+        });
+      } while (moveAgain);
+      moving = false;
+    }
+
     const editor = {
       document,
       get options() {
@@ -300,8 +343,29 @@ module.exports = function createWindowApi(send, workspace) {
           decorations.set(editor, type, ranges);
         }
       },
-      selection: new Range(0, 0, 0, 0),
-      selections: [new Range(0, 0, 0, 0)],
+      get selection() {
+        return selections[0];
+      },
+      set selection(value) {
+        if (!(value instanceof Selection)) {
+          throw new Error('Illegal argument: selection');
+        }
+        selections = [value];
+        moveCursors();
+      },
+      get selections() {
+        return selections;
+      },
+      set selections(value) {
+        if (!Array.isArray(value) || value.some((each) => !(each instanceof Selection))) {
+          throw new Error('Illegal argument: selections');
+        }
+        selections = value.length ? value : [new Selection(0, 0, 0, 0)];
+        moveCursors();
+      },
+      // The editor shows the cursor an extension moves; it does not scroll to
+      // another place.
+      revealRange() {},
       edit(callback) {
         const builder = new TextEditorEdit();
         callback(builder);
@@ -311,6 +375,15 @@ module.exports = function createWindowApi(send, workspace) {
       },
     };
     editors.set(key, editor);
+    accepters.set(editor, (next, kind) => {
+      const changed = !sameSelections(reported, next);
+      selections = next;
+      // A copy: the extension may change the array it is given.
+      reported = [...next];
+      if (changed) {
+        selectionChanged.fire({ textEditor: editor, selections: next, kind });
+      }
+    });
     return editor;
   }
 
@@ -515,6 +588,7 @@ module.exports = function createWindowApi(send, workspace) {
     },
     onDidChangeActiveColorTheme: colorThemeChanged.event,
     onDidChangeVisibleTextEditors: visibleEditorsChanged.event,
+    onDidChangeTextEditorSelection: selectionChanged.event,
     tabGroups,
 
     // Items are strings or objects, or a promise of them. Resolves with the
@@ -595,7 +669,12 @@ module.exports = function createWindowApi(send, workspace) {
       if (!answer || !answer.done) {
         throw new Error(`the editor could not show ${document.uri.toString()}`);
       }
-      return editorFor(document);
+      const editor = editorFor(document);
+      if (options.selection) {
+        const { start, end } = document.validateRange(options.selection);
+        accepters.get(editor)([new Selection(start, end)], undefined);
+      }
+      return editor;
     },
   };
 
@@ -666,6 +745,18 @@ module.exports = function createWindowApi(send, workspace) {
           message.uri && workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
         activeTextEditor = document ? editorFor(document) : undefined;
         activeEditorChanged.fire(activeTextEditor);
+        return true;
+      }
+      case 'selections': {
+        const document = workspace.textDocuments.find((d) => d.uri.toString() === message.uri);
+        if (document && message.selections.length) {
+          const at = ({ line, character }) =>
+            document.validatePosition(new Position(line, character));
+          accepters.get(editorFor(document))(
+            message.selections.map(({ anchor, active }) => new Selection(at(anchor), at(active))),
+            SELECTION_CHANGE_KINDS[message.kind],
+          );
+        }
         return true;
       }
       case 'visible_editors': {

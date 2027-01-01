@@ -18,13 +18,13 @@ use native_osscode_api::workspace::language::{
 };
 use native_osscode_api::workspace::store::ContentChange;
 use native_osscode_api::workspace::{
-    DocumentEvent, DocumentStore, Position, Range, StoreError, TextDocument, TextEdit, Uri,
-    WorkspaceEdit,
+    DocumentEvent, DocumentStore, Position, Range, Selection, StoreError, TextDocument, TextEdit,
+    Uri, WorkspaceEdit,
 };
 use native_osscode_api::{
     Answer, Ask, CommandHost, ContributingExtension, ContributionHost, EditOutcome, EditorHost,
-    FileChange, FileOperationKind, LanguageHost, MessageSeverity, PromptHost, SaveReason, TabGroup,
-    WindowHost, WorkspaceHost,
+    FileChange, FileOperationKind, LanguageHost, MessageSeverity, PromptHost, SaveReason,
+    SelectionChangeKind, TabGroup, WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, Notifications};
 use native_osscode_manifest::ActivationEvent;
@@ -650,6 +650,18 @@ impl TestHost {
     pub fn set_active_document(&mut self, uri: Option<&Uri>) -> Result<(), String> {
         self.host
             .set_active_document(uri)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Where the cursors are in the editor of `uri`, and what moved them.
+    pub fn set_selections(
+        &mut self,
+        uri: &Uri,
+        selections: &[Selection],
+        kind: Option<SelectionChangeKind>,
+    ) -> Result<(), String> {
+        self.host
+            .set_selections(uri, selections, kind)
             .map_err(|error| error.to_string())
     }
 

@@ -1030,3 +1030,67 @@ fn a_client_that_does_not_draw_hears_nothing_of_decorations() {
     assert!(!client.pending.iter().any(told), "{:?}", client.pending);
     client.finish();
 }
+
+#[test]
+fn an_extension_reads_and_moves_the_cursor_of_the_client() {
+    let mut client = Client::start_with_capabilities(
+        "cursor",
+        "selection",
+        json!({ "experimental": { "osscode": { "asks": true } } }),
+    );
+    let run = |client: &mut Client, command: &str, arguments: Value| {
+        let response = client.request(
+            "workspace/executeCommand",
+            json!({ "command": format!("selection.{command}"), "arguments": arguments }),
+        );
+        assert_eq!(response["error"], Value::Null, "{response}");
+        response["result"].clone()
+    };
+    let uri = "file:///w/a.txt";
+    let at = |line: u32, character: u32| json!({ "line": line, "character": character });
+    client.open(uri, "plaintext", "one\ntwo");
+    client.notify("osscode/didChangeActiveEditor", json!({ "active": uri }));
+    client.notify(
+        "osscode/didChangeSelection",
+        json!({
+            "uri": uri,
+            "selections": [{ "anchor": at(1, 2), "active": at(0, 1) }],
+            "kind": "mouse",
+        }),
+    );
+    // Malformed, or of a document that is not open: ignored as a whole.
+    let here = json!({ "anchor": at(0, 0), "active": at(0, 0) });
+    for params in [
+        json!({ "uri": uri, "selections": [here, { "anchor": at(0, 0) }] }),
+        json!({ "uri": uri, "selections": [] }),
+        json!({ "uri": uri }),
+        json!({ "uri": "file:///w/b.txt", "selections": [here] }),
+    ] {
+        client.notify("osscode/didChangeSelection", params);
+    }
+    let report = run(&mut client, "report", json!([]));
+    assert_eq!(report["main"], json!([1, 2, 0, 1]));
+    assert_eq!(report["events"], json!([[true, 2, [1, 2, 0, 1]]]));
+
+    client.answers = vec![json!({ "done": true })];
+    run(&mut client, "select", json!([[[0, 3, 0, 0]]]));
+    // The question may come after the answer: some more round trips.
+    for _ in 0..200 {
+        if !client.questions.is_empty() {
+            break;
+        }
+        run(&mut client, "report", json!([]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        client.questions,
+        [json!({
+            "extension": "native-osscode-host.selection",
+            "kind": "select",
+            "answer": "done",
+            "uri": uri,
+            "selections": [{ "anchor": at(0, 3), "active": at(0, 0) }],
+        })]
+    );
+    client.finish();
+}

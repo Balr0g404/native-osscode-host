@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
 use native_osscode_api::workspace::language::Diagnostic;
-use native_osscode_api::workspace::{DocumentEvent, Uri, WorkspaceEdit};
-use native_osscode_api::{Answer, Ask, EditOutcome};
+use native_osscode_api::workspace::{DocumentEvent, Selection, Uri, WorkspaceEdit};
+use native_osscode_api::{Answer, Ask, EditOutcome, SelectionChangeKind};
 use native_osscode_core::ExtensionHost;
 use serde_json::{json, Value};
 
@@ -259,7 +259,7 @@ pub struct Hub {
     decorations: Mutex<Decorations>,
     /// What the client said last of its editors, for the extensions that
     /// start later.
-    editors: Mutex<Option<ShownEditors>>,
+    editors: Mutex<Editors>,
     sessions: Mutex<Vec<Weak<SessionHandle>>>,
     /// The documents sessions have open, as the runtimes have them: how many
     /// sessions, and the latest text. The runtimes are told a document is
@@ -268,6 +268,24 @@ pub struct Hub {
     open_documents: Mutex<HashMap<String, OpenDocument>>,
     /// Questions a person has not answered yet.
     pending_asks: AtomicUsize,
+}
+
+#[derive(Default)]
+struct Editors {
+    shown: Option<ShownEditors>,
+    /// uri → the cursors there, for the open documents.
+    selections: HashMap<String, (Uri, Vec<Selection>)>,
+}
+
+impl Editors {
+    fn tell(&self, host: &ExtensionHost) {
+        for (uri, selections) in self.selections.values() {
+            host.set_selections(uri, selections, None).ok();
+        }
+        if let Some(shown) = &self.shown {
+            shown.tell(host);
+        }
+    }
 }
 
 /// The documents in the client's editors.
@@ -313,9 +331,7 @@ impl Hub {
         }
         // Held until the host is listed: it misses no change.
         let editors = lock(&self.editors);
-        if let Some(editors) = editors.as_ref() {
-            editors.tell(&host);
-        }
+        editors.tell(&host);
         lock(&self.hosts).push(Arc::new(Hosted {
             id: id.to_string(),
             host,
@@ -617,10 +633,31 @@ impl Hub {
     /// The client's active editor, and the ones it shows, changed.
     pub(crate) fn set_editors(&self, active: Option<Uri>, visible: Vec<Uri>) {
         let mut editors = lock(&self.editors);
-        let editors = editors.insert(ShownEditors { active, visible });
+        let shown = editors.shown.insert(ShownEditors { active, visible });
         for hosted in self.hosts() {
-            editors.tell(&hosted.host);
+            shown.tell(&hosted.host);
         }
+    }
+
+    /// The client moved its cursors in `uri`. Ignored for a document that is
+    /// not open.
+    pub(crate) fn set_selections(
+        &self,
+        uri: Uri,
+        selections: Vec<Selection>,
+        kind: Option<SelectionChangeKind>,
+    ) {
+        // Held before asking whether the document is open, as for decorations.
+        let mut editors = lock(&self.editors);
+        if selections.is_empty() || !self.is_open(&uri) {
+            return;
+        }
+        for hosted in self.hosts() {
+            hosted.host.set_selections(&uri, &selections, kind).ok();
+        }
+        editors
+            .selections
+            .insert(uri.to_string(), (uri, selections));
     }
 
     /// The clients that draw decorations.
@@ -702,9 +739,11 @@ impl Hub {
         }
     }
 
-    /// The runtimes were told `uri` is closed: its decorations are gone, in
-    /// the clients that still have it open too (one started it over).
-    pub(crate) fn forget_decorations(&self, uri: &Uri) {
+    /// The runtimes were told `uri` is closed: its editor is gone, and with it
+    /// the cursors and the decorations, in the clients that still have it open
+    /// too (one started it over).
+    pub(crate) fn forget_editor(&self, uri: &Uri) {
+        lock(&self.editors).selections.remove(&uri.to_string());
         let mut decorations = lock(&self.decorations);
         let names = decorations.types_in(uri);
         decorations.forget(uri);

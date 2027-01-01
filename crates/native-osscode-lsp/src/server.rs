@@ -20,7 +20,7 @@ use native_osscode_api::workspace::{
 };
 use native_osscode_api::{
     Answer, Ask, CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, PromptHost,
-    WindowHost, WorkspaceHost,
+    SelectionChangeKind, WindowHost, WorkspaceHost,
 };
 use native_osscode_core::{ExtensionHost, HostError, HostReply};
 use native_osscode_manifest::{ActivationEvent, Manifest};
@@ -555,7 +555,7 @@ impl Session {
         let commands: Vec<&String> = hosts.iter().flat_map(|hosted| &hosted.commands).collect();
         json!({
             "capabilities": {
-                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true } },
+                "experimental": { "osscode": { "version": 1, "asks": true, "decorations": true, "active_editor": true, "selections": true } },
                 "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
                 "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": false } },
                 "completionProvider": { "triggerCharacters": [".", ":", "<", "/", "@"], "resolveProvider": true },
@@ -685,6 +685,18 @@ impl Session {
                 };
                 self.hub.set_editors(active, visible);
             }
+            "osscode/didChangeSelection" => {
+                let selections = convert::selections_from(&params["selections"]);
+                if let (Some(uri), Some(selections)) = (uri_at(&params["uri"]), selections) {
+                    let kind = match params["kind"].as_str() {
+                        Some("keyboard") => Some(SelectionChangeKind::Keyboard),
+                        Some("mouse") => Some(SelectionChangeKind::Mouse),
+                        Some("command") => Some(SelectionChangeKind::Command),
+                        _ => None,
+                    };
+                    self.hub.set_selections(uri, selections, kind);
+                }
+            }
             "textDocument/didOpen" => self.did_open(params),
             "textDocument/didChange" => self.did_change(params),
             "textDocument/didSave" => {
@@ -718,7 +730,7 @@ impl Session {
         if let Ok(event) = closed {
             if self.hub.document_closed(uri) {
                 self.forward(&event);
-                self.hub.forget_decorations(uri);
+                self.hub.forget_editor(uri);
             }
         }
         lock(&self.out_of_sync).remove(&uri.to_string());
@@ -759,7 +771,7 @@ impl Session {
         if was_open {
             let reopened = lock(&self.store).close(&uri);
             reopened.iter().for_each(|event| self.forward(event));
-            self.hub.forget_decorations(&uri);
+            self.hub.forget_editor(&uri);
         } else {
             self.hub.document_opened(&uri, language, 1, text);
         }

@@ -453,3 +453,45 @@ fn a_document_closed_everywhere_has_no_decorations_when_it_opens_again() {
     let set = client.notification("osscode/decorations");
     assert_eq!(set["decorations"][0]["range"]["start"]["line"], 5);
 }
+
+#[test]
+fn an_extension_that_starts_later_is_told_where_the_cursor_is() {
+    use futures::StreamExt;
+    use native_osscode_core::ExtensionHost;
+    use native_osscode_platform::NativePlatform;
+    use native_osscode_runtime::{NodeRuntime, Storage};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hub = Hub::new();
+    let uri = Uri::file("/w/a.txt", false);
+    let shown = uri.to_string();
+    let mut client = Client::connect(&hub);
+    client.open(&shown);
+    client.notify("osscode/didChangeActiveEditor", json!({ "active": shown }));
+    let start = json!({ "line": 0, "character": 0 });
+    let end = json!({ "line": 0, "character": 1 });
+    client.notify(
+        "osscode/didChangeSelection",
+        json!({ "uri": shown, "selections": [{ "anchor": start, "active": end }] }),
+    );
+    // Answered after what was notified before it.
+    client.request("probe", json!({}));
+
+    let (host, mut notifications) = ExtensionHost::launch(
+        &NodeRuntime::new(root.join("runtimes/node/host.js")).with_storage(Storage::Session),
+        &NativePlatform,
+        &root.join("fixtures/selection"),
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        futures::executor::block_on(async move { while notifications.next().await.is_some() {} });
+    });
+    futures::executor::block_on(host.activate()).unwrap();
+    let host = Arc::new(host);
+    hub.add_host("native-osscode-host.selection", host.clone(), Vec::new());
+    let report =
+        futures::executor::block_on(host.execute_command_returning("selection.report", Vec::new()))
+            .unwrap()
+            .unwrap();
+    assert_eq!(report["main"], json!([0, 0, 0, 1]));
+}

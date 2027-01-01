@@ -17,6 +17,6 @@ pub mod uri;
 
 pub use document::{EndOfLine, TextDocument};
 pub use edit::{apply_edits, EditError, FileOperation, TextEdit, WorkspaceEdit};
-pub use position::{Position, Range};
+pub use position::{Position, Range, Selection};
 pub use store::{DocumentEvent, DocumentStore, PathPolicy, StoreError};
 pub use uri::{Uri, UriError};
