@@ -232,4 +232,6 @@ pub struct Release {
     pub download_url: String,
     pub sha256_url: Option<String>,
     pub signature_url: Option<String>,
+    /// The key the signature was made with, as the registry publishes it.
+    pub public_key_url: Option<String>,
 }

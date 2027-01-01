@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::model::Release;
 use crate::openvsx::{OpenVsx, RegistryError};
+use crate::signature::{self, SignatureError, Verifier};
 
 #[derive(Debug)]
 pub enum InstallError {
@@ -22,6 +23,11 @@ pub enum InstallError {
         expected: String,
         actual: String,
     },
+    /// The signature the registry publishes is not that of the download, or
+    /// cannot be read.
+    Signature(SignatureError),
+    /// Only signed releases are wanted, and this one is not.
+    NotSigned,
     /// The package is not the extension and version that was asked for.
     WrongPackage {
         asked: String,
@@ -46,6 +52,10 @@ impl fmt::Display for InstallError {
                 f,
                 "the download does not match its checksum (expected {expected}, got {actual})"
             ),
+            InstallError::Signature(error) => error.fmt(f),
+            InstallError::NotSigned => {
+                f.write_str("the registry publishes no signature for this release")
+            }
             InstallError::WrongPackage { asked, found } => {
                 write!(f, "asked for {asked}, but the package is {found}")
             }
@@ -71,8 +81,22 @@ pub struct Installed {
     /// The SHA-256 of the VSIX, lower-case hex: the one the registry
     /// published, and the one of the file that was installed.
     pub sha256: String,
-    /// Whether the publisher's signature was checked. Not yet.
+    /// Whether the file has the signature the registry published. `false`:
+    /// it published none.
     pub signature_checked: bool,
+    /// The Ed25519 key of that signature, lower-case hex: an editor can keep
+    /// it, and compare it with that of the next version.
+    pub signing_key: Option<String>,
+}
+
+/// What to do with a release the registry publishes no signature for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Unsigned {
+    /// Install it: [`Installed::signature_checked`] says so.
+    #[default]
+    Accept,
+    /// Refuse it ([`InstallError::NotSigned`]).
+    Refuse,
 }
 
 /// Deletes the downloaded file whatever happens next.
@@ -84,16 +108,20 @@ impl Drop for Scratch {
     }
 }
 
-/// Hashes what goes through it.
+/// Hashes what goes through it, and reads its signature.
 struct Hashing<W> {
     inner: W,
     hasher: Sha256,
+    verifier: Option<Verifier>,
 }
 
 impl<W: Write> Write for Hashing<W> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let count = self.inner.write(buffer)?;
         self.hasher.update(&buffer[..count]);
+        if let Some(verifier) = &mut self.verifier {
+            verifier.update(&buffer[..count]);
+        }
         Ok(count)
     }
 
@@ -108,7 +136,9 @@ static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
 /// `installer`.
 ///
 /// Nothing is installed unless the VSIX matches the checksum the registry
-/// publishes and is the extension and version of `release`. The download
+/// publishes, has the signature it publishes (one that publishes none is
+/// installed: see [`install_signed`]), and is the extension and version of
+/// `release`. The download
 /// never survives this call. Dependencies are not installed: see
 /// `release.dependencies`.
 pub fn install(
@@ -118,7 +148,31 @@ pub fn install(
     release: &Release,
     if_installed: IfInstalled,
 ) -> Result<Installed, InstallError> {
+    install_signed(
+        registry,
+        installer,
+        scratch_dir,
+        release,
+        if_installed,
+        Unsigned::Accept,
+    )
+}
+
+/// [`install`], with what to do with a release that has no signature.
+pub fn install_signed(
+    registry: &OpenVsx,
+    installer: &Installer,
+    scratch_dir: &Path,
+    release: &Release,
+    if_installed: IfInstalled,
+    unsigned: Unsigned,
+) -> Result<Installed, InstallError> {
     let expected = expected_checksum(registry, release)?;
+    let verifier = signature::published(registry, release)?;
+    if verifier.is_none() && unsigned == Unsigned::Refuse {
+        return Err(InstallError::NotSigned);
+    }
+    let signing_key = verifier.as_ref().map(|verifier| hex(verifier.key()));
 
     create_private_dir(scratch_dir).map_err(|source| InstallError::Io {
         path: scratch_dir.to_path_buf(),
@@ -141,6 +195,7 @@ pub fn install(
     let hashing = Hashing {
         inner: file,
         hasher: Sha256::new(),
+        verifier,
     };
     let hashing = registry.fetch_checked(
         &release.download_url,
@@ -156,6 +211,9 @@ pub fn install(
     let actual = hex(&hashing.hasher.finalize());
     if actual != expected {
         return Err(InstallError::ChecksumMismatch { expected, actual });
+    }
+    if let Some(verifier) = hashing.verifier {
+        verifier.finish().map_err(InstallError::Signature)?;
     }
 
     let vsix = Vsix::open(&path).map_err(InstallError::Vsix)?;
@@ -174,7 +232,8 @@ pub fn install(
         extension,
         release: release.clone(),
         sha256: actual,
-        signature_checked: false,
+        signature_checked: signing_key.is_some(),
+        signing_key,
     })
 }
 

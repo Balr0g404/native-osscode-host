@@ -18,8 +18,10 @@
 //!
 //! The checksum protects against a corrupted or swapped download, not
 //! against a registry that lies: it comes from the same server as the file.
-//! The publisher's signature (`.sigzip`) is reported but not checked yet
-//! ([`Installed::signature_checked`]).
+//! So does the signature (`.sigzip`), which the registry makes, not the
+//! publisher, with a key it publishes itself: it tells that the file is the
+//! one the registry signed, wherever it was downloaded from. An editor that
+//! keeps the key ([`Installed::signing_key`]) also sees when it changes.
 //!
 //! Everything a registry or the network returns is untrusted: identifiers
 //! are validated before they go in a URL, responses and downloads are
@@ -30,11 +32,13 @@ mod http;
 mod install;
 mod model;
 mod openvsx;
+mod signature;
 
 pub use http::{HttpError, HttpGet};
-pub use install::{install, InstallError, Installed};
+pub use install::{install, install_signed, InstallError, Installed, Unsigned};
 pub use model::{
     ExtensionDetails, ExtensionRef, ExtensionSummary, Platform, Release, ReleaseQuery, SearchPage,
     SearchQuery, VersionSelector,
 };
 pub use openvsx::{Limits, OpenVsx, RegistryError, DEFAULT_ENDPOINT};
+pub use signature::SignatureError;

@@ -136,6 +136,8 @@ struct FilesJson {
     download: Option<String>,
     sha256: Option<String>,
     signature: Option<String>,
+    #[serde(rename = "publicKey")]
+    public_key: Option<String>,
     icon: Option<String>,
     readme: Option<String>,
     changelog: Option<String>,
@@ -565,6 +567,7 @@ impl OpenVsx {
             download_url,
             sha256_url: url("sha256", details.files.sha256)?,
             signature_url: url("signature", details.files.signature)?,
+            public_key_url: url("public key", details.files.public_key)?,
         })
     }
 }

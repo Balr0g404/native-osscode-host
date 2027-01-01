@@ -96,11 +96,13 @@ a vulnerability worth reporting:
 
 ### Known limitations
 
-- **Publisher signatures are not verified.** The SHA-256 checked on download
-  comes from the same registry as the package: it proves the file arrived
-  intact, not who published it. A compromised or malicious registry can
-  serve any package. `native_osscode_registry::Installed::signature_checked` is `false`
-  until Open VSX signature verification is implemented.
+- **The registry is trusted.** The SHA-256 and the signature checked on
+  download prove that the file is the one the registry published, whichever
+  server it came from, and not who wrote it: Open VSX signs with a key of its
+  own, which it also serves. A compromised registry can serve any package. An
+  editor can keep `native_osscode_registry::Installed::signing_key` to see the
+  key change, and refuse the releases without a signature
+  (`install_signed` with `Unsigned::Refuse`).
 - **Extension secrets are not kept.** `context.secrets` lasts as long as the
   runtime: the host has no access to the system's keyring and does not write
   secrets to disk in clear, so an extension asks for them again. What an
