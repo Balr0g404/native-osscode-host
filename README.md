@@ -56,7 +56,7 @@ concept of this library.
   command gives it the address of a session. The Neovim plugin makes them
   adapters of nvim-dap.
 - **Source control** extensions, as a tree view: changes, message, commands and
-  menus.
+  menus. VS Code's own Git extension (`vscode.git` on Open VSX) runs in it.
 
 Not there yet: notebooks and custom editors exist only as objects nothing
 displays; no sandbox or per-extension permissions; publisher
@@ -132,6 +132,7 @@ runtimes/
 ├── shared/trees.cjs            `window.createTreeView`, `registerTreeDataProvider`: the items of the panels extensions fill
 ├── shared/testing.cjs          `tests.createTestController`: the tests extensions find, and their runs
 ├── shared/scm.cjs              `scm.createSourceControl`: source control, as a tree view
+├── shared/proposed.cjs         The proposed APIs VS Code's Git extension needs, for the extensions that enable them
 ├── shared/debug.cjs            `vscode.debug`: configurations made ready, and adapters behind an address for the editor's debugger
 ├── shared/webviews.cjs         `window.createWebviewPanel`, `registerWebviewViewProvider`: the pages extensions draw
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext

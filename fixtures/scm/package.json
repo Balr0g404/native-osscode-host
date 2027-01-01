@@ -6,6 +6,12 @@
     "vscode": "^1.90.0"
   },
   "main": "./extension.js",
+  "enabledApiProposals": [
+    "timeline",
+    "diffCommand",
+    "scmActionButton",
+    "scmValidation@2"
+  ],
   "activationEvents": [
     "onStartupFinished"
   ],

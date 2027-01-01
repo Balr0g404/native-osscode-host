@@ -81,11 +81,17 @@ minor version may break the API or the protocol.
   `osscode.scm`, in any editor that shows them, with the message, the command
   that commits, and the menus `scm/title`, `scm/resourceGroup/context` and
   `scm/resourceState/context`. It used to be an object nothing displayed.
+- **VS Code's own Git extension runs** (`vscode.git` and `vscode.git-base` of
+  Open VSX): its changes, staging, commits and branches, in the source control
+  view. The proposed APIs it needs are there for the extensions that enable them
+  (`enabledApiProposals`), and for no other.
 
 ### Fixed
 
 - `workspace.fs.readFile` gives a `Buffer`, as VS Code does. Extensions that
   call its `toString()`, as the Go extension on `go.mod`, got numbers.
+- `vscode.diff` opens the changed file in an editor that compares none; it was
+  an error.
 - Neovim: showing a document that is already in the window no longer reads it
   again, nor fails when it has unsaved changes, and its selection is right on
   lines with characters of more than one byte.

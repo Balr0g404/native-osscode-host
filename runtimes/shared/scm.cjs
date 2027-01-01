@@ -16,14 +16,19 @@ const VIEW = 'osscode.scm';
 const contextOf = (kind, { id, rootUri }, ...parts) =>
   [kind, id, rootUri, ...parts].map((part) => (part ? String(part) : '')).join('\n');
 
+// `vscode.proposed.scmValidation` and `scmTextDocument` too: an extension that
+// may not use them does not know of them.
 class InputBox {
   #changed;
   #values = { value: '', placeholder: '', enabled: true, visible: true };
   #input = new EventEmitter();
 
-  constructor(changed) {
+  constructor(changed, { uri, say } = {}) {
     this.#changed = changed;
     this.onDidChange = this.#input.event;
+    this.document = { uri, languageId: 'scminput', getText: () => this.value };
+    this.showValidationMessage = (message, type) =>
+      say(message && typeof message === 'object' ? message.value : message, type);
   }
 
   #set(name, value) {
@@ -101,6 +106,12 @@ module.exports = function createScm(api) {
     return target;
   }
 
+  /** What commits, and what the extension proposes to do next if it is not that. */
+  function commandsOf({ acceptInputCommand: accept, actionButton: button }) {
+    const next = button && button.enabled !== false && button.command;
+    return [accept, next && (!accept || next.command !== accept.command) && next].filter(Boolean);
+  }
+
   function childrenOf({ kind, entry, group }) {
     if (kind === 'group') {
       const ids = new Map();
@@ -116,7 +127,7 @@ module.exports = function createScm(api) {
     const { control } = entry;
     return [
       ...(control.inputBox.visible ? [{ kind: 'input', entry }] : []),
-      ...(control.acceptInputCommand ? [{ kind: 'accept', entry }] : []),
+      ...commandsOf(control).map((command) => ({ kind: 'command', entry, command })),
       ...control.groups
         .filter((each) => !each.hideWhenEmpty || each.resourceStates.length)
         .map((each) => ({ kind: 'group', entry, group: each })),
@@ -154,9 +165,9 @@ module.exports = function createScm(api) {
           description: control.inputBox.value ? undefined : 'none written',
           command: { command: 'osscode.scm.input', run: () => writeMessage(control) },
         });
-      case 'accept': {
-        const { title, command, arguments: args, tooltip } = control.acceptInputCommand;
-        return item(title || 'Commit', `${key}/accept`, {
+      case 'command': {
+        const { title, command, arguments: args, tooltip } = element.command;
+        return item(title || 'Commit', `${key}/command/${command}`, {
           iconPath: new api.ThemeIcon('check'),
           tooltip,
           command: { command, arguments: args },
@@ -235,7 +246,20 @@ module.exports = function createScm(api) {
         id,
         label,
         rootUri,
-        inputBox: new InputBox(changed),
+        inputBox: new InputBox(changed, {
+          uri: api.Uri.from({ scheme: 'vscode-scm', path: `${id}/${entry.key}/input` }),
+          say: (message, type) =>
+            [
+              api.window.showErrorMessage,
+              api.window.showWarningMessage,
+              api.window.showInformationMessage,
+            ][type || 0](String(message)),
+        }),
+        // The one the person works with: the first.
+        get selected() {
+          return controls[0] === entry;
+        },
+        onDidChangeSelection: new EventEmitter().event,
         createResourceGroup(groupId, groupLabel) {
           const group = observed(
             {
@@ -275,6 +299,7 @@ module.exports = function createScm(api) {
         commitTemplate: undefined,
         acceptInputCommand: undefined,
         statusBarCommands: undefined,
+        actionButton: undefined,
         contextValue: undefined,
       },
       (name, value, before) => {

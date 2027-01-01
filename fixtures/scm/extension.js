@@ -37,6 +37,20 @@ exports.activate = (context) => {
     },
     second: () => vscode.scm.createSourceControl('ink', 'Ink').id,
     end: () => pen.dispose(),
+    push() {
+      pen.actionButton = { enabled: true, command: { command: 'pen.pull', title: 'Push 1' } };
+    },
+    proposed() {
+      const { TimelineItem, SourceControlInputBoxValidationType: type } = vscode;
+      pen.inputBox.showValidationMessage('too long', type.Warning);
+      return [
+        new TimelineItem('first', 7).timestamp,
+        type[1],
+        typeof vscode.commands.registerDiffInformationCommand,
+        // Not one of those this extension enables.
+        typeof vscode.TabInputTextMerge,
+      ];
+    },
   };
   const register = vscode.commands.registerCommand;
   context.subscriptions.push(

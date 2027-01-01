@@ -26,6 +26,7 @@ const createAuthentication = require('./authentication.cjs');
 const createTasks = require('./tasks.cjs');
 const createLanguageConfigurations = require('./language-configuration.cjs');
 const createStatus = require('./status.cjs');
+const addProposals = require('./proposed.cjs');
 const createDebug = require('./debug.cjs');
 const createScm = require('./scm.cjs');
 const createTesting = require('./testing.cjs');
@@ -279,6 +280,10 @@ module.exports.install = function install(api, internals) {
         if ((!answer || typeof answer.text !== 'string') && ONLY_SHOWS.has(command)) {
           return undefined;
         }
+        if (command === 'vscode.diff' && (!answer || typeof answer.text !== 'string')) {
+          // An editor that compares nothing still shows the file.
+          return api.commands.executeCommand('vscode.open', args[1]);
+        }
         if (!answer || typeof answer.text !== 'string') {
           throw new Error(`command '${command}' not found`);
         }
@@ -491,6 +496,8 @@ module.exports.install = function install(api, internals) {
     registerMcpServerDefinitionProvider: disposable,
     onDidChangeChatModels: never(),
   };
+
+  addProposals(api, extensionDir);
 
   return { terminals, tasks, trees, status, testing, debug, webviews };
 };

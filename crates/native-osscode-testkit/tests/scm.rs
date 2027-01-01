@@ -1,7 +1,7 @@
 //! Source control (`fixtures/scm`), shown as a tree view, under both runtimes.
 
 use native_osscode_api::tree::TreeItem;
-use native_osscode_api::{Answer, Ask};
+use native_osscode_api::{Answer, Ask, MessageSeverity};
 use native_osscode_manifest::ActivationEvent;
 use native_osscode_runtime::ExtensionRuntime;
 use native_osscode_testkit::{
@@ -134,6 +134,30 @@ fn a_message_is_written_and_committed(runtime: &dyn ExtensionRuntime) {
     assert_eq!(run(&mut host, json!(["message"])), json!(["", true]));
 }
 
+fn proposed_apis_are_for_those_that_enable_them(runtime: &dyn ExtensionRuntime) {
+    let mut host = start(runtime);
+    assert_eq!(
+        run(&mut host, json!(["proposed"])),
+        json!([7, "Warning", "function", "undefined"])
+    );
+    assert!(host.wait_until(LONG, |editor| {
+        editor
+            .messages()
+            .contains(&(MessageSeverity::Warning, "too long".into()))
+    }));
+    run(&mut host, json!(["push"]));
+    let control = children(&mut host, None).remove(0);
+    let inside = children(&mut host, Some(&control));
+    assert_eq!(labels(&inside), ["Message", "Commit", "Push 1", "Changes"]);
+
+    let mut other = launch_fixture_with_runtime(runtime, "api-surface").unwrap();
+    other.activate().unwrap();
+    let proposals = other
+        .execute_command_returning("apiSurface.proposals", Vec::new())
+        .unwrap();
+    assert_eq!(proposals, Some(json!(["undefined", "undefined"])));
+}
+
 fn the_view_lives_as_long_as_a_source_control(runtime: &dyn ExtensionRuntime) {
     let mut host = start(runtime);
     run(&mut host, json!(["count", 7]));
@@ -164,5 +188,6 @@ macro_rules! both_runtimes {
 both_runtimes!(
     changes_are_a_tree,
     a_message_is_written_and_committed,
+    proposed_apis_are_for_those_that_enable_them,
     the_view_lives_as_long_as_a_source_control,
 );
