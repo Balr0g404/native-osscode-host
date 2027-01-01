@@ -51,13 +51,14 @@ const CRITICAL_CREATES: &[&str] = &[
 
 /// Activation event kinds the host can fire: those the editor reports to
 /// `ExtensionHost::activate_on` (startup, a command invoked, a document of a
-/// language opened) and `ExtensionHost::activate_for_workspace` (a folder
+/// language opened, a view shown) and `ExtensionHost::activate_for_workspace` (a folder
 /// holds a file).
 const HOST_ACTIVATION: &[&str] = &[
     "*",
     "onStartupFinished",
     "onCommand",
     "onLanguage",
+    "onView",
     "workspaceContains",
 ];
 

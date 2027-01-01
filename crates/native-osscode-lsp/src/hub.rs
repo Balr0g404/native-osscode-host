@@ -4,16 +4,19 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
+use native_osscode_api::tree::{TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{DocumentEvent, Selection, Uri, WorkspaceEdit};
 use native_osscode_api::{Answer, Ask, EditOutcome, SelectionChangeKind};
 use native_osscode_core::ExtensionHost;
+use native_osscode_manifest::ViewContribution;
 use serde_json::{json, Value};
 
 use crate::asks;
@@ -21,6 +24,7 @@ use crate::convert;
 use crate::decorations::{type_name, Decorations};
 use crate::framing::frame;
 use crate::server::Session;
+use crate::trees::{self, Trees};
 
 /// Messages waiting for the client to read them; a client further behind is
 /// not reading, and the messages are dropped.
@@ -141,6 +145,8 @@ pub(crate) struct SessionHandle {
     /// The client said it draws decorations, and knows of those there are:
     /// it is told what changes from now on.
     draws_decorations: AtomicBool,
+    /// The client said it shows tree views, and knows of those there are.
+    shows_trees: AtomicBool,
     /// The client is gone: nothing is sent to it, and nobody waits for it.
     closed: AtomicBool,
     next_request: AtomicU64,
@@ -156,6 +162,7 @@ impl SessionHandle {
             can_apply_edit: AtomicBool::new(false),
             can_ask: AtomicBool::new(false),
             draws_decorations: AtomicBool::new(false),
+            shows_trees: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             waiting: Mutex::new(HashMap::new()),
@@ -257,6 +264,7 @@ pub struct Hub {
     commands: Mutex<HashMap<String, String>>,
     diagnostics: Mutex<DiagnosticsByUri>,
     decorations: Mutex<Decorations>,
+    trees: Mutex<Trees>,
     /// What the client said last of its editors, for the extensions that
     /// start later.
     editors: Mutex<Editors>,
@@ -371,6 +379,21 @@ impl Hub {
         let mut decorations = lock(&self.decorations);
         for name in decorations.types_of(id) {
             self.tell_type(decorations.remove_type(&name));
+        }
+        drop(decorations);
+        let mut trees = lock(&self.trees);
+        for gone in trees.forget(id) {
+            self.tell_trees("osscode/treeView", gone);
+        }
+    }
+
+    /// The views an extension's manifest declares (`Manifest::views`), for
+    /// the clients to list them before the extension starts. Call it after
+    /// [`Hub::add_host`]. `directory` is the extension's folder.
+    pub fn declare_views(&self, id: &str, directory: &Path, views: &[ViewContribution]) {
+        let mut trees = lock(&self.trees);
+        for view in trees.declare(id, directory, views) {
+            self.tell_trees("osscode/treeView", view);
         }
     }
 
@@ -693,6 +716,66 @@ impl Hub {
             }
             shown.tell(&hosted.host);
         }
+    }
+
+    /// Tells the clients that show tree views.
+    fn tell_trees(&self, method: &str, params: Value) {
+        let sessions: Vec<_> = lock(&self.sessions)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|session| session.shows_trees.load(Ordering::SeqCst))
+            .collect();
+        for session in sessions {
+            session.output.notify(method, params.clone());
+        }
+    }
+
+    /// Extension `id` has this tree view, or changed it.
+    pub fn update_tree_view(&self, id: &str, view: &str, state: &TreeView) {
+        let mut trees = lock(&self.trees);
+        if let Some((params, first)) = trees.update(id, view, state) {
+            self.tell_trees("osscode/treeView", params);
+            // A client that asked before the extension had it got nothing.
+            if first {
+                self.tell_trees("osscode/treeChanged", trees::changed_json(id, view, None));
+            }
+        }
+    }
+
+    /// Extension `id` disposed of this tree view.
+    pub fn remove_tree_view(&self, id: &str, view: &str) {
+        let mut trees = lock(&self.trees);
+        if let Some(params) = trees.remove(id, view) {
+            self.tell_trees("osscode/treeView", params);
+            self.tell_trees("osscode/treeChanged", trees::changed_json(id, view, None));
+        }
+    }
+
+    /// Items of a tree view of extension `id` changed; `None`: all of them.
+    pub fn tree_changed(&self, id: &str, view: &str, items: Option<&[TreeItem]>) {
+        self.tell_trees("osscode/treeChanged", trees::changed_json(id, view, items));
+    }
+
+    /// `TreeView.reveal` of extension `id`.
+    pub fn reveal_tree_item(&self, id: &str, view: &str, reveal: &TreeReveal) {
+        self.tell_trees("osscode/treeReveal", trees::reveal_json(id, view, reveal));
+    }
+
+    /// `session` shows tree views from now on.
+    pub(crate) fn start_showing_trees(&self, session: &SessionHandle) {
+        // Held, so that the client hears of each view once.
+        let trees = lock(&self.trees);
+        for params in trees.all() {
+            session.output.notify("osscode/treeView", params);
+        }
+        session.shows_trees.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn host_of(&self, id: &str) -> Option<Arc<Hosted>> {
+        lock(&self.hosts)
+            .iter()
+            .find(|hosted| hosted.id == id)
+            .cloned()
     }
 
     /// The clients that draw decorations.

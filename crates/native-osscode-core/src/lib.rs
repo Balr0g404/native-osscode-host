@@ -20,6 +20,7 @@ pub mod declarative;
 mod decoration;
 mod features;
 mod language;
+mod tree;
 mod ui;
 pub mod workspace;
 mod workspace_contains;
@@ -34,6 +35,7 @@ use futures::future::{self, Either};
 use futures::{SinkExt, Stream};
 use futures_timer::Delay;
 use native_osscode_api::decoration::{Decoration, DecorationStyle};
+use native_osscode_api::tree::{TreeEvent, TreeItem, TreeReveal, TreeView};
 use native_osscode_api::workspace::language::{
     CodeAction, CompletionItem, CompletionList, Diagnostic, FormattingOptions, Hover, Location,
     ProviderKind,
@@ -178,6 +180,17 @@ pub enum Notification {
         uri: Uri,
         decorations: Vec<Decoration>,
     },
+    /// A tree view the extension has, or its new properties.
+    UpdateTreeView { view: String, state: TreeView },
+    /// `TreeView.dispose`.
+    RemoveTreeView { view: String },
+    /// `TreeDataProvider.onDidChangeTreeData`.
+    TreeChanged {
+        view: String,
+        items: Option<Vec<TreeItem>>,
+    },
+    /// `TreeView.reveal`.
+    RevealTreeItem { view: String, reveal: TreeReveal },
     /// What a provider answers changed (`onDidChangeCodeLenses`, ...):
     /// the editor should ask again. `uri` names a virtual document whose
     /// text changed.
@@ -288,6 +301,16 @@ impl Notification {
                 uri,
                 decorations,
             } => editor.decorations().set_decorations(key, uri, decorations),
+            Notification::UpdateTreeView { view, state } => {
+                editor.trees().update_tree_view(view, state);
+            }
+            Notification::RemoveTreeView { view } => editor.trees().remove_tree_view(view),
+            Notification::TreeChanged { view, items } => {
+                editor.trees().tree_changed(view, items.as_deref());
+            }
+            Notification::RevealTreeItem { view, reveal } => {
+                editor.trees().reveal_tree_item(view, reveal);
+            }
             Notification::ProviderChanged { kind, uri } => {
                 editor.languages().provider_changed(*kind, uri.as_ref());
             }
@@ -663,6 +686,31 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
                     "decorations for an invalid URI {uri:?}: {error}"
                 ))),
             },
+            RuntimeMessage::UpdateTreeView { view, state } => {
+                notify(Notification::UpdateTreeView {
+                    view,
+                    state: tree::view(state),
+                });
+            }
+            RuntimeMessage::RemoveTreeView { view } => {
+                notify(Notification::RemoveTreeView { view });
+            }
+            RuntimeMessage::TreeChanged { view, items } => {
+                notify(Notification::TreeChanged {
+                    view,
+                    items: items.map(tree::items),
+                });
+            }
+            RuntimeMessage::RevealTreeItem {
+                view,
+                path,
+                select,
+                focus,
+                expand,
+            } => notify(Notification::RevealTreeItem {
+                view,
+                reveal: tree::reveal(path, select, focus, expand),
+            }),
             RuntimeMessage::RegisterProvider {
                 provider_id,
                 kind,
@@ -695,6 +743,7 @@ fn drive(shared: Arc<Shared>, mut notifications: mpsc::Sender<Notification>) {
             | RuntimeMessage::Provided { .. }
             | RuntimeMessage::WillFilesEdit { .. }
             | RuntimeMessage::WillSaveEdits { .. }
+            | RuntimeMessage::TreeItems { .. }
             | RuntimeMessage::FormattingEdits { .. }) => {
                 if let Some(id) = response.response_to() {
                     shared.complete(id, Ok(response));
@@ -993,6 +1042,77 @@ impl ExtensionHost {
     pub fn set_visible_documents(&self, uris: &[Uri]) -> Result<(), HostError> {
         self.send_notification(&HostMessage::VisibleEditors {
             uris: uris.iter().map(Uri::to_string).collect(),
+        })
+    }
+
+    /// The children of an item of a tree view, or its roots. Empty when the
+    /// item is gone, or when the extension has not made the view: activate it
+    /// on [`ActivationEvent::OnView`] first, and ask again on
+    /// [`Notification::UpdateTreeView`], as it may come later.
+    pub async fn tree_children(
+        &self,
+        view: &str,
+        item: Option<&str>,
+    ) -> Result<Vec<TreeItem>, HostError> {
+        let (view, item) = (view.to_string(), item.map(str::to_string));
+        self.request_tree_items(move |id| HostMessage::TreeChildren { id, view, item })
+            .await
+    }
+
+    /// The item with what the extension computes only when the person points
+    /// at it (`resolveTreeItem`: its tooltip, its command). `None` when it is
+    /// gone.
+    pub async fn resolve_tree_item(
+        &self,
+        view: &str,
+        item: &str,
+    ) -> Result<Option<TreeItem>, HostError> {
+        let (view, item) = (view.to_string(), item.to_string());
+        let items = self
+            .request_tree_items(move |id| HostMessage::ResolveTreeItem { id, view, item })
+            .await?;
+        Ok(items.into_iter().next())
+    }
+
+    async fn request_tree_items(
+        &self,
+        make: impl FnOnce(RequestId) -> HostMessage,
+    ) -> Result<Vec<TreeItem>, HostError> {
+        Ok(match self.request_message("tree items", make).await? {
+            RuntimeMessage::TreeItems { items, .. } => tree::items(items),
+            _ => Vec::new(),
+        })
+    }
+
+    /// The person picked an item of a tree view: runs its own command, if it
+    /// has one, or `command` of its menu, which gets the item and the
+    /// `selected` ones, as VS Code gives them.
+    pub async fn execute_tree_item(
+        &self,
+        view: &str,
+        item: &str,
+        command: Option<&str>,
+        selected: &[String],
+    ) -> Result<(), HostError> {
+        let (view, item) = (view.to_string(), item.to_string());
+        let (command, selected) = (command.map(str::to_string), selected.to_vec());
+        self.request("command completion", move |id| {
+            HostMessage::ExecuteTreeItem {
+                id,
+                view,
+                item,
+                command,
+                selected,
+            }
+        })
+        .await
+    }
+
+    /// Tells the extension what the person did to a tree view.
+    pub fn notify_tree(&self, view: &str, event: &TreeEvent) -> Result<(), HostError> {
+        self.send_notification(&HostMessage::TreeEvent {
+            view: view.to_string(),
+            event: tree::wire_event(event),
         })
     }
 

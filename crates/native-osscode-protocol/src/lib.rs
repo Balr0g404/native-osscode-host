@@ -148,6 +148,36 @@ pub enum HostMessage {
     /// Notification: the editor's answer to the runtime's
     /// [`RuntimeMessage::Ask`] `ask_id`.
     AskAnswer { ask_id: u64, answer: WireAnswer },
+    /// Request: the children of an item of a tree view, or its roots.
+    /// Answered by [`RuntimeMessage::TreeItems`].
+    TreeChildren {
+        id: RequestId,
+        view: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+    },
+    /// Request: an item of a tree view with what `resolveTreeItem` adds to
+    /// it. Answered by [`RuntimeMessage::TreeItems`], with none when it is
+    /// gone.
+    ResolveTreeItem {
+        id: RequestId,
+        view: String,
+        item: String,
+    },
+    /// Request: the person picked an item of a tree view: run its own
+    /// command, or `command` of its menu with the item, and the `selected`
+    /// ones, as arguments. Answered by [`RuntimeMessage::CommandExecuted`].
+    ExecuteTreeItem {
+        id: RequestId,
+        view: String,
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        selected: Vec<String>,
+    },
+    /// Notification: what the person did to a tree view.
+    TreeEvent { view: String, event: WireTreeEvent },
     /// Notification: the documents shown by the editor's visible text
     /// editors, in order (the first is the active one's group leader; the
     /// active editor itself is `ActiveEditor`).
@@ -270,6 +300,79 @@ pub struct WireMarkup {
     pub value: String,
     #[serde(default)]
     pub markdown: bool,
+}
+
+/// A tree view's own properties (`TreeView.title`...).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTreeView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<WireViewBadge>,
+    #[serde(default)]
+    pub can_select_many: bool,
+    #[serde(default)]
+    pub show_collapse_all: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireViewBadge {
+    pub value: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+/// A `TreeItem`. `collapsible` is `TreeItemCollapsibleState`'s number.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTreeItem {
+    pub handle: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<WireMarkup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WireTreeIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    #[serde(default)]
+    pub collapsible: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
+}
+
+/// A `ThemeIcon` and its color, or an image's URIs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WireTreeIcon {
+    Theme {
+        theme: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    Image {
+        light: String,
+        dark: String,
+    },
+}
+
+/// What the person does to a tree view; items are named by their handle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireTreeEvent {
+    Expanded { item: String },
+    Collapsed { item: String },
+    Selected { items: Vec<String> },
+    Visible { visible: bool },
+    Checked { item: String, checked: bool },
 }
 
 /// A color of a decoration: CSS as the extension wrote it (`red`,
@@ -1319,6 +1422,33 @@ pub enum RuntimeMessage {
         uri: String,
         decorations: Vec<WireDecoration>,
     },
+    /// Notification: the extension has a tree view (`window.createTreeView`,
+    /// `registerTreeDataProvider`), or changed its properties.
+    UpdateTreeView { view: String, state: WireTreeView },
+    /// Notification: the tree view was disposed.
+    RemoveTreeView { view: String },
+    /// Notification: `onDidChangeTreeData`: these items changed, and their
+    /// children may have; without `items`, the whole tree.
+    TreeChanged {
+        view: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<WireTreeItem>>,
+    },
+    /// Notification: `TreeView.reveal`, with the items from the root to the
+    /// one to show.
+    RevealTreeItem {
+        view: String,
+        path: Vec<WireTreeItem>,
+        select: bool,
+        focus: bool,
+        expand: u32,
+    },
+    /// Response to [`HostMessage::TreeChildren`] and
+    /// [`HostMessage::ResolveTreeItem`].
+    TreeItems {
+        id: RequestId,
+        items: Vec<WireTreeItem>,
+    },
     /// Notification: the extension registered a provider. `trigger_characters`
     /// are for completion providers.
     RegisterProvider {
@@ -1418,6 +1548,7 @@ impl RuntimeMessage {
             | RuntimeMessage::Provided { id, .. }
             | RuntimeMessage::WillFilesEdit { id, .. }
             | RuntimeMessage::WillSaveEdits { id, .. }
+            | RuntimeMessage::TreeItems { id, .. }
             | RuntimeMessage::FormattingEdits { id, .. } => Some(*id),
             RuntimeMessage::Error { id, .. } => *id,
             RuntimeMessage::RegisterCommand { .. }
@@ -1431,6 +1562,10 @@ impl RuntimeMessage {
             | RuntimeMessage::CreateDecorationType { .. }
             | RuntimeMessage::RemoveDecorationType { .. }
             | RuntimeMessage::SetDecorations { .. }
+            | RuntimeMessage::UpdateTreeView { .. }
+            | RuntimeMessage::RemoveTreeView { .. }
+            | RuntimeMessage::TreeChanged { .. }
+            | RuntimeMessage::RevealTreeItem { .. }
             | RuntimeMessage::RegisterProvider { .. }
             | RuntimeMessage::Ask { .. }
             | RuntimeMessage::ProviderChanged { .. }

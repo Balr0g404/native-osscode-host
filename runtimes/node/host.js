@@ -89,7 +89,11 @@ const vscodeShim = {
 require('../shared/accepted.cjs')(vscodeShim);
 
 // Files, tasks, terminals, l10n, authentication and the accepted subsystems.
-require('../shared/complete.cjs').install(vscodeShim, { send, commands, asker: windowApi.asker });
+const { trees } = require('../shared/complete.cjs').install(vscodeShim, {
+  send,
+  commands,
+  asker: windowApi.asker,
+});
 
 // Data classes and enums the shim has no hand-written version of.
 require('../shared/types.cjs').install(vscodeShim);
@@ -226,15 +230,17 @@ const REQUEST_TYPES = new Set([
   'execute_command',
   ...workspaceApi.requestTypes,
   ...languagesApi.requestTypes,
+  ...trees.requestTypes,
 ]);
 
 async function handleMessage(message) {
   if (REQUEST_TYPES.has(message.type)) {
     inFlight.add(message.id);
   }
-  // Notifications are handled (`true`); requests of the workspace answer
-  // with a promise of their response.
-  const handled = workspaceApi.handle(message) || windowApi.handle(message);
+  // Notifications are handled (`true`); requests of the workspace and of
+  // the tree views answer with a promise of their response.
+  const handled =
+    workspaceApi.handle(message) || windowApi.handle(message) || trees.handle(message);
   if (handled) {
     if (typeof handled.then === 'function') {
       respond(message.id, await handled);

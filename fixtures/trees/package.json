@@ -1,0 +1,22 @@
+{
+  "name": "trees",
+  "publisher": "native-osscode-host",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "garden", "title": "Garden", "icon": "garden.svg" }]
+    },
+    "views": {
+      "garden": [{ "id": "garden.plants", "name": "Plants" }],
+      "explorer": [{ "id": "garden.simple", "name": "Simple", "when": "garden.ready" }]
+    },
+    "commands": [
+      { "command": "garden.change", "title": "Garden: change the trees" },
+      { "command": "garden.water", "title": "Water" },
+      { "command": "garden.log", "title": "Garden: what happened" }
+    ]
+  }
+}

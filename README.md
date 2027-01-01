@@ -47,8 +47,8 @@ concept of this library.
   or any server speaking its API.
 - **Linux, Windows and macOS**, all three in CI.
 
-Not there yet: WebViews, tree views, debugging, SCM and notebooks exist only
-as objects nothing displays; no sandbox or per-extension permissions;
+Not there yet: WebViews, debugging, SCM and notebooks exist only as objects
+nothing displays; tree views are shown, without their menus; no sandbox or per-extension permissions;
 publisher signatures are not verified. [docs/PLAN.md](docs/PLAN.md) is the
 design and the roadmap (§29 says where each milestone stands).
 
@@ -116,11 +116,12 @@ runtimes/
 ├── shared/workspace.cjs        `vscode.workspace` shim (Uri, Range, TextDocument, events, configuration, fs) both hosts load
 ├── shared/ask.cjs              Questions to the person or desktop (quick pick, dialogs, showTextDocument, openExternal)
 ├── shared/window.cjs           `vscode.window` shim (messages, output channels, active editor, status bar)
+├── shared/trees.cjs            `window.createTreeView`, `registerTreeDataProvider`: the items of the panels extensions fill
 ├── shared/environment.cjs      `vscode.env`, `vscode.extensions`, `version` and the ExtensionContext
 ├── shared/storage.cjs         An extension's state and folders (`globalState`, `globalStorageUri`, ...), kept between runs
 ├── shared/accepted.cjs         Calls that start an extension but are not routed to the editor yet (no-ops, listed)
 ├── shared/complete.cjs         The rest of the surface: terminals as headless shells, tasks, l10n, authentication, the editor's own
-│                               commands, and the subsystems the editor shows nothing of (tree views, webviews, SCM, tests,
+│                               commands, and the subsystems the editor shows nothing of (webviews, SCM, tests,
 │                               debug, notebooks, chat) as working objects no one sees. Uses files.cjs, tasks.cjs, l10n.cjs,
 │                               authentication.cjs, classes.cjs, glob.cjs, settings-defaults.cjs, command-result.cjs, stdio.cjs
 ├── shared/vendor/vscode-uri/   `vscode.Uri`: vscode-uri 3.2.0, unmodified (M13)
@@ -305,8 +306,8 @@ Declarative extensions — themes, icon themes, languages, grammars,
 snippets — come out `COMPATIBLE`: the host loads them natively (below).
 Extensions with code mostly come out `PARTIAL`: the shim covers the
 `vscode` API they call (the report counts it), but the subsystems an
-editor would have to draw — WebViews, tree views, debugging, SCM — are
-only accepted, so the report never claims more than that. Runtime
+editor would have to draw — WebViews, debugging, SCM — are only
+accepted, so the report never claims more than that. Runtime
 observation (§12 C) comes with the compatibility database (M20).
 
 ## Themes

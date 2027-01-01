@@ -13,6 +13,7 @@ mod framing;
 mod hub;
 mod relay;
 mod server;
+mod trees;
 
 pub use framing::{read_message, write_message, MAX_MESSAGE_BYTES};
 pub use hub::Hub;

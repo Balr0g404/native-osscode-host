@@ -21,6 +21,7 @@
 //! `ExtensionHost::provide_*`. `documents()` is still to come.
 
 pub mod decoration;
+pub mod tree;
 
 pub use native_osscode_languages as languages;
 pub use native_osscode_theme as theme;
@@ -35,6 +36,7 @@ use native_osscode_theme::product_icon_theme::ProductIconTheme;
 use native_osscode_workspace::language::{Diagnostic, ProviderKind};
 use native_osscode_workspace::{DocumentEvent, Uri, WorkspaceEdit};
 use std::path::Path;
+use tree::{NoTrees, TreeHost};
 
 /// `vscode.commands`.
 pub trait CommandHost {
@@ -445,6 +447,10 @@ pub trait EditorHost {
     /// What extensions draw over the text; ignored unless overridden.
     fn decorations(&self) -> &dyn DecorationHost {
         &NoDecorations
+    }
+    /// The panels extensions fill; ignored unless overridden.
+    fn trees(&self) -> &dyn TreeHost {
+        &NoTrees
     }
     /// Where declarative contributions go; ignored unless overridden.
     fn contributions(&self) -> &dyn ContributionHost {

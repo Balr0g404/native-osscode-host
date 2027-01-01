@@ -1094,3 +1094,133 @@ fn an_extension_reads_and_moves_the_cursor_of_the_client() {
     );
     client.finish();
 }
+
+const GARDEN: &str = "native-osscode-host.trees";
+
+/// Until the view is as `done` says, or 30 s pass.
+fn tree_view(client: &mut Client, view: &str, done: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let told = client.notification("osscode/treeView");
+        if told["view"] == view && done(&told["state"]) {
+            return told["state"].clone();
+        }
+    }
+}
+
+#[test]
+fn a_client_that_shows_trees_gets_their_items_and_says_what_the_person_does() {
+    let capabilities = json!({ "experimental": { "osscode": { "trees": true } } });
+    let mut client = Client::start_with_capabilities("trees", "trees", capabilities);
+    // From the manifest: nothing started the extension yet.
+    let declared = tree_view(&mut client, "garden.plants", |_| true);
+    assert_eq!(declared["title"], "Plants");
+    assert_eq!(declared["container"]["title"], "Garden");
+    let icon = declared["container"]["icon"]["dark"].as_str().unwrap();
+    assert!(
+        icon.starts_with("file://") && icon.ends_with("/garden.svg"),
+        "{icon}"
+    );
+    let simple = tree_view(&mut client, "garden.simple", |_| true);
+    assert_eq!(simple["container"]["id"], "explorer");
+    assert_eq!(simple["when"], "garden.ready");
+
+    let of = |more: Value| {
+        let mut params = json!({ "extension": GARDEN, "view": "garden.plants" });
+        let fields = more.as_object().unwrap().clone();
+        params.as_object_mut().unwrap().extend(fields);
+        params
+    };
+    // Showing it starts the extension.
+    client.notify(
+        "osscode/didChangeTree",
+        of(json!({ "event": { "kind": "visible", "visible": true } })),
+    );
+    let roots = client.request("osscode/treeChildren", of(json!({})));
+    assert_eq!(
+        roots["result"][0],
+        json!({
+            "handle": "1/trees",
+            "label": "trees",
+            "description": "2 plants",
+            "icon": { "theme": "folder", "color": "charts.green" },
+            "state": "collapsed",
+        })
+    );
+    let state = tree_view(&mut client, "garden.plants", |state| {
+        state["title"] == "My plants"
+    });
+    assert_eq!(state["badge"]["value"], 4);
+    assert_eq!(state["container"]["id"], "garden");
+
+    let trees = client.request("osscode/treeChildren", of(json!({ "item": "1/trees" })));
+    let oak = trees["result"][0].clone();
+    assert_eq!(oak["tooltip"]["kind"], "plaintext");
+    assert_eq!(
+        (&oak["checked"], &oak["state"]),
+        (&json!(false), &json!("leaf"))
+    );
+    let handle = oak["handle"].clone();
+    for event in [
+        json!({ "kind": "selected", "items": [handle] }),
+        json!({ "kind": "selected", "items": "all" }),
+    ] {
+        client.notify("osscode/didChangeTree", of(json!({ "event": event })));
+    }
+    for more in [
+        json!({ "item": handle }),
+        json!({ "item": handle, "command": "garden.water", "selected": [handle] }),
+    ] {
+        let done = client.request("osscode/treeExecute", of(more));
+        assert_eq!(done["error"], Value::Null, "{done}");
+    }
+    let resolved = client.request("osscode/treeItem", of(json!({ "item": handle })));
+    assert_eq!(resolved["result"], oak);
+    let log = client.request(
+        "workspace/executeCommand",
+        json!({ "command": "garden.log" }),
+    );
+    assert_eq!(
+        log["result"]["log"],
+        json!([
+            ["visible", true, true],
+            ["selected", ["oak"], ["oak"]],
+            ["picked", "oak", 7],
+            ["watered", "oak", ["oak"]],
+        ])
+    );
+
+    let change = |client: &mut Client, what: &str| {
+        client.request(
+            "workspace/executeCommand",
+            json!({ "command": "garden.change", "arguments": [what] }),
+        )
+    };
+    change(&mut client, "rename");
+    let changed = loop {
+        let changed = client.notification("osscode/treeChanged");
+        if changed["items"] != Value::Null {
+            break changed;
+        }
+    };
+    assert_eq!(changed["items"][0]["handle"], "1/trees");
+    change(&mut client, "reveal");
+    let reveal = client.notification("osscode/treeReveal");
+    assert_eq!(reveal["path"][1]["label"], "rose");
+    assert_eq!(
+        (&reveal["select"], &reveal["expand"]),
+        (&json!(true), &json!(3))
+    );
+
+    // A declared view stays listed when the extension lets go of it.
+    change(&mut client, "dispose");
+    assert_eq!(
+        tree_view(&mut client, "garden.simple", |_| true)["title"],
+        "Simple"
+    );
+    let missing = client.request(
+        "osscode/treeChildren",
+        json!({ "extension": "a.b", "view": "c" }),
+    );
+    assert_eq!(missing["error"]["code"], -32602);
+    client.finish();
+}
